@@ -209,3 +209,23 @@ else
     diff "$OUT/d_mod.txt" "$OUT/d_ours.txt" | head -4 | cut -c1-200
     exit 1
 fi
+
+# 4.2 (RC3 world_title_mlt): a played title play-off keeps its own final (gplay.c GP_IN.pl_fw / pl_fl, the library's
+# host played_title), though the season end's re-run seeds it otherwise -- Malta's decider, the Final Four seasons.
+if grep -q pl_fw "$MOD/tools/gplay.c"; then
+    $MC -DGPLAY_C="\"$MOD/tools/gplay.c\"" -DKO_PLF -c -o "$OUT/tmod_gp.o" $T/knockouts_mod_gp.c
+    $C -o "$OUT/tmod" $T/title_played.c "$OUT/tmod_gp.o"
+    $C -Irules -o "$OUT/tours" $T/title_played_ours.c rules/sr_dplay.c rules/sr_gplay.c rules/sr_check.c
+    TN=$((N / 10))
+    "$OUT/tmod" $T/specs/mlt.spec 6 "$TN" > "$OUT/t_mod.txt" 2> "$OUT/t_mod.err" || { cat "$OUT/t_mod.err"; exit 1; }
+    "$OUT/tours" $T/specs/mlt.spec 6 "$TN" > "$OUT/t_ours.txt"
+    if cmp -s "$OUT/t_mod.txt" "$OUT/t_ours.txt"; then
+        echo "$(cat "$OUT/t_mod.err"), the library's the same"
+    else
+        echo "FAIL: a played title play-off: the library's title differs from the Mod's"
+        diff "$OUT/t_mod.txt" "$OUT/t_ours.txt" | head -4
+        exit 1
+    fi
+else
+    echo "SKIP: a played title play-off's own final (this Mod checkout's gplay.c has no GP_IN.pl_fw: before 4.2)"
+fi

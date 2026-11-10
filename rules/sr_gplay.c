@@ -852,8 +852,8 @@ static void gp_season(sr_state *st, const sr_league *lg)
         } else if (kind == K_TITLE && st->gp.se->host && st->gp.se->host->played_title &&
                    (played_t2 = st->gp.se->host->played_title(st->gp.se->host->ctx, pidx, &pw0, &pw1) &&
                                 team_code(st, pw0) >= 0)) {
-            gp_result(st, kind, team_code(st, pw0), team_code(st, pw1));    /* (played: a group contest's final) */
-            LOG("[playoffs] play-off %d: the group contest played, its champion %04X (runner-up %04X)\n",
+            gp_result(st, kind, team_code(st, pw0), team_code(st, pw1));    /* (played: the contest's own final) */
+            LOG("[playoffs] play-off %d: the contest played, its champion %04X (runner-up %04X)\n",
                 pidx, (unsigned)pw0, (unsigned)pw1);
         } else if (ok && (kind == K_TITLE || kind == K_CONT) && glast >= 0 && !kog) {   /* a final group: its 1st (2nd) */
             gp_result(st, kind, P[glast], np - glast > 1 ? P[glast + 1] : -1);
