@@ -154,6 +154,34 @@ int main(int argc, char **argv)
         }
         faults += 2;
     }
+    {   /* 4.2 'decider' (flag bit 0 on a kind other than 'europe'): a preview undoes at most 8 swaps (sr_gplay.c's
+           gp.dsw) -- 8 deciders accepted and played, a 9th refused (SR_CHECK_COUNT at its flags byte); 9 'europe'
+           play-offs with bit 0 (skip_qualified) and 9 without the bit accepted */
+        static uint8_t d[512];
+        for (int v = 0; v < 4; v++) {
+            const int np = v == 0 ? 8 : 9, kind = v == 2 ? 2 : 1, flag = v == 3 ? 0 : 1;
+            uint32_t at = 0;
+            for (int p = 0; p < np; p++) {
+                const uint8_t h[6] = { (uint8_t)kind, 2, 1, 0, 1, (uint8_t)flag };
+                const uint8_t en[8] = { 0, 1, (uint8_t)(2 * p + 1), 0, 0, 1, (uint8_t)(2 * p + 2), 0 };
+                const uint8_t rd[8] = { 1, 1, 1, 0, 0, 0, 0, 1 };
+                memcpy(d + at, h, 6); memcpy(d + at + 6, en, 8); memcpy(d + at + 14, rd, 8);
+                at += 22;
+            }
+            d[at++] = 0;
+            const int r = sr_spec_check(d, at, 0, &e);
+            const int want = v == 1 ? SR_CHECK_COUNT : SR_CHECK_OK;
+            if (r != want || (v == 1 && (e.pidx != 8 || e.offset != 8 * 22 + 5))) {
+                printf("FAIL: %d play-offs (kind %d, bit 0 %d): code %d (play-off %d, byte %u), not %d\n", np, kind, flag, r,
+                       e.pidx, e.offset, want);
+                bad++;
+            } else if (r == SR_CHECK_OK)
+                play(d, at, 1);
+            faults++;
+        }
+        printf("%s: deciders: 8 a league accepted and played, a 9th refused (code %d, the preview's undo list of 8); "
+               "'europe' bit 0 (skip_qualified) and no bit not counted\n", bad ? "FAIL" : "PASS", SR_CHECK_COUNT);
+    }
     printf("%s: %d specs accepted, %d cuts and %d faults refused, %d random faults accepted and played%s\n",
            bad ? "FAIL" : "PASS", specs, cuts, faults, accepted, bad ? "" : " within every buffer");
     return bad != 0;

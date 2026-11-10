@@ -16,6 +16,7 @@
 typedef uint8_t u8;
 
 enum { GN = 64, GT = SR_CLUBS, BEST_LOSER = 0x3F };
+#define SR_DECIDERS ((int32_t)(sizeof ((sr_state *)0)->gp.dsw / (2 * sizeof ((sr_state *)0)->gp.dsw[0])))   /* (sr_gplay.c's undo list: 8 pairs) */
 
 static int32_t fail(sr_check_error *err, int32_t code, int32_t pidx, uint32_t offset, const char *field)
 {
@@ -35,6 +36,7 @@ int32_t sr_spec_check(const uint8_t *spec, uint32_t len, int32_t divisions, sr_c
     if (err) { err->code = SR_CHECK_OK; err->pidx = -1; err->offset = 0; err->field = 0; }
     if (!spec)
         return fail(err, SR_CHECK_TRUNCATED, -1, 0, "spec");
+    int32_t ndec = 0;                           /* (4.2 'decider' play-offs: a preview undoes at most SR_DECIDERS swaps) */
     for (int32_t pidx = 0;; pidx++) {
         if (at >= len)
             return fail(err, SR_CHECK_TRUNCATED, pidx, at, "end of the play-offs (a 0)");
@@ -52,6 +54,8 @@ int32_t sr_spec_check(const uint8_t *spec, uint32_t len, int32_t divisions, sr_c
             at += 6;
             continue;
         }
+        if ((s[5] & 1) && kind != 2 && ++ndec > SR_DECIDERS)   /* (bit 0: 'decider'; on 'europe', 2, skip_qualified) */
+            return fail(err, SR_CHECK_COUNT, pidx, at + 5, "deciders (at most 8 a league: the preview's undo list)");
         if (n > GN)
             return fail(err, SR_CHECK_COUNT, pidx, at + 1, "entrants (at most 64)");
         if (nr < 1 || nr > 16)
