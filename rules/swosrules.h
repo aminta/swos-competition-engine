@@ -270,6 +270,15 @@ const uint8_t *sr_spec_at(const sr_league *lg, int32_t pidx);
 int32_t sr_club_playoff(sr_state *st, const sr_league *lg, const sr_season *se, int32_t d, const sr_row *table,
                         int32_t n, uint16_t club, uint8_t *other, int32_t *nother);
 
+/* 4.2: the career club played decider pidx (a play-off flagged 'decider', two entrants), winner
+ * the team that won it; its 'then_build' play-off `then` is played as the club's next contest
+ * (the Mod's gplay.c then_dec) -- returns then if the club is one of its entrants once the
+ * decider's result is applied (the winner the lower placed: the two rows exchanged), they are
+ * all of division d (nothing simulated mid-season) and a tie is left to play; else -1 (it is
+ * decided at the season end). Uses st->t. */
+int32_t sr_club_then(sr_state *st, const sr_league *lg, const sr_season *se, int32_t d, const sr_row *table,
+                     int32_t n, uint16_t club, int32_t pidx, int32_t then, uint16_t winner);
+
 /* Play-off pidx's entrants as the season end would resolve them (ko_build), from nt tables
  * (divs[0] the club's division, then the ones simulated early) and the stage tables: in entrant
  * order their team words, global numbers, points and ranks (a stage entrant: its stage place;

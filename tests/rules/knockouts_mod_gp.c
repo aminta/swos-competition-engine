@@ -83,6 +83,7 @@ void mod_pre(const unsigned short (*rows)[32][6], const int *n, int nd, const u8
     GP_IN.pi[0] = GP_IN.pi[1] = 0xFF;
     fprintf(out, " |");
 }
+static struct gp_in ko_in0;               /* (mod_gp's tables before its gp_season: the library's checks read those) */
 void mod_gp(const unsigned short (*rows)[32][6], const int *n, int nd, const u8 *sp, FILE *out)
 {
     GP_IN.nd = (u8)nd;
@@ -116,6 +117,7 @@ void mod_gp(const unsigned short (*rows)[32][6], const int *n, int nd, const u8 
             }
     }
 #endif
+    ko_in0 = GP_IN;                         /* (the tables as given: gp_season's decider swaps stay in GP_IN) */
     gp_season();
     for (int i = 0; i < GP_OUT.nmv; i++) fprintf(out, " g%u:%d", GP_OUT.mv[i].glob, GP_OUT.mv[i].delta);
     for (int i = 0; i < GP_OUT.nres; i++)
@@ -161,6 +163,20 @@ void mod_need(FILE *out)
             fprintf(out, " N%d.%d:%d", d, k, GP_IN.pi[0]);
             if (!t2_shape(po_at(GP_IN.pi[0]), 0))
                 for (int j = 0; j < SD && GP_IN.sim[j] != NOC; j++) fprintf(out, "/%d", GP_IN.sim[j]);
+#if KO_THEN
+            {                                   /* (4.2: its decider won by each club, each play-off as its */
+                const u8 *s = po_at(GP_IN.pi[0]);   /*  'then_build': the follow-up it plays, then_dec) */
+                if (s && (s[5] & PO_DECIDER) && s[1] == 2) {
+                    only_divs(&d, 1);
+                    for (int th = 0; po_at(th); th++)
+                        for (int j = 0; th != GP_IN.pi[0] && j < keep_n[d]; j++) {
+                            const u16 w = GP_IN.t[d][j].team;
+                            if (then_dec(GP_IN.pi[0], th, w, 0) >= 0) fprintf(out, " X%d.%d:%d>%d/%04X", d, k, GP_IN.pi[0], th, w);
+                        }
+                    all_divs();
+                }
+            }
+#endif
         }
 }
 
@@ -232,6 +248,10 @@ void mod_ko_all(FILE *out)
 {
     struct gp_ss *ssb = SSB;
     ko_st = GP_ST; ko_in = GP_IN;
+#if KO_THEN
+    for (int d = 0; d < GD; d++)                /* (4.2: a decider swapped rows at the season end - the checks read the */
+        for (int k = 0; k < GT; k++) GP_IN.t[d][k] = ko_in0.t[d][k];   /*  final tables, as the library's) */
+#endif
     for (unsigned i = 0; i < sizeof GP_SSB; i++) ko_ssb[i] = ((unsigned char *)GP_SSB)[i];
     mod_ko(out);
     mod_need(out);
