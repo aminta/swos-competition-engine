@@ -1,0 +1,115 @@
+/* swosmarket: the CPU clubs' transfer market (C99, freestanding, no libc, no floats, no malloc, no asserts).
+
+   CPU clubs trade among themselves season after season; players age, retire and are replaced by youngsters; club
+   money follows the league table. The rules are oracle v3i's (SWOS 96/97 Mod, tools/cpumarket/oracle_i.py,
+   rules_i.py -> sm_rules.c / sm_rules.h generated), and this module reproduces it move for move: the same world,
+   seed and league tables give the same moves and the same state hashes (tests/market, docs/market.md).
+
+   The host owns every buffer: it fills SmWorld's arrays (its own data -> these records), gives an arena for the
+   scratch, plays the league itself and hands the final tables to sm_season_end. Nothing here plays a match. */
+#ifndef SWOSMARKET_H
+#define SWOSMARKET_H
+
+#include <stdint.h>
+#include "swc_format.h"
+#include "sm_rules.h"
+
+enum { SM_G = 0, SM_D = 1, SM_M = 2, SM_A = 3, SM_ROLES = 4 };
+
+#define SM_FA         (-1)            /* a player's club: a free agent */
+#define SM_RETIRED    (-2)            /* retired (kept: ids never move) */
+#define SM_GEN        (-3)            /* a move's "from" of a generated player */
+#define SM_SQUAD_CAP  32              /* a club's player slots (SM_SQUAD_MAX + a transfer before the release) */
+#define SM_NONE16     0xFFFFu
+
+#define SM_F_GEN      1u              /* SmPlayer.flags: generated (youth or filler) */
+#define SM_F_FILLER   2u
+#define SM_F_LISTED   4u              /* (a window's scratch: on its club's transfer list) */
+
+typedef struct {
+    uint16_t nat, born, q;            /* q = q16: the level x 16 (0..SM_Q_MAX16) */
+    int16_t  club;                    /* >= 0, SM_FA, SM_RETIRED */
+    int16_t  moved_w;                 /* the window number of its last move, -1 */
+    uint16_t fa_since;                /* the season it became a free agent */
+    uint8_t  role, flags;
+} SmPlayer;
+
+typedef struct {
+    int32_t  cash, income;            /* money units (rules v3i: v3's value x 4) */
+    int16_t  brand;                   /* q8.8 log ratio */
+    int16_t  div;                     /* the local division in its league country, -1: none */
+    uint16_t home;                    /* the club's country (an interned id: home-market tests) */
+    uint16_t lcountry;                /* its league country, SM_NONE16: none */
+    uint16_t level;                   /* its level key */
+    uint16_t place, nplace;           /* last season's place (0 = first) of nplace */
+    uint16_t nat;                     /* its youngsters' nationality */
+    uint8_t  streak, arrivals, sold_starters, n;
+    uint8_t  rc[SM_ROLES];            /* players per role */
+    uint32_t players[SM_SQUAD_CAP];   /* in arrival order (the rules depend on it) */
+} SmClub;
+
+typedef struct { uint16_t d0, nd, key; } SmLevel;                  /* a level: local divisions d0..d0+nd-1 */
+typedef struct { uint16_t d0, nd, l0, nl; } SmCountry;             /* global divisions d0.., levels l0.. */
+typedef struct { uint16_t country, local; uint8_t promoted, relegated; uint16_t size, count; } SmDiv;
+
+typedef struct {                       /* one final table (the league the host played): rows in the final order */
+    uint16_t country, local, n;
+    const uint16_t *rows;              /* n x (club, points, games) */
+} SmTable;
+
+typedef struct {
+    /* the host fills these (sm_init reads them) */
+    SmPlayer  *pl;  uint32_t np, cap;  /* players (np used, cap: room for the generated ones) */
+    SmClub    *cl;  uint16_t nc;
+    SmCountry *co;  uint16_t nco;
+    SmLevel   *lv;  uint16_t nlv;      /* every country's levels, in country order */
+    SmDiv     *dv;  uint16_t ndv;      /* every country's divisions, in country order */
+    uint16_t   nkeys;                  /* level keys */
+    uint16_t   start_year;
+    /* sm_init sets these */
+    uint64_t   seed;
+    uint32_t   season;
+    uint8_t    profile;                /* 0 realistic, 1 calm */
+    int32_t    q0, drift;              /* season 1's mean q16, the mean's drift since */
+    int32_t   *level_base;             /* per level key (season 1), -1: none */
+    int32_t   *level_youth;            /* per level key, -1: none */
+    int32_t    base_min;
+    uint32_t   freed;                  /* (the last season end's contract ends) */
+} SmWorld;
+
+enum { SM_K_SUMMER, SM_K_WINTER, SM_K_SUMMER_FREE, SM_K_WINTER_FREE, SM_K_FREE, SM_K_YOUTH, SM_K_FILLER,
+       SM_K_RETIRE, SM_K_RELEASE, SM_K_CONTRACT_END, SM_K_N };
+enum { SM_R_NEED, SM_R_UPGRADE, SM_R_ROLE_MIN, SM_R_SQUAD_MIN, SM_R_YOUTH, SM_R_AGE, SM_R_SQUAD_MAX, SM_R_CONTRACT,
+       SM_R_N };
+
+typedef struct {
+    uint16_t season;
+    uint8_t  kind, reason;
+    uint32_t pid;
+    int16_t  from, to;                 /* clubs, SM_FA, SM_RETIRED, SM_GEN */
+    int32_t  price;                    /* money; a generated player: q16 x 10000 + born (its descriptor) */
+} SmMove;
+
+typedef struct { SmMove *m; uint32_t n, max; } SmMoves;
+
+enum { SM_OK = 0, SM_E_ARG = -1, SM_E_NOMEM = -2, SM_E_FULL = -3, SM_E_MOVES = -4, SM_E_STATE = -5 };
+
+/* season-1 money, brands and youngsters' nationalities; season = 1 */
+int  sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a);
+/* a transfer window: kind 0 summer / 1 winter, wno its number (v3i: 2 x season, 2 x season + 1) */
+int  sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);
+/* the season end: places, brands, promotions, ageing, retirements, contract ends, youngsters, money; season + 1 */
+int  sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *out, SwcArena *a);
+/* FNV-1a: players (id u32, club i16, q16 u16, born u16, flags u8) and clubs (cash i32, income i32, brand i16,
+   streak u8, division u8 (255: none), level u16), little-endian bytes */
+void sm_hash(const SmWorld *w, uint32_t *players, uint32_t *clubs);
+
+extern const char *const sm_kind_names[SM_K_N];
+extern const char *const sm_reason_names[SM_R_N];
+
+/* record sizes (MC 12/11 note c): the arena / room plan in docs/market.md counts on them */
+typedef char sm_assert_player[sizeof(SmPlayer) == 14 ? 1 : -1];
+typedef char sm_assert_club[sizeof(SmClub) == 32 + 4 * SM_SQUAD_CAP ? 1 : -1];
+typedef char sm_assert_move[sizeof(SmMove) == 16 ? 1 : -1];
+
+#endif

@@ -1,0 +1,879 @@
+/* swosmarket: oracle v3i (SWOS 96/97 Mod tools/cpumarket/oracle_i.py) in C, move for move. Each function names the
+   oracle's method it mirrors; the order of every loop and draw is the oracle's, and every sort has a total key. */
+#include "swosmarket.h"
+
+static const uint8_t XI[SM_ROLES] = SM_XI_INIT;
+static const uint8_t ROLE_MIN[SM_ROLES] = SM_ROLE_MIN_INIT;
+static const uint8_t ROLE_TARGET[SM_ROLES] = SM_ROLE_TARGET_INIT;
+static const uint8_t TARGETS[SM_ROLES] = SM_TARGETS_INIT;
+static const uint8_t ROLE_RANK[SM_ROLES] = SM_ROLE_RANK_INIT;
+
+const char *const sm_kind_names[SM_K_N] = { "summer", "winter", "summer-free", "winter-free", "free", "youth",
+                                            "filler", "retire", "release", "contract-end" };
+const char *const sm_reason_names[SM_R_N] = { "need", "upgrade", "role-min", "squad-min", "youth", "age",
+                                              "squad-max", "contract" };
+
+/* ---- primitives ------------------------------------------------------------------------------------------------ */
+static int32_t floor_shr8(int32_t x) { return x >= 0 ? x >> 8 : -((-x + 255) >> 8); }
+
+static void stream(SwcRng *r, const SmWorld *w, const char *purpose, uint32_t id)
+{
+    uint8_t b[16];
+    uint32_t n = 0;
+    while (purpose[n]) { b[n] = (uint8_t)purpose[n]; n++; }
+    b[n] = (uint8_t)id; b[n + 1] = (uint8_t)(id >> 8); b[n + 2] = (uint8_t)(id >> 16); b[n + 3] = (uint8_t)(id >> 24);
+    swc_rng_stream(r, w->seed, w->season, swc_fnv1a(b, n + 4));
+}
+
+static int32_t ih(SwcRng *r, uint32_t k)
+{
+    int32_t s = (int32_t)swc_rng_below(r, k);
+    s += (int32_t)swc_rng_below(r, k);
+    s += (int32_t)swc_rng_below(r, k);
+    s += (int32_t)swc_rng_below(r, k);
+    return s - 2 * ((int32_t)k - 1);
+}
+
+static int chance(SwcRng *r, uint32_t p16) { return swc_rng_below(r, 65536u) < p16; }
+
+static int32_t curve_age(int32_t x)
+{
+    int i;
+    for (i = 0; i < SM_AGE_CURVE_N; i++) if (x <= sm_age_curve_lim[i]) return sm_age_curve16[i];
+    return sm_age_curve16[SM_AGE_CURVE_N - 1];
+}
+
+static uint32_t curve_retire(int32_t x)
+{
+    int i;
+    for (i = 0; i < SM_RETIRE_N; i++) if (x <= sm_retire_lim[i]) return sm_retire16[i];
+    return sm_retire16[SM_RETIRE_N - 1];
+}
+
+static int32_t clampq(int32_t q) { return q < 0 ? 0 : q > SM_Q_MAX16 ? SM_Q_MAX16 : q; }
+
+/* a heapsort of n u32 items with a total comparator (cmp < 0: a first) */
+typedef int (*SmCmp)(const void *ctx, uint32_t a, uint32_t b);
+static void sift(uint32_t *v, uint32_t i, uint32_t n, SmCmp cmp, const void *ctx)
+{
+    for (;;) {
+        uint32_t l = 2 * i + 1, m = i, t;
+        if (l < n && cmp(ctx, v[m], v[l]) < 0) m = l;
+        if (l + 1 < n && cmp(ctx, v[m], v[l + 1]) < 0) m = l + 1;
+        if (m == i) return;
+        t = v[i]; v[i] = v[m]; v[m] = t;
+        i = m;
+    }
+}
+static void hsort(uint32_t *v, uint32_t n, SmCmp cmp, const void *ctx)
+{
+    uint32_t i, t;
+    if (n < 2) return;
+    for (i = n / 2; i-- > 0;) sift(v, i, n, cmp, ctx);
+    for (i = n - 1; i > 0; i--) { t = v[0]; v[0] = v[i]; v[i] = t; sift(v, 0, i, cmp, ctx); }
+}
+static int cmp_i32(const void *ctx, uint32_t a, uint32_t b)
+{
+    (void)ctx;
+    return (int32_t)a < (int32_t)b ? -1 : (int32_t)a > (int32_t)b;
+}
+static void sort_i32(int32_t *v, uint32_t n) { hsort((uint32_t *)v, n, cmp_i32, 0); }
+
+static int moves_add(SmMoves *o, uint32_t season, int kind, int reason, uint32_t pid, int32_t from, int32_t to,
+                     int32_t price)
+{
+    SmMove *m;
+    if (o->n >= o->max) return SM_E_MOVES;
+    m = &o->m[o->n++];
+    m->season = (uint16_t)season; m->kind = (uint8_t)kind; m->reason = (uint8_t)reason; m->pid = pid;
+    m->from = (int16_t)from; m->to = (int16_t)to; m->price = price;
+    return SM_OK;
+}
+
+/* ---- the world -------------------------------------------------------------------------------------------------- */
+static int32_t age_of(const SmWorld *w, const SmPlayer *p) { return (int32_t)w->start_year + (int32_t)w->season - 1 - p->born; }
+
+static int32_t value(uint32_t q16, int32_t age)
+{
+    int b = 0;
+    while (b < 4 && age > sm_age_bands[b]) b++;
+    return (int32_t)(sm_val_base[q16] * sm_age_fac256[b] >> 8);
+}
+static int32_t val(const SmWorld *w, const SmPlayer *p) { return value(p->q, age_of(w, p)); }
+
+static int32_t squad_value(const SmWorld *w, const SmClub *c)
+{
+    int32_t s = 0;
+    uint32_t i;
+    for (i = 0; i < c->n; i++) s += val(w, &w->pl[c->players[i]]);
+    return s;
+}
+
+static void add(SmWorld *w, SmClub *c, uint32_t pid)
+{
+    c->players[c->n++] = pid;
+    c->rc[w->pl[pid].role]++;
+}
+
+static void rem(SmWorld *w, SmClub *c, uint32_t pid)
+{
+    uint32_t i, j;
+    for (i = 0; i < c->n; i++) if (c->players[i] == pid) break;
+    for (j = i; j + 1 < c->n; j++) c->players[j] = c->players[j + 1];
+    c->n--;
+    c->rc[w->pl[pid].role]--;
+}
+
+/* World.xi: the best XI's 11 levels (short outfield roles filled by the best others, no goalkeeper: a 0) */
+static void sort_desc_u16(uint16_t *v, uint32_t n)
+{
+    uint32_t i, j;
+    for (i = 1; i < n; i++) { uint16_t x = v[i]; for (j = i; j > 0 && v[j - 1] < x; j--) v[j] = v[j - 1]; v[j] = x; }
+}
+static void xi(const SmWorld *w, const SmClub *c, int32_t out[11])
+{
+    uint16_t by[SM_ROLES][SM_SQUAD_CAP], rest[SM_SQUAD_CAP];
+    uint32_t nb[SM_ROLES] = {0, 0, 0, 0}, nr = 0, i, r, k = 0, holes = 0, ri = 0;
+    for (i = 0; i < c->n; i++) { const SmPlayer *p = &w->pl[c->players[i]]; by[p->role][nb[p->role]++] = p->q; }
+    for (r = 0; r < SM_ROLES; r++) sort_desc_u16(by[r], nb[r]);
+    if (!nb[SM_G]) out[k++] = 0;
+    for (r = 0; r < SM_ROLES; r++) {
+        for (i = 0; i < nb[r] && i < XI[r]; i++) out[k++] = by[r][i];
+        if (r != SM_G) {
+            for (i = XI[r]; i < nb[r]; i++) rest[nr++] = by[r][i];
+            if (nb[r] < XI[r]) holes += XI[r] - nb[r];
+        }
+    }
+    sort_desc_u16(rest, nr);
+    for (i = 0; i < holes; i++) out[k++] = ri < nr ? rest[ri++] : 0;
+}
+
+static int32_t xi_median(const SmWorld *w, const SmClub *c)
+{
+    int32_t x[11];
+    xi(w, c, x);
+    sort_i32(x, 11);
+    return x[5];
+}
+
+/* World.xi_ids: per role the best XI[r] by (q, pid) descending */
+static uint32_t xi_ids(const SmWorld *w, const SmClub *c, uint32_t out[11])
+{
+    uint32_t r, i, j, n = 0;
+    for (r = 0; r < SM_ROLES; r++) {
+        uint32_t ids[SM_SQUAD_CAP], m = 0;
+        for (i = 0; i < c->n; i++) if (w->pl[c->players[i]].role == r) {
+            uint32_t x = c->players[i];
+            for (j = m; j > 0; j--) {
+                const SmPlayer *a = &w->pl[ids[j - 1]], *b = &w->pl[x];
+                if (a->q > b->q || (a->q == b->q && ids[j - 1] > x)) break;
+                ids[j] = ids[j - 1];
+            }
+            ids[j] = x;
+            m++;
+        }
+        for (i = 0; i < m && i < XI[r]; i++) out[n++] = ids[i];
+    }
+    return n;
+}
+
+/* ---- money ------------------------------------------------------------------------------------------------------ */
+static int16_t brand0(int32_t sv, int32_t m)
+{
+    uint64_t s = (uint64_t)(sv > 1 ? sv : 1) * 65536u, mm = (uint64_t)(m > 1 ? m : 1);
+    int32_t lo = -SM_BRAND_MAX, hi = SM_BRAND_MAX;
+    if (mm * sm_eb65536[0] > s) return (int16_t)lo;
+    while (lo < hi) {
+        int32_t mid = (lo + hi + 1) / 2;          /* (lo + hi + 1 >= -767: C's / truncates; Python // floors: */
+        if (lo + hi + 1 < 0 && (lo + hi + 1) % 2) mid -= 1;       /*  the floor for an odd negative sum) */
+        if (mm * sm_eb65536[mid + SM_BRAND_MAX] <= s) lo = mid; else hi = mid - 1;
+    }
+    return (int16_t)lo;
+}
+
+static int32_t income(const SmWorld *w, const SmClub *c)
+{
+    int32_t base = w->level_base[c->level] >= 0 ? w->level_base[c->level] : w->base_min, f = 256, b;
+    if (c->nplace > 1) {
+        int32_t d = c->nplace - 1;
+        f = (SM_PLACE_HI256 * d - (SM_PLACE_HI256 - SM_PLACE_LO256) * (int32_t)c->place) / d;
+    }
+    b = c->brand < -SM_EXPB_MAX ? -SM_EXPB_MAX : c->brand > SM_EXPB_MAX ? SM_EXPB_MAX : c->brand;
+    return (int32_t)((uint64_t)base * (uint64_t)f * sm_expb4096[b + SM_EXPB_MAX] >> 20);
+}
+
+/* per-level medians: the values v[i] of the items with key[i] == level; out[level] = sorted[len / 2] or -1 */
+static int level_medians(const SmWorld *w, const uint16_t *key, const int32_t *v, uint32_t n, int32_t *out,
+                         SwcArena *a, int32_t *lo25, int32_t *hi95)
+{
+    uint32_t mark = a->used, *cnt = swc_alloc(a, 4u * (w->nkeys + 1u)), i, k;
+    int32_t *buf = swc_alloc(a, 4u * (n ? n : 1u));
+    uint32_t *at;
+    if (!cnt || !buf) { swc_reset(a, mark); return SM_E_NOMEM; }
+    for (i = 0; i < n; i++) cnt[key[i] + 1]++;
+    for (k = 0; k < w->nkeys; k++) cnt[k + 1] += cnt[k];
+    at = swc_alloc(a, 4u * (w->nkeys ? w->nkeys : 1u));
+    if (!at) { swc_reset(a, mark); return SM_E_NOMEM; }
+    for (k = 0; k < w->nkeys; k++) at[k] = cnt[k];
+    for (i = 0; i < n; i++) buf[at[key[i]]++] = v[i];
+    for (k = 0; k < w->nkeys; k++) {
+        uint32_t m = cnt[k + 1] - cnt[k];
+        int32_t *s = buf + cnt[k];
+        if (!m) { if (out) out[k] = -1; continue; }
+        sort_i32(s, m);
+        if (out) out[k] = s[m / 2];
+        if (lo25) lo25[k] = s[m / 4];
+        if (hi95) hi95[k] = s[(SM_LEVEL_CAP_PCT100 * m / 100 < m - 1) ? SM_LEVEL_CAP_PCT100 * m / 100 : m - 1];
+    }
+    swc_reset(a, mark);
+    return SM_OK;
+}
+
+int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a)
+{
+    uint32_t i, j, mark, n = 0, sum = 0;           /* (q16 sums: <= 784 per player, no 64-bit division) */
+    uint16_t *key;
+    int32_t *v, *med;
+    if (!w || !a || profile > 1 || !w->nkeys) return SM_E_ARG;
+    w->seed = seed; w->profile = profile; w->season = 1;
+    w->level_base = swc_alloc(a, 4u * w->nkeys);
+    w->level_youth = swc_alloc(a, 4u * w->nkeys);
+    if (!w->level_base || !w->level_youth) return SM_E_NOMEM;
+    mark = a->used;
+    key = swc_alloc(a, 2u * 11u * w->nc);
+    v = swc_alloc(a, 4u * 11u * w->nc);
+    med = swc_alloc(a, 4u * w->nkeys);
+    if (!key || !v || !med) return SM_E_NOMEM;
+    for (i = 0; i < w->nc; i++) { key[i] = w->cl[i].level; v[i] = squad_value(w, &w->cl[i]); }
+    if (level_medians(w, key, v, w->nc, med, a, 0, 0)) return SM_E_NOMEM;
+    w->base_min = -1;
+    for (i = 0; i < w->nkeys; i++) {
+        w->level_base[i] = med[i] >= 0 ? med[i] * SM_INCOME_SHARE256 >> 8 : -1;
+        if (w->level_base[i] >= 0 && (w->base_min < 0 || w->level_base[i] < w->base_min)) w->base_min = w->level_base[i];
+    }
+    for (i = 0; i < w->nc; i++) {                        /* the XI levels by level key; the youngsters' nationality */
+        SmClub *c = &w->cl[i];
+        int32_t x[11];
+        uint32_t bestn = 0, bestc = 0;
+        xi(w, c, x);
+        for (j = 0; j < 11; j++) { key[n] = c->level; v[n++] = x[j]; }
+        c->nat = 0;
+        for (j = 0; j < c->n; j++) {
+            uint32_t k, cnt = 0, nat = w->pl[c->players[j]].nat;
+            for (k = 0; k < c->n; k++) cnt += w->pl[c->players[k]].nat == nat;
+            if (cnt > bestc || (cnt == bestc && nat < bestn)) { bestc = cnt; bestn = nat; }
+        }
+        c->nat = (uint16_t)bestn;
+    }
+    if (level_medians(w, key, v, n, w->level_youth, a, 0, 0)) return SM_E_NOMEM;
+    for (i = 0; i < w->nc; i++) { key[i] = w->cl[i].level; v[i] = squad_value(w, &w->cl[i]); }
+    if (level_medians(w, key, v, w->nc, med, a, 0, 0)) return SM_E_NOMEM;
+    for (i = 0; i < w->nc; i++) {
+        SmClub *c = &w->cl[i];
+        c->brand = brand0(v[i], med[c->level]);
+        c->place = c->nplace = 0;
+        c->streak = 0;
+        c->income = income(w, c);
+        c->cash = c->income * SM_TRANSFER_SHARE256 >> 8;
+        c->arrivals = c->sold_starters = 0;
+    }
+    swc_reset(a, mark);
+    n = 0;
+    for (i = 0; i < w->nc; i++) for (j = 0; j < w->cl[i].n; j++) { sum += w->pl[w->cl[i].players[j]].q; n++; }
+    w->q0 = n ? (int32_t)(sum / n) : 0;
+    w->drift = 0;
+    return SM_OK;
+}
+
+/* ---- players made by the market --------------------------------------------------------------------------------- */
+static int make_player(SmWorld *w, SmClub *c, int youth, int role, int why, SmMoves *o)
+{
+    SwcRng r;
+    SmPlayer *p;
+    uint32_t slot = w->np;
+    int32_t med, q, age;
+    if (role < 0) {
+        int k, bt = -1000, br = -1;
+        for (k = 0; k < SM_ROLES; k++) {
+            int t = (int)ROLE_TARGET[k] - c->rc[k];
+            if (br < 0 || t > bt || (t == bt && ROLE_RANK[k] > ROLE_RANK[br])) { bt = t; br = k; }
+        }
+        role = br;
+    }
+    if (slot >= w->cap) return SM_E_FULL;
+    stream(&r, w, "mkpl", slot);
+    med = xi_median(w, c);
+    if (youth) {
+        int32_t ly = w->level_youth[c->level] >= 0 ? w->level_youth[c->level] : med;
+        int32_t ym = (((256 - SM_YOUTH_MIX256) * med + SM_YOUTH_MIX256 * ly) >> 8) - SM_YOUTH_BELOW16
+                     - SM_YOUTH_FEEDBACK * w->drift;
+        q = ym + ih(&r, SM_YOUTH_K);
+        age = SM_YOUTH_AGE0 + (int32_t)swc_rng_below(&r, SM_YOUTH_AGEN);
+    } else {
+        q = med - SM_FILLER_BELOW16 + ih(&r, SM_FILLER_K);
+        age = SM_FILLER_AGE0 + (int32_t)swc_rng_below(&r, SM_FILLER_AGEN);
+    }
+    p = &w->pl[slot];
+    p->nat = c->nat;
+    p->role = (uint8_t)role;
+    p->born = (uint16_t)((int32_t)w->start_year + (int32_t)w->season - 1 - age);
+    p->q = (uint16_t)clampq(q);
+    p->club = (int16_t)(c - w->cl);
+    p->moved_w = -1;
+    p->fa_since = 0;
+    p->flags = (uint8_t)(SM_F_GEN | (youth ? 0 : SM_F_FILLER));
+    w->np++;
+    if (c->n >= SM_SQUAD_CAP) return SM_E_STATE;
+    add(w, c, slot);
+    return moves_add(o, w->season, youth ? SM_K_YOUTH : SM_K_FILLER, why, slot, SM_GEN, p->club,
+                     (int32_t)p->q * 10000 + p->born);
+}
+
+/* ---- the market ------------------------------------------------------------------------------------------------- */
+static int release(SmWorld *w, SmClub *c, SmMoves *o)
+{
+    uint32_t ids[SM_SQUAD_CAP], n = c->n, i, j;
+    for (i = 0; i < n; i++) {                    /* by (q, -age, id) ascending */
+        uint32_t x = c->players[i];
+        const SmPlayer *b = &w->pl[x];
+        for (j = i; j > 0; j--) {
+            const SmPlayer *a = &w->pl[ids[j - 1]];
+            int32_t aa = age_of(w, a), ab = age_of(w, b);
+            if (a->q < b->q || (a->q == b->q && (aa > ab || (aa == ab && ids[j - 1] < x)))) break;
+            ids[j] = ids[j - 1];
+        }
+        ids[j] = x;
+    }
+    for (i = 0; i < n; i++) {
+        SmPlayer *p = &w->pl[ids[i]];
+        if (c->rc[p->role] > ROLE_MIN[p->role]) {
+            rem(w, c, ids[i]);
+            p->club = SM_FA;
+            p->fa_since = (uint16_t)w->season;
+            return moves_add(o, w->season, SM_K_RELEASE, SM_R_SQUAD_MAX, ids[i], (int32_t)(c - w->cl), SM_FA, 0);
+        }
+    }
+    return SM_E_STATE;                           /* (nobody above a role minimum: the oracle would loop) */
+}
+
+static int sign_fa_or_fill(SmWorld *w, SmClub *c, int role, int why, SmMoves *o)
+{
+    uint32_t i, best = 0xFFFFFFFFu;
+    for (i = 0; i < w->np; i++) {
+        const SmPlayer *p = &w->pl[i];
+        if (p->club == SM_FA && p->role == role && (best == 0xFFFFFFFFu || p->q > w->pl[best].q)) best = i;
+    }
+    if (best != 0xFFFFFFFFu) {
+        if (c->n >= SM_SQUAD_CAP) return SM_E_STATE;
+        w->pl[best].club = (int16_t)(c - w->cl);
+        add(w, c, best);
+        return moves_add(o, w->season, SM_K_FREE, why, best, SM_FA, (int32_t)(c - w->cl), 0);
+    }
+    return make_player(w, c, 0, role, why, o);
+}
+
+static int fix_squads(SmWorld *w, SmMoves *o, uint32_t *fills)
+{
+    uint32_t i;
+    int r, e;
+    for (i = 0; i < w->nc; i++) {
+        SmClub *c = &w->cl[i];
+        while (c->n > SM_SQUAD_MAX) if ((e = release(w, c, o))) return e;
+        for (r = 0; r < SM_ROLES; r++)
+            while (c->rc[r] < ROLE_MIN[r]) { if ((e = sign_fa_or_fill(w, c, r, SM_R_ROLE_MIN, o))) return e; (*fills)++; }
+        while (c->n < SM_SQUAD_MIN) {
+            int k, bt = 1000, br = 0;
+            for (k = 0; k < SM_ROLES; k++) {
+                int t = c->rc[k] - (int)ROLE_TARGET[k];
+                if (t < bt) { bt = t; br = k; }
+            }
+            if ((e = sign_fa_or_fill(w, c, br, SM_R_SQUAD_MIN, o))) return e;
+            (*fills)++;
+        }
+    }
+    return SM_OK;
+}
+
+typedef struct { const SmWorld *w; const int32_t *age; } SortCtx;
+
+static int cmp_listing(const void *ctx, uint32_t a, uint32_t b)   /* (age < SURPLUS_AGE, q, id) */
+{
+    const SortCtx *s = ctx;
+    const SmPlayer *pa = &s->w->pl[a], *pb = &s->w->pl[b];
+    int ya = age_of(s->w, pa) < SM_SURPLUS_AGE, yb = age_of(s->w, pb) < SM_SURPLUS_AGE;
+    if (ya != yb) return ya - yb;
+    if (pa->q != pb->q) return pa->q < pb->q ? -1 : 1;
+    return a < b ? -1 : a > b;
+}
+
+static int cmp_byrole(const void *ctx, uint32_t a, uint32_t b)    /* (-q, id) */
+{
+    const SortCtx *s = ctx;
+    const SmPlayer *pa = &s->w->pl[a], *pb = &s->w->pl[b];
+    if (pa->q != pb->q) return pa->q > pb->q ? -1 : 1;
+    return a < b ? -1 : a > b;
+}
+
+typedef struct { uint64_t key; uint32_t idx; } Buyer;
+
+typedef struct { uint8_t role, why; int32_t lo; } Need;
+
+static uint32_t needs(const SmWorld *w, const SmClub *c, int32_t lo25, Need *out)
+{
+    const SmProfile *pf = &sm_profiles[w->profile];
+    uint32_t n = 0, r, i, j, nu = 0;
+    int32_t um;
+    struct { int32_t q; uint8_t rank, role; } ups[11], t;
+    for (r = 0; r < SM_ROLES; r++) {
+        int k = (int)TARGETS[r] - c->rc[r];
+        while (k-- > 0) { out[n].role = (uint8_t)r; out[n].lo = lo25 - SM_NEED_BELOW16; out[n].why = SM_R_NEED; n++; }
+    }
+    for (r = 0; r < SM_ROLES; r++) {
+        uint16_t q[SM_SQUAD_CAP];
+        uint32_t m = 0;
+        for (i = 0; i < c->n; i++) if (w->pl[c->players[i]].role == r) q[m++] = w->pl[c->players[i]].q;
+        sort_desc_u16(q, m);
+        for (i = 0; i < m && i < XI[r]; i++) { ups[nu].q = q[i]; ups[nu].rank = ROLE_RANK[r]; ups[nu].role = (uint8_t)r; nu++; }
+    }
+    for (i = 1; i < nu; i++) {                   /* (q, rank) ascending */
+        t = ups[i];
+        for (j = i; j > 0 && (ups[j - 1].q > t.q || (ups[j - 1].q == t.q && ups[j - 1].rank > t.rank)); j--) ups[j] = ups[j - 1];
+        ups[j] = t;
+    }
+    um = pf->upgrade16 + SM_SATIATION16 * (c->streak < SM_SATIATION_MAX ? c->streak : SM_SATIATION_MAX);
+    for (i = 0; i < nu; i++) { out[n].role = ups[i].role; out[n].lo = ups[i].q + um; out[n].why = SM_R_UPGRADE; n++; }
+    return n;
+}
+
+static uint32_t bisect(const uint32_t *lst, uint32_t n, const SmWorld *w, int32_t x, int right)
+{   /* over the ascending -q of lst */
+    uint32_t lo = 0, hi = n;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        int32_t nq = -(int32_t)w->pl[lst[mid]].q;
+        if (nq < x || (right && nq == x)) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+static int find(SmWorld *w, SwcRng *rng, SmClub *c, int role, int32_t lo, int32_t hi, const uint32_t *lst,
+                uint32_t nl, uint32_t wno, uint32_t *pick, int32_t *price_out)
+{
+    const SmProfile *pf = &sm_profiles[w->profile];
+    uint32_t i0 = bisect(lst, nl, w, -hi, 0), i1 = bisect(lst, nl, w, -lo, 1), n, idx[SM_CANDIDATES], ni = 0, i, j;
+    uint32_t bp[SM_CANDIDATES], nb;
+    int32_t bpr[SM_CANDIDATES];
+    int pass, home_first;
+    if (i1 <= i0) return 0;
+    n = i1 - i0;
+    if (n <= SM_CANDIDATES) {
+        for (i = 0; i < n; i++) idx[ni++] = i0 + i;
+    } else {                                     /* Floyd: CANDIDATES distinct of n, then ascending */
+        for (j = n - SM_CANDIDATES; j < n; j++) {
+            uint32_t t = swc_rng_below(rng, j + 1), in = 0;
+            for (i = 0; i < ni; i++) if (idx[i] == t) { in = 1; break; }
+            idx[ni++] = in ? j : t;
+        }
+        for (i = 1; i < ni; i++) { uint32_t x = idx[i]; for (j = i; j > 0 && idx[j - 1] > x; j--) idx[j] = idx[j - 1]; idx[j] = x; }
+        for (i = 0; i < ni; i++) idx[i] += i0;
+    }
+    home_first = chance(rng, SM_HOME_BIAS16);
+    for (pass = home_first ? 0 : 1; pass < 2; pass++) {
+        int home = pass == 0;
+        int32_t bq = -1;
+        nb = 0;
+        for (i = 0; i < ni; i++) {
+            uint32_t pid = lst[idx[i]];
+            SmPlayer *p = &w->pl[pid];
+            int32_t price;
+            if (p->club == SM_RETIRED || p->club == (int16_t)(c - w->cl) || p->moved_w == (int16_t)wno) continue;
+            if (p->club == SM_FA) {
+                price = val(w, p) * SM_PRICE_FREE256 >> 8;
+            } else {
+                const SmClub *s = &w->cl[p->club];
+                if (home && s->home != c->home) continue;
+                if (s->n <= SM_SQUAD_MIN || s->rc[role] <= ROLE_MIN[role]) continue;
+                if (p->flags & SM_F_LISTED) price = val(w, p) * SM_PRICE_LISTED256 >> 8;
+                else if (s->sold_starters < pf->sell_starters && (s->income < c->income || s->streak >= SM_EXODUS_STREAK))
+                    price = val(w, p) * SM_PRICE_UNLISTED256 >> 8;
+                else continue;
+                if (s->home != c->home) price = price * SM_PRICE_FOREIGN256 >> 8;
+            }
+            if (price > c->cash) continue;
+            if ((int32_t)p->q > bq) { nb = 0; bq = p->q; }
+            if ((int32_t)p->q == bq) { bp[nb] = pid; bpr[nb] = price; nb++; }
+        }
+        if (nb) {
+            uint32_t k = swc_rng_below(rng, nb);
+            *pick = bp[k];
+            *price_out = bpr[k];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int transfer(SmWorld *w, uint32_t pid, SmClub *c, int32_t price, int kind, int why, uint32_t wno, SmMoves *o)
+{
+    SmPlayer *p = &w->pl[pid];
+    int e;
+    if (c->n >= SM_SQUAD_CAP) return SM_E_STATE;
+    if (p->club == SM_FA) {
+        add(w, c, pid);
+        c->cash -= price;
+        c->arrivals++;
+        p->club = (int16_t)(c - w->cl); p->moved_w = (int16_t)wno;
+        e = moves_add(o, w->season, kind == 0 ? SM_K_SUMMER_FREE : SM_K_WINTER_FREE, why, pid, SM_FA, p->club, price);
+    } else {
+        SmClub *s = &w->cl[p->club];
+        int32_t from = p->club;
+        if (!(p->flags & SM_F_LISTED)) s->sold_starters++;
+        rem(w, s, pid);
+        add(w, c, pid);
+        s->cash += price;
+        c->cash -= price;
+        c->arrivals++;
+        p->club = (int16_t)(c - w->cl); p->moved_w = (int16_t)wno;
+        p->flags &= (uint8_t)~SM_F_LISTED;
+        e = moves_add(o, w->season, kind == 0 ? SM_K_SUMMER : SM_K_WINTER, why, pid, from, p->club, price);
+    }
+    if (e) return e;
+    if (c->n > SM_SQUAD_MAX) return release(w, c, o);
+    return SM_OK;
+}
+
+static int cmp_buyer(const void *ctx, uint32_t a, uint32_t b)     /* (-key, idx) */
+{
+    const Buyer *v = ctx;
+    if (v[a].key != v[b].key) return v[a].key > v[b].key ? -1 : 1;
+    return v[a].idx < v[b].idx ? -1 : v[a].idx > v[b].idx;
+}
+
+int sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *o, SwcArena *a)
+{
+    const SmProfile *pf;
+    SwcRng rng;
+    uint32_t mark, i, j, r, n = 0, nbuy = 0, *lst[SM_ROLES], nl[SM_ROLES] = {0, 0, 0, 0}, *order, fills = 0;
+    uint16_t *key;
+    int32_t *v, *hi95, *lo25;
+    Buyer *buy;
+    SortCtx sc;
+    int e = SM_OK;
+    if (!w || !o || !a || kind < 0 || kind > 1) return SM_E_ARG;
+    pf = &sm_profiles[w->profile];
+    stream(&rng, w, "win", wno);
+    mark = a->used;
+    key = swc_alloc(a, 2u * 11u * w->nc);
+    v = swc_alloc(a, 4u * 11u * w->nc);
+    hi95 = swc_alloc(a, 4u * w->nkeys);
+    lo25 = swc_alloc(a, 4u * w->nkeys);
+    buy = swc_alloc(a, (uint32_t)sizeof(Buyer) * w->nc);
+    order = swc_alloc(a, 4u * w->nc);
+    lst[0] = swc_alloc(a, 4u * (w->np ? w->np : 1u));     /* one array: the roles' lists one after another */
+    if (!key || !v || !hi95 || !lo25 || !buy || !order || !lst[0]) { e = SM_E_NOMEM; goto out; }
+    for (i = 0; i < w->nc; i++) {                /* the level caps: the starters' 95th percentile, lower quartile */
+        int32_t x[11];
+        xi(w, &w->cl[i], x);
+        for (j = 0; j < 11; j++) { key[n] = w->cl[i].level; v[n++] = x[j]; }
+    }
+    if ((e = level_medians(w, key, v, n, 0, a, lo25, hi95))) goto out;
+    for (i = 0; i < w->np; i++) w->pl[i].flags &= (uint8_t)~SM_F_LISTED;
+    sc.w = w; sc.age = 0;
+    for (i = 0; i < w->nc; i++) {                /* the transfer lists: over the role target, ageing first */
+        SmClub *c = &w->cl[i];
+        c->arrivals = c->sold_starters = 0;
+        for (r = 0; r < SM_ROLES; r++) {
+            uint32_t ids[SM_SQUAD_CAP], m = 0, k;
+            for (j = 0; j < c->n; j++) if (w->pl[c->players[j]].role == r) ids[m++] = c->players[j];
+            hsort(ids, m, cmp_listing, &sc);
+            for (k = 0; k + TARGETS[r] < m; k++) w->pl[ids[k]].flags |= SM_F_LISTED;
+        }
+    }
+    for (i = 0; i < w->np; i++) if (w->pl[i].club != SM_RETIRED) nl[w->pl[i].role]++;
+    for (r = 1; r < SM_ROLES; r++) lst[r] = lst[r - 1] + nl[r - 1];
+    for (r = 0; r < SM_ROLES; r++) nl[r] = 0;
+    for (i = 0; i < w->np; i++) if (w->pl[i].club != SM_RETIRED) { r = w->pl[i].role; lst[r][nl[r]++] = i; }
+    for (r = 0; r < SM_ROLES; r++) hsort(lst[r], nl[r], cmp_byrole, &sc);
+    for (i = 0; i < w->nc; i++) if (chance(&rng, pf->active16[kind])) { buy[nbuy].idx = i; nbuy++; }
+    for (i = 0; i < nbuy; i++) {
+        buy[i].key = (uint64_t)(w->cl[buy[i].idx].income > 0 ? w->cl[buy[i].idx].income : 0)
+                     * (SM_BUYER_F0 + swc_rng_below(&rng, SM_BUYER_FN));
+        order[i] = i;
+    }
+    hsort(order, nbuy, cmp_buyer, buy);
+    for (i = 0; i < nbuy; i++) {
+        SmClub *c = &w->cl[buy[order[i]].idx];
+        Need nd[SM_SQUAD_CAP + 11];
+        uint32_t nn = needs(w, c, lo25[c->level], nd), k;
+        for (k = 0; k < nn; k++) {
+            uint32_t pid;
+            int32_t price;
+            if (c->arrivals >= pf->arrivals[kind]) break;
+            if (!find(w, &rng, c, nd[k].role, nd[k].lo, hi95[c->level] + SM_LEVEL_CAP_MARGIN16, lst[nd[k].role],
+                      nl[nd[k].role], wno, &pid, &price)) continue;
+            if ((e = transfer(w, pid, c, price, kind, nd[k].why, wno, o))) goto out;
+        }
+    }
+    e = fix_squads(w, o, &fills);
+out:
+    swc_reset(a, mark);
+    return e;
+}
+
+/* ---- the season end --------------------------------------------------------------------------------------------- */
+typedef struct { const SmWorld *w; const uint16_t *pts, *gms; int desc; } PpgCtx;
+
+static int cmp_ppg(const void *ctx, uint32_t a, uint32_t b)       /* points a game (exact), then the club */
+{
+    const PpgCtx *s = ctx;
+    uint32_t ga = s->gms[a] ? s->gms[a] : 1, gb = s->gms[b] ? s->gms[b] : 1;
+    uint32_t x = (uint32_t)s->pts[a] * gb, y = (uint32_t)s->pts[b] * ga;
+    if (x != y) return s->desc ? (x > y ? -1 : 1) : (x < y ? -1 : 1);
+    return a < b ? -1 : a > b;
+}
+
+static int in_list(const uint32_t *v, uint32_t n, uint32_t x)
+{
+    uint32_t i;
+    for (i = 0; i < n; i++) if (v[i] == x) return 1;
+    return 0;
+}
+
+static void relevel(SmWorld *w, SmClub *c)
+{
+    const SmCountry *co = &w->co[c->lcountry];
+    uint32_t L;
+    for (L = 0; L < co->nl; L++) {
+        const SmLevel *lv = &w->lv[co->l0 + L];
+        if (c->div >= (int16_t)lv->d0 && c->div < (int16_t)(lv->d0 + lv->nd)) { c->level = lv->key; return; }
+    }
+}
+
+static int promote(SmWorld *w, const SmTable **tab, const uint16_t *pts, const uint16_t *gms, SwcArena *a)
+{
+    uint32_t mark = a->used, ci;
+    uint32_t *down = swc_alloc(a, 4u * w->nc), *upc = swc_alloc(a, 4u * w->nc), *rest = swc_alloc(a, 4u * w->nc);
+    uint32_t *moved = swc_alloc(a, 4u * w->nc);
+    struct Plan { uint16_t up, lo; uint32_t d0, nd, u0, nu; } *plan = swc_alloc(a, (uint32_t)sizeof(struct Plan) * (w->nlv + 1u));
+    uint32_t *pd = swc_alloc(a, 4u * w->nc), *pu = swc_alloc(a, 4u * w->nc);
+    PpgCtx pc;
+    if (!down || !upc || !rest || !moved || !plan || !pd || !pu) { swc_reset(a, mark); return SM_E_NOMEM; }
+    pc.w = w; pc.pts = pts; pc.gms = gms;
+    for (ci = 0; ci < w->nco; ci++) {
+        const SmCountry *co = &w->co[ci];
+        uint32_t nmoved = 0, nplan = 0, npd = 0, npu = 0, L, p;
+        for (L = 0; L + 1 < co->nl; L++) {
+            const SmLevel *up = &w->lv[co->l0 + L], *lo = &w->lv[co->l0 + L + 1];
+            uint32_t rel = 0, pro = 0, k, d, nd = 0, nu = 0, nr, i, ok = 1;
+            for (d = up->d0; d < (uint32_t)up->d0 + up->nd; d++) rel += w->dv[co->d0 + d].relegated;
+            for (d = lo->d0; d < (uint32_t)lo->d0 + lo->nd; d++) pro += w->dv[co->d0 + d].promoted;
+            k = rel > pro ? rel : pro;
+            for (d = up->d0; d < (uint32_t)lo->d0 + lo->nd; d++) if (!tab[co->d0 + d]) ok = 0;
+            if (!k || !ok) continue;
+            for (d = up->d0; d < (uint32_t)up->d0 + up->nd; d++) {
+                const SmTable *t = tab[co->d0 + d];
+                uint32_t n = w->dv[co->d0 + d].relegated;
+                if (n) for (i = t->n > n ? t->n - n : 0; i < t->n; i++)
+                    if (!in_list(moved, nmoved, t->rows[3 * i])) down[nd++] = t->rows[3 * i];
+            }
+            nr = 0;
+            for (d = up->d0; d < (uint32_t)up->d0 + up->nd; d++) {
+                const SmTable *t = tab[co->d0 + d];
+                for (i = 0; i < t->n; i++) {
+                    uint32_t x = t->rows[3 * i];
+                    if (!in_list(down, nd, x) && !in_list(moved, nmoved, x)) rest[nr++] = x;
+                }
+            }
+            pc.desc = 0;
+            hsort(rest, nr, cmp_ppg, &pc);
+            for (i = 0; nd < k && i < nr; i++) down[nd++] = rest[i];
+            for (d = lo->d0; d < (uint32_t)lo->d0 + lo->nd; d++) {
+                const SmTable *t = tab[co->d0 + d];
+                uint32_t n = w->dv[co->d0 + d].promoted;
+                for (i = 0; i < n && i < t->n; i++) upc[nu++] = t->rows[3 * i];
+            }
+            nr = 0;
+            for (d = lo->d0; d < (uint32_t)lo->d0 + lo->nd; d++) {
+                const SmTable *t = tab[co->d0 + d];
+                for (i = 0; i < t->n; i++) if (!in_list(upc, nu, t->rows[3 * i])) rest[nr++] = t->rows[3 * i];
+            }
+            pc.desc = 1;
+            hsort(rest, nr, cmp_ppg, &pc);
+            for (i = 0; nu < k && i < nr; i++) upc[nu++] = rest[i];
+            if (nd > k) nd = k;
+            if (nu > k) nu = k;
+            for (i = 0; i < nd; i++) moved[nmoved++] = down[i];
+            for (i = 0; i < nu; i++) moved[nmoved++] = upc[i];
+            plan[nplan].up = (uint16_t)L; plan[nplan].lo = (uint16_t)(L + 1);
+            plan[nplan].d0 = npd; plan[nplan].nd = nd; plan[nplan].u0 = npu; plan[nplan].nu = nu;
+            for (i = 0; i < nd; i++) pd[npd++] = down[i];
+            for (i = 0; i < nu; i++) pu[npu++] = upc[i];
+            nplan++;
+        }
+        for (p = 0; p < nplan; p++) {            /* out of their divisions first */
+            uint32_t i;
+            for (i = 0; i < plan[p].nd; i++) w->dv[co->d0 + w->cl[pd[plan[p].d0 + i]].div].count--;
+            for (i = 0; i < plan[p].nu; i++) w->dv[co->d0 + w->cl[pu[plan[p].u0 + i]].div].count--;
+        }
+        for (p = 0; p < nplan; p++) {            /* then into the division with the most room (ties: the first) */
+            uint32_t g, i;
+            for (g = 0; g < 2; g++) {
+                const SmLevel *lv = &w->lv[co->l0 + (g == 0 ? plan[p].up : plan[p].lo)];
+                const uint32_t *mv = g == 0 ? pu + plan[p].u0 : pd + plan[p].d0;
+                uint32_t nm = g == 0 ? plan[p].nu : plan[p].nd;
+                for (i = 0; i < nm; i++) {
+                    uint32_t d, bd = lv->d0;
+                    int32_t br = -100000;
+                    for (d = lv->d0; d < (uint32_t)lv->d0 + lv->nd; d++) {
+                        const SmDiv *dv = &w->dv[co->d0 + d];
+                        int32_t room = (int32_t)dv->size - (int32_t)dv->count;
+                        if (room > br) { br = room; bd = d; }
+                    }
+                    w->dv[co->d0 + bd].count++;
+                    w->cl[mv[i]].div = (int16_t)bd;
+                }
+            }
+            for (i = 0; i < plan[p].nd; i++) relevel(w, &w->cl[pd[plan[p].d0 + i]]);
+            for (i = 0; i < plan[p].nu; i++) relevel(w, &w->cl[pu[plan[p].u0 + i]]);
+        }
+    }
+    swc_reset(a, mark);
+    return SM_OK;
+}
+
+static int32_t transfer_share(const SmWorld *w, const SmClub *c, const int32_t *smed)
+{
+    int32_t r = squad_value(w, c) * 256 / smed[c->level];     /* (<= 32 x 24207 x 256: fits; no 64-bit division) */
+    int32_t over = r - SM_WAGE_FREE256;
+    return SM_TRANSFER_SHARE256 * 256 / (256 + SM_WAGE_K * (over > 0 ? over : 0));
+}
+
+int sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *o, SwcArena *a)
+{
+    const SmProfile *pf;
+    uint32_t mark, i, j, k, n = 0, year;
+    const SmTable **tab;
+    uint16_t *pts, *gms, *key;
+    int32_t *v, *smed;
+    uint32_t sum = 0;
+    int e = SM_OK;
+    if (!w || !o || !a || (nt && !t)) return SM_E_ARG;
+    pf = &sm_profiles[w->profile];
+    mark = a->used;
+    tab = swc_alloc(a, (uint32_t)sizeof(*tab) * (w->ndv ? w->ndv : 1u));
+    pts = swc_alloc(a, 2u * w->nc);
+    gms = swc_alloc(a, 2u * w->nc);
+    key = swc_alloc(a, 2u * w->nc);
+    v = swc_alloc(a, 4u * w->nc);
+    smed = swc_alloc(a, 4u * w->nkeys);
+    if (!tab || !pts || !gms || !key || !v || !smed) { e = SM_E_NOMEM; goto out; }
+    year = (uint32_t)w->start_year + w->season;
+    for (i = 0; i < nt; i++) {                   /* places, streaks, brands */
+        uint32_t nn = t[i].n, d = nn > 1 ? nn - 1 : 1, g;
+        if (t[i].country >= w->nco || t[i].local >= w->co[t[i].country].nd) { e = SM_E_ARG; goto out; }
+        g = w->co[t[i].country].d0 + t[i].local;
+        tab[g] = &t[i];
+        for (k = 0; k < nn; k++) {
+            SmClub *c = &w->cl[t[i].rows[3 * k]];
+            int32_t b;
+            pts[t[i].rows[3 * k]] = t[i].rows[3 * k + 1];
+            gms[t[i].rows[3 * k]] = t[i].rows[3 * k + 2];
+            c->place = (uint16_t)k; c->nplace = (uint16_t)nn;
+            c->streak = k == 0 ? (uint8_t)(c->streak < 255 ? c->streak + 1 : 255) : 0;
+            b = floor_shr8((int32_t)c->brand * SM_BRAND_KEEP256) + (int32_t)((2u * SM_BRAND_SUCC * (d - k)) / d) - SM_BRAND_SUCC;
+            c->brand = (int16_t)b;
+        }
+    }
+    if ((e = promote(w, tab, pts, gms, a))) goto out;
+    for (i = 0; i < w->np; i++) {                /* ageing, retirements */
+        SmPlayer *p = &w->pl[i];
+        SwcRng r;
+        int32_t ag, ae, ar;
+        if (p->club == SM_RETIRED) continue;
+        ag = (int32_t)year - p->born;
+        ae = ag - (p->role == SM_G ? SM_GK_AGE_SHIFT : 0);
+        stream(&r, w, "age", i);
+        p->q = (uint16_t)clampq((int32_t)p->q + curve_age(ae) + ih(&r, SM_AGE_K));
+        ar = ag - (p->role == SM_G ? SM_RETIRE_GK_SHIFT : 0);
+        if (chance(&r, curve_retire(ar)) ||
+            (p->club == SM_FA && (ag >= SM_FA_RETIRE_AGE || (int32_t)w->season - (int32_t)p->fa_since >= 1))) {
+            if ((e = moves_add(o, w->season, SM_K_RETIRE, SM_R_AGE, i, p->club, SM_RETIRED, 0))) goto out;
+            if (p->club >= 0) rem(w, &w->cl[p->club], i);
+            p->club = SM_RETIRED;
+        }
+    }
+    w->freed = 0;
+    for (i = 0; i < w->nc; i++) {                /* contract ends: outside the XI, above the minima */
+        SmClub *c = &w->cl[i];
+        uint32_t x[11], nx = xi_ids(w, c, x), ids[SM_SQUAD_CAP], m = c->n;
+        for (j = 0; j < m; j++) ids[j] = c->players[j];
+        for (j = 0; j < m; j++) {
+            SmPlayer *p = &w->pl[ids[j]];
+            SwcRng r;
+            if (in_list(x, nx, ids[j]) || c->n <= SM_SQUAD_MIN || c->rc[p->role] <= ROLE_MIN[p->role]) continue;
+            stream(&r, w, "cend", ids[j]);
+            if (!chance(&r, pf->contract16)) continue;
+            rem(w, c, ids[j]);
+            p->club = SM_FA;
+            p->fa_since = (uint16_t)(w->season + 1);
+            if ((e = moves_add(o, w->season, SM_K_CONTRACT_END, SM_R_CONTRACT, ids[j], (int32_t)i, SM_FA, 0))) goto out;
+            w->freed++;
+        }
+    }
+    w->season++;
+    n = 0;
+    for (i = 0; i < w->nc; i++) for (j = 0; j < w->cl[i].n; j++) { sum += w->pl[w->cl[i].players[j]].q; n++; }
+    w->drift = (n ? (int32_t)(sum / n) : 0) - w->q0;
+    for (i = 0; i < w->nc; i++) { key[i] = w->cl[i].level; v[i] = squad_value(w, &w->cl[i]); }
+    if ((e = level_medians(w, key, v, w->nc, smed, a, 0, 0))) goto out;
+    for (i = 0; i < w->nkeys; i++) if (smed[i] <= 0) smed[i] = 1;
+    for (i = 0; i < w->nc; i++) {                /* youngsters, income, cash */
+        SmClub *c = &w->cl[i];
+        SwcRng r;
+        uint32_t ny;
+        int32_t cap, add_;
+        stream(&r, w, "ycnt", i);
+        ny = SM_YOUTH_MIN + swc_rng_below(&r, SM_YOUTH_N);
+        for (k = 0; k < ny; k++)
+            if (c->n < SM_SQUAD_MAX && (e = make_player(w, c, 1, -1, SM_R_YOUTH, o))) goto out;
+        c->income = income(w, c);
+        add_ = transfer_share(w, c, smed) * c->income >> 8;
+        cap = c->income * SM_CASH_CAP256 >> 8;
+        c->cash = c->cash + add_ < cap ? c->cash + add_ : cap;
+    }
+out:
+    swc_reset(a, mark);
+    return e;
+}
+
+/* ---- hashes ----------------------------------------------------------------------------------------------------- */
+void sm_hash(const SmWorld *w, uint32_t *hp, uint32_t *hc)
+{
+    uint32_t h = 2166136261u, i;
+    uint8_t b[16];
+    for (i = 0; i < w->np; i++) {
+        const SmPlayer *p = &w->pl[i];
+        uint16_t c = (uint16_t)p->club;
+        b[0] = (uint8_t)i; b[1] = (uint8_t)(i >> 8); b[2] = (uint8_t)(i >> 16); b[3] = (uint8_t)(i >> 24);
+        b[4] = (uint8_t)c; b[5] = (uint8_t)(c >> 8);
+        b[6] = (uint8_t)p->q; b[7] = (uint8_t)(p->q >> 8);
+        b[8] = (uint8_t)p->born; b[9] = (uint8_t)(p->born >> 8);
+        b[10] = (uint8_t)(p->flags & (SM_F_GEN | SM_F_FILLER));
+        h = swc_fnv1a_more(h, b, 11);
+    }
+    *hp = h;
+    h = 2166136261u;
+    for (i = 0; i < w->nc; i++) {
+        const SmClub *c = &w->cl[i];
+        uint32_t ca = (uint32_t)c->cash, in = (uint32_t)c->income;
+        uint16_t br = (uint16_t)c->brand;
+        b[0] = (uint8_t)ca; b[1] = (uint8_t)(ca >> 8); b[2] = (uint8_t)(ca >> 16); b[3] = (uint8_t)(ca >> 24);
+        b[4] = (uint8_t)in; b[5] = (uint8_t)(in >> 8); b[6] = (uint8_t)(in >> 16); b[7] = (uint8_t)(in >> 24);
+        b[8] = (uint8_t)br; b[9] = (uint8_t)(br >> 8);
+        b[10] = c->streak;
+        b[11] = c->div < 0 ? 255 : (uint8_t)c->div;
+        b[12] = (uint8_t)c->level; b[13] = (uint8_t)(c->level >> 8);
+        h = swc_fnv1a_more(h, b, 14);
+    }
+    *hc = h;
+}

@@ -78,3 +78,5 @@ clean:
 	rm -rf $(OUT)
 
 .PHONY: all test clean rules-check
+
+include market/market.mk
