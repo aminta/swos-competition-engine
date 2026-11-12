@@ -2,7 +2,7 @@
 # The market module against oracle v3i's goldens: sm_run SAMPLE_DIR's world on every tables-<profile>-s<seed>.smt,
 # then the trace (hashes after every step) and the moves, byte for byte; the first difference is reported.
 # tables-h-<tag>.smt: the same run with oracle_i.TestHuman's moves (human-<tag>.tsv, SM_RUN_HUMAN) against
-# golden-h-*. SM_RUN_BUDGET (sm_run) applies to every run.
+# golden-h-*; tables-h2-: TestHuman2 (the exe's week rule, contested buys: the human always wins), human2-, golden-h2-. SM_RUN_BUDGET (sm_run) applies to every run.
 # sh tests/market/check.sh SM_RUN SAMPLE_DIR OUT_DIR
 set -eu
 run=$1
@@ -14,12 +14,15 @@ n=0
 for t in "$dir"/tables-*.smt; do
     tag=${t##*/tables-}
     tag=${tag%.smt}
-    base=${tag#h-}
+    g=""                                         # tables-h-<tag> / -h2-: the runs with oracle_i.TestHuman's / 2's moves
+    hum=""
+    base=$tag
+    case "$tag" in
+        h-*) g=h-; base=${tag#h-}; hum=$dir/human-$base.tsv ;;
+        h2-*) g=h2-; base=${tag#h2-}; hum=$dir/human2-$base.tsv ;;
+    esac
     prof=${base%-s*}
     seed=${base##*-s}
-    g=""                                         # tables-h-<tag>: the run with oracle_i.TestHuman's moves
-    hum=""
-    if [ "$tag" != "$base" ]; then g=h-; hum=$dir/human-$base.tsv; fi
     if ! SM_RUN_HUMAN=$hum "$run" "$dir/world.smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
         echo "market $tag: sm_run failed"
         cat "$out/log-$tag.txt"
@@ -50,5 +53,5 @@ for t in "$dir"/tables-*.smt; do
         echo "market $tag: $(wc -l < "$out/moves-$tag.tsv" | tr -d ' ') moves, $(wc -l < "$out/trace-$tag.tsv" | tr -d ' ') hashes: exact ($(sed 's/^sm_run: //' "$out/log-$tag.txt"))"
     fi
 done
-if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-: with its test human's moves between the buyers)"; fi
+if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-: with its test humans' moves between the buyers)"; fi
 exit $fail

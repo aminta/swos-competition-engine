@@ -66,7 +66,7 @@ static void moves(FILE *f, const SmMoves *m)
     uint32_t i;
     for (i = 0; i < m->n; i++) {
         const SmMove *x = &m->m[i];
-        fprintf(f, "%u\t%s\t%s\t%u\t%d\t%d\t%d\n", x->season, sm_kind_names[x->kind], sm_reason_names[x->reason], x->pid,
+        fprintf(f, "%u\t%s\t%s\t%u\t%d\t%d\t%d\n", x->season, sm_kind_names[x->kind], sm_reason_names[x->reason & 0x7F], x->pid,
                 x->from, x->to, x->price);
     }
 }
@@ -131,6 +131,65 @@ static int full_test, plain;
 static uint32_t nfull, npmax, dropped, roommax[2];
 static double tmax[3];
 
+/* every player in exactly one place: his club's list once (and no other), or a free agent / retired */
+static void squads_check(const SmWorld *w, const char *what, uint32_t s)
+{
+    uint32_t i, j, inl = 0, out = 0, *seen = calloc(w->np ? w->np : 1, 4);
+    if (!seen) die("memory");
+    for (i = 0; i < w->nc; i++)
+        for (j = 0; j < w->cl[i].n; j++) {
+            uint32_t x = w->cl[i].players[j];
+            if (x >= w->np || seen[x]++ || w->pl[x].club != (int16_t)i) {
+                fprintf(stderr, "sm_run: %s, season %u: player %u in club %u's list twice or not his club\n", what, s, x, i);
+                exit(1);
+            }
+            inl++;
+        }
+    for (i = 0; i < w->np; i++) if (w->pl[i].club < 0) out++;
+    if (inl + out != w->np) { fprintf(stderr, "sm_run: %s, season %u: %u listed + %u out != %u\n", what, s, inl, out, w->np); exit(1); }
+    free(seen);
+}
+
+/* SM_RUN_UNDO_TEST=1: the undo of a purchase AND a later release of the same player (the sample never has one):
+   world A: the human buys P from S directly; world B: P went S -> Y -> free agents in a block (made by notes, logged
+   as the CPU's moves), then the human buys P with from_seen = S. Both hashes must agree, and B's block entries
+   become void. */
+static void undo_test(const SmWorld *w0, SwcArena *a)
+{
+    SmWorld A = *w0, B = *w0;
+    SmMove m[2];
+    SmMoves blk;
+    uint32_t i, ha, hca, hb, hcb, x = 0;
+    int16_t S = -1, Y = -1, H = -1;
+    (void)a;
+    A.pl = malloc(w0->cap * sizeof *w0->pl); B.pl = malloc(w0->cap * sizeof *w0->pl);
+    A.cl = malloc(w0->nc * sizeof *w0->cl); B.cl = malloc(w0->nc * sizeof *w0->cl);
+    if (!A.pl || !B.pl || !A.cl || !B.cl) die("memory");
+    memcpy(A.pl, w0->pl, w0->np * sizeof *w0->pl); memcpy(B.pl, w0->pl, w0->np * sizeof *w0->pl);
+    memcpy(A.cl, w0->cl, w0->nc * sizeof *w0->cl); memcpy(B.cl, w0->cl, w0->nc * sizeof *w0->cl);
+    A.lst = B.lst = 0; A.lst_np = B.lst_np = 0;
+    for (i = 0; i < w0->nc && (S < 0 || Y < 0 || H < 0); i++)       /* three clubs with room */
+        if (w0->cl[i].n > 16 && w0->cl[i].n < 28) { if (S < 0) S = (int16_t)i; else if (Y < 0) Y = (int16_t)i; else H = (int16_t)i; }
+    if (H < 0) die("undo test: no clubs");
+    x = w0->cl[S].players[0];
+    m[0].season = (uint16_t)w0->season; m[0].kind = SM_K_SUMMER; m[0].reason = SM_R_NEED; m[0].pid = w0->pl[x].pid;
+    m[0].from = S; m[0].to = Y; m[0].price = 1000;
+    m[1] = m[0]; m[1].kind = SM_K_RELEASE; m[1].reason = SM_R_SQUAD_MAX; m[1].from = Y; m[1].to = SM_FA; m[1].price = 0;
+    blk.m = m; blk.n = 2; blk.max = 2;
+    check(sm_note_move(&B, m[0].pid, Y, 1000, S, 0), "undo test S->Y");            /* (the "CPU's" two moves) */
+    check(sm_note_move(&B, m[0].pid, SM_FA, 0, Y, 0), "undo test Y->FA");
+    B.cl[Y].sold_starters = A.cl[Y].sold_starters;               /* (a CPU release does not count as a sale) */
+    check(sm_note_move(&A, m[0].pid, H, 777, S, 0), "undo test A");
+    check(sm_note_move(&B, m[0].pid, H, 777, S, &blk), "undo test B");
+    sm_hash(&A, &ha, &hca); sm_hash(&B, &hb, &hcb);
+    if (ha != hb || hca != hcb || m[0].kind != SM_K_VOID || m[1].kind != SM_K_VOID || B.cl[Y].arrivals != A.cl[Y].arrivals) {
+        fprintf(stderr, "sm_run: undo test: %08x %08x vs %08x %08x, kinds %u %u\n", ha, hca, hb, hcb, m[0].kind, m[1].kind);
+        exit(1);
+    }
+    free(A.pl); free(B.pl); free(A.cl); free(B.cl);
+    fprintf(stderr, "sm_run: undo test (purchase + release of the same player, then the human's buy): ok\n");
+}
+
 static int call(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt, SmMoves *mv, SwcArena *a)
 {
     mv->n = 0;
@@ -138,10 +197,11 @@ static int call(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt,
 }
 
 /* SM_RUN_BUDGET=N: every window in slices of N units (sm_window_begin / sm_window_step), not one call.
-   SM_RUN_HUMAN=FILE: the host's own moves (oracle_i's test human, smw.py --human): lines "wno at pid to price",
+   SM_RUN_HUMAN=FILE: the host's own moves (oracle_i's test humans, smw.py --human / --human2): lines "wno at pid to
+   price [from_seen]" (from_seen: the club the human saw him at; the CPU moves of the window so far are the block),
    sm_note_move'd when the window's next buyer is `at` (at = nbuy: after the last buyer, before the fills); the
    slices stop there whatever N is. */
-typedef struct { uint32_t wno, at, pid; int32_t to, price; } Human;
+typedef struct { uint32_t wno, at, pid; int32_t to, price, from_seen; int has_from; } Human;
 static Human *hum;
 static uint32_t nhum, ihum, budget, nslices, nhuman;
 static SmWin win;
@@ -180,7 +240,7 @@ static void open_test(SmWorld *w, SwcArena *a)
     e1 = sm_compact(w, &d);
     e2 = sm_window_begin(w, &w2, 0, 1, a);
     e3 = sm_season_end_begin(w, &se, 0, 0, a);
-    if (w->open == 2 && w->np) e4 = sm_note_move(w, w->pl[0].pid, SM_FA, 0);
+    if (w->open == 2 && w->np) e4 = sm_note_move(w, w->pl[0].pid, SM_FA, 0, w->pl[0].club, 0);
     sm_hash(w, &hp2, &hc2);
     if (e1 != SM_E_OPEN || e2 != SM_E_OPEN || e3 != SM_E_OPEN || e4 != SM_E_OPEN || d != 12345 || hp != hp2 ||
         hc != hc2 || w->np != np) {
@@ -241,7 +301,13 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
     for (;;) {
         uint32_t b = budget, stop;
         while (ihum < nhum && hum[ihum].wno == wno && hum[ihum].at == win.next) {
-            if ((e = sm_note_move(w, hum[ihum].pid, hum[ihum].to, hum[ihum].price))) {
+            int32_t fs = hum[ihum].has_from ? hum[ihum].from_seen : w->pl[0].club;
+            if (!hum[ihum].has_from) {           /* (5 columns: where he is now - no undo) */
+                uint32_t k;
+                for (k = 0; k < w->np && w->pl[k].pid != hum[ihum].pid; k++) {}
+                if (k < w->np) fs = w->pl[k].club;
+            }
+            if ((e = sm_note_move(w, hum[ihum].pid, hum[ihum].to, hum[ihum].price, fs, mv))) {
                 fprintf(stderr, "sm_run: window %u, human move %u: %d\n", wno, ihum, e);
                 exit(1);
             }
@@ -317,6 +383,7 @@ done:
         fprintf(expect, "%s %u %08x %08x\n", tag[what], mv->n, hp, hc);
         if (what == 2) { fclose(expect); expect = 0; }
     }
+    if (hum) squads_check(w, name[what], s);
     if (w->np > npmax) npmax = w->np;
     if (what == 2 && !plain) { uint32_t d; keep(w); check(sm_compact(w, &d), "sm_compact"); dropped += d; }
 }
@@ -426,7 +493,11 @@ int main(int argc, char **argv)
         Human h;
         uint32_t mh = 0;
         if (!f) die(getenv("SM_RUN_HUMAN"));
-        while (fscanf(f, "%u %u %u %d %d", &h.wno, &h.at, &h.pid, &h.to, &h.price) == 5) {
+        char line[256];
+        while (fgets(line, sizeof line, f)) {
+            int k = sscanf(line, "%u %u %u %d %d %d", &h.wno, &h.at, &h.pid, &h.to, &h.price, &h.from_seen);
+            if (k < 5) continue;
+            h.has_from = k == 6;
             if (nhum == mh) { mh = mh ? 2 * mh : 64; hum = realloc(hum, mh * sizeof *hum); if (!hum) die("memory"); }
             hum[nhum++] = h;
         }
@@ -441,6 +512,7 @@ int main(int argc, char **argv)
     w.next_pid = w.np;
     if (!plain && !(w.lst = calloc(w.cap, sizeof *w.lst))) die("memory");
     check(sm_init(&w, seed, (uint8_t)profile, &a), "sm_init");
+    if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
     trace(ft, "init", 1, 0, &w);
     for (s = 1; s <= seasons; s++) {
         if (s == dump_s) dump(&w, strchr(getenv("SM_RUN_DUMP"), ':') + 1, s, tabs[s - 1], ntab[s - 1]);

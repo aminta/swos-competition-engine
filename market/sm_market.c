@@ -9,7 +9,7 @@ static const uint8_t TARGETS[SM_ROLES] = SM_TARGETS_INIT;
 static const uint8_t ROLE_RANK[SM_ROLES] = SM_ROLE_RANK_INIT;
 
 const char *const sm_kind_names[SM_K_N] = { "summer", "winter", "summer-free", "winter-free", "free", "youth",
-                                            "filler", "retire", "release", "contract-end" };
+                                            "filler", "retire", "release", "contract-end", "void" };
 const char *const sm_reason_names[SM_R_N] = { "need", "upgrade", "role-min", "squad-min", "youth", "age",
                                               "squad-max", "contract" };
 
@@ -654,8 +654,9 @@ static int transfer(SmWorld *w, uint32_t pid, SmClub *c, int32_t price, int kind
         c->cash -= price;
         c->arrivals++;
         p->club = (int16_t)(c - w->cl);
+        e = moves_add(o, w, kind == 0 ? SM_K_SUMMER : SM_K_WINTER, why | (p->flags & SM_F_LISTED ? (int)SM_MV_LISTED : 0),
+                      pid, from, p->club, price);
         p->flags = (uint8_t)((p->flags & ~SM_F_LISTED) | SM_F_MOVED);
-        e = moves_add(o, w, kind == 0 ? SM_K_SUMMER : SM_K_WINTER, why, pid, from, p->club, price);
     }
     if (e) return e;
     if (c->n > SM_SQUAD_MAX) return release(w, c, o);
@@ -805,16 +806,59 @@ int sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *o, SwcArena *a)
 /* a move the host made itself (the human's) while a window is open, or between windows: the player changes club
    and counts as moved in this window (no CPU club takes him again in it); the buyers still to come see the squads
    as they are when their turn comes */
-int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price)
+static int cpu_kind(int k)
 {
-    uint32_t x;
+    return k == SM_K_SUMMER || k == SM_K_WINTER || k == SM_K_SUMMER_FREE || k == SM_K_WINTER_FREE || k == SM_K_RELEASE;
+}
+
+int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t from_seen, SmMoves *block)
+{
+    uint32_t x, i;
     SmPlayer *p;
+    int32_t cur;
     if (!w) return SM_E_ARG;
     if (w->open == 2) return SM_E_OPEN;
     x = find_pid(w, pid);
     if (x >= w->np || w->pl[x].pid != pid) return SM_E_ARG;
     p = &w->pl[x];
-    if (p->club == SM_RETIRED || p->club == to || to < SM_FA || to >= (int32_t)w->nc) return SM_E_ARG;
+    if (p->club == SM_RETIRED || from_seen == to || to < SM_FA || to >= (int32_t)w->nc || from_seen < SM_FA ||
+        from_seen >= (int32_t)w->nc) return SM_E_ARG;
+    if (p->club != from_seen) {                  /* CPU moves took him: check the chain back to from_seen first */
+        if (!block) return SM_E_STATE;
+        cur = p->club;
+        for (i = block->n; i-- > 0 && cur != from_seen;) {
+            const SmMove *m = &block->m[i];
+            if (m->pid != pid || !cpu_kind(m->kind)) continue;
+            if (m->to != cur) return SM_E_STATE;
+            cur = m->from;
+        }
+        if (cur != from_seen) return SM_E_STATE;
+        for (i = block->n; i-- > 0 && p->club != from_seen;) {   /* undo, newest first */
+            SmMove *m = &block->m[i];
+            if (m->pid != pid || !cpu_kind(m->kind)) continue;
+            if (m->kind == SM_K_RELEASE) {       /* (Y released him: back to Y) */
+                SmClub *y = &w->cl[m->from];
+                if (y->n >= SM_SQUAD_CAP) return SM_E_STATE;
+                add(w, y, x);
+                p->club = m->from;
+            } else {                             /* a purchase or a free signing: back to the seller / the free agents */
+                SmClub *y = &w->cl[m->to];
+                rem(w, y, x);
+                y->cash += m->price;
+                y->arrivals--;
+                if (m->from >= 0) {
+                    SmClub *s = &w->cl[m->from];
+                    if (s->n >= SM_SQUAD_CAP) return SM_E_STATE;
+                    add(w, s, x);
+                    s->cash -= m->price;
+                    if (m->reason & SM_MV_LISTED) p->flags |= SM_F_LISTED;
+                    else s->sold_starters--;
+                }
+                p->club = m->from;
+            }
+            m->kind = SM_K_VOID;
+        }
+    }
     if (to >= 0 && w->cl[to].n >= SM_SQUAD_CAP) return SM_E_STATE;
     if (p->club >= 0) {
         SmClub *s = &w->cl[p->club];

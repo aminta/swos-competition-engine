@@ -7,7 +7,7 @@
 > mossa: stesso mondo, stesso seme e stesse classifiche danno le stesse mosse e gli stessi hash di
 > stato. `make market-check` lo verifica sul mondo sintetico CC0 di `tests/market/sample`.
 
-Status: milestone 6 (windows and season end in slices), 2026-11-12. Not in
+Status: milestone 7 (the human always wins: the week rule), 2026-11-12. Not in
 `make test` yet.
 
 ## 1. What it is
@@ -27,7 +27,7 @@ to the market:
 | `sm_season_end` | after the last match day | places, streaks, brands, promotions and relegations, ageing, retirements, contract ends, youngsters, income and cash; `season + 1` |
 | `sm_hash` | any time | FNV-1a of the players and of the clubs (the trace's two columns) |
 | `sm_window_begin` + `sm_window_step(budget)` | the same window in slices | begin: the caps, the transfer lists, the buyers and their order; each step the next `budget` units (a buyer, or at the end the fills; 0: all). Any budgets give `sm_window`'s moves and hashes (section 5) |
-| `sm_note_move` | between two steps (or outside a window) | the host's own move (the human's): see "The human's moves" in section 5 |
+| `sm_note_move(pid, to, price, from_seen, block)` | between two steps (or outside a window) | the host's own move (the human's); the human always wins over CPU moves not shown yet: see "The human's moves" in section 5 |
 | `sm_room` | before a call | the most new player records that call may make (the cap rule, section 3) |
 | `sm_compact` | between calls (after a season end) | drops the retired records, keeps the pid order, remaps the lists; `SM_E_OPEN` while a window or a season end is open |
 
@@ -232,16 +232,42 @@ when its turn comes (its needs are computed then, as in v3i). The buyers' order 
 does not change. The step that ends the window checks `sm_room` again (the human may have opened
 a shortfall) before any change.
 
+**The week rule and "the human always wins"** (MC 12/11). In the game the window lasts W weeks and its
+CPU moves are shown only at each week's end, so the result never depends on idle time: during week
+k the idle slices run the buyers up to share(k+1) = ceil((k+1)·nbuy/W), and the human's moves of
+week k are noted at that index, in click order. The human acted on what he was shown, so
+`sm_note_move` gets `from_seen` (the club the game showed the player at) and `block` (the CPU moves
+not shown yet). If those moves took the player away from `from_seen` - a purchase, a free signing,
+or also the buyer's squad-max release of him - they are undone newest first: he goes back to
+`from_seen` (last in its arrival order), the buyer gets its money back and loses the arrival, the
+seller pays the money back (its cash may go below 0: it then buys nothing until its income comes
+in) and, if he was not listed, gets the sold starter back (`SmMove.reason` keeps `SM_MV_LISTED`,
+0x80, for that; printers mask it). The undone entries become `SM_K_VOID`. Then the human's move as
+before. The buyer's shortfall is filled at the window's end like any other; the undone deal is not
+re-run. A chain that does not lead back to `from_seen` is a host bug: `SM_E_STATE`, nothing
+changed (the game: market off until the season end, as the sidecar fallback).
+
+Money bounds (i32): a price is at most 41,699 (value 24,207 x unlisted 1.5 x foreign 1.15); a
+cash goes below 0 only by such refunds, one per human move, so the i32 range holds by orders of
+magnitude; the budget math (`price > cash`, income x share >> 8, the cash cap) is the same for a
+negative cash.
+
 v3i has the same hook (`World.note_move`, `World.human`). Its `TestHuman` makes 1-3 moves a
 window by fixed rules (club H = wno·37 mod clubs buys the best player of another club, sells its
 worst, releases its worst or signs the best free agent; before the first buyer or after the last,
 then at a third and two thirds of the buyers), logs them (`human-<tag>.tsv`) and writes its own
-goldens (`smw.py --human`: `tables-h-`, `golden-h-`). `sm_run SM_RUN_HUMAN=` replays the log at the
-same buyers, whatever the budget.
+goldens (`smw.py --human`: `tables-h-`, `golden-h-`). `TestHuman2` (`--human2`: `human2-`,
+`tables-h2-`, `golden-h2-`) plays the week rule (W = 8 summer, 4 winter) and at every week's end buys
+a player the CPU took in that week (preferring one whose seller has spent the money: 68-108 negative
+cashes a run), plus plain buys: 126-155 contested buys and 154 void moves a run. `sm_run
+SM_RUN_HUMAN=` replays either log at the same buyers, whatever the budget, and checks after every
+step that every player is in exactly one squad or out. `SM_RUN_UNDO_TEST=1` checks the one case the
+sample never has (a purchase and the release of the same player, both undone).
 
-`make market-check`: the 6 plain runs and the 3 human runs, each in one call (FULLTEST), plain,
+`make market-check`: the 6 plain runs, the 3 human runs and the 3 week-rule runs, each in one call (FULLTEST), plain,
 windows and season ends in slices of 1 (FULLTEST: the begins, the windows' last slice and the season
-end's first step with one record short), of 7, and plain in slices of 13: 5 x 9 runs, all exact.
+end's first step with one record short), of 7, and plain in slices of 13: 5 x 12 runs, all exact; and the
+undo self-test.
 
 ## 6. What it does not do (yet)
 

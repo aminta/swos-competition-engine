@@ -89,7 +89,7 @@ typedef struct {
 } SmWorld;
 
 enum { SM_K_SUMMER, SM_K_WINTER, SM_K_SUMMER_FREE, SM_K_WINTER_FREE, SM_K_FREE, SM_K_YOUTH, SM_K_FILLER,
-       SM_K_RETIRE, SM_K_RELEASE, SM_K_CONTRACT_END, SM_K_N };
+       SM_K_RETIRE, SM_K_RELEASE, SM_K_CONTRACT_END, SM_K_VOID, SM_K_N };   /* VOID: a CPU move sm_note_move undid */
 enum { SM_R_NEED, SM_R_UPGRADE, SM_R_ROLE_MIN, SM_R_SQUAD_MIN, SM_R_YOUTH, SM_R_AGE, SM_R_SQUAD_MAX, SM_R_CONTRACT,
        SM_R_N };
 
@@ -100,6 +100,9 @@ typedef struct {
     int16_t  from, to;                 /* clubs, SM_FA, SM_RETIRED, SM_GEN */
     int32_t  price;                    /* money; a generated player: q16 x 10000 + born (its descriptor) */
 } SmMove;
+
+#define SM_MV_LISTED  0x80u           /* SmMove.reason: (a CPU transfer) the player was on the seller's list; reason & 0x7F
+                                         is the SM_R_* */
 
 typedef struct { SmMove *m; uint32_t n, max; } SmMoves;
 
@@ -156,8 +159,13 @@ int  sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *out, SwcAren
 /* the host's own move (the human's), between two steps or outside a window: player pid to club `to` (or SM_FA) for
    `price` (paid by `to`, to its club; 0 for a release or a free agent). The rule: he counts as moved in the window
    (no CPU club buys him again in it), the seller's sold_starters and the buyer's arrivals count as for a CPU move,
-   and every buyer still to come sees the squads as they are at its turn. No SmMove (the host has its own). */
-int  sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price);
+   and every buyer still to come sees the squads as they are at its turn. No SmMove (the host has its own).
+   from_seen: the club the game showed him at (SM_FA: a free agent). The human always wins: if CPU moves the host
+   has not shown yet (`block`: their log, the moves of the steps since it last published) took him from there, they
+   are undone first, newest first - he goes back to from_seen (last in its arrival order), the money back, the
+   buyer's arrivals and (if he was not listed) the seller's sold_starters back - and their entries become SM_K_VOID
+   (not to be shown). Not there and no such moves: SM_E_STATE, nothing changed. SM_E_OPEN in a season end. */
+int  sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t from_seen, SmMoves *block);
 /* the season end: places, brands, promotions, ageing, retirements, contract ends, youngsters, money; season + 1 */
 int  sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *out, SwcArena *a);
 /* the same season end in slices: begin (everything that reads the tables: places, brands, promotions; SM_E_FULL as
