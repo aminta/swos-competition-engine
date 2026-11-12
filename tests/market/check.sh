@@ -16,14 +16,17 @@ for t in "$dir"/tables-*.smt; do
     tag=${tag%.smt}
     g=""                                         # tables-h-<tag> / -h2-: the runs with oracle_i.TestHuman's / 2's moves
     hum=""
+    lg=""
     base=$tag
     case "$tag" in
         h-*) g=h-; base=${tag#h-}; hum=$dir/human-$base.tsv ;;
         h2-*) g=h2-; base=${tag#h2-}; hum=$dir/human2-$base.tsv ;;
+        l-*) g=l-; base=${tag#l-}; lg=$(cat "$dir/league-$base.txt") ;;
     esac
     prof=${base%-s*}
     seed=${base##*-s}
-    if ! SM_RUN_HUMAN=$hum "$run" "$dir/world.smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
+    rm -f "$out/tables-$tag.smt"
+    if ! SM_RUN_HUMAN=$hum SM_RUN_LEAGUE=$lg SM_RUN_TABLES_OUT=$out/tables-$tag.smt "$run" "$dir/world.smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
         echo "market $tag: sm_run failed"
         cat "$out/log-$tag.txt"
         fail=1
@@ -35,6 +38,11 @@ for t in "$dir"/tables-*.smt; do
         gunzip -c "$dir/golden-${g}moves-$base.tsv.gz" > "$out/golden-moves-$tag.tsv"
     fi
     ok=1
+    if [ -n "$lg" ] && ! cmp -s "$t" "$out/tables-$tag.smt"; then
+        echo "market $tag: the league driver's tables differ from the oracle's ($(cmp "$t" "$out/tables-$tag.smt" 2>&1))"
+        ok=0
+        fail=1
+    fi
     for k in trace moves; do
         if [ "$k" = trace ]; then gf=$dir/golden-${g}trace-$base.tsv; else gf=$out/golden-moves-$tag.tsv; fi
         if ! cmp -s "$gf" "$out/$k-$tag.tsv"; then
@@ -50,8 +58,8 @@ for t in "$dir"/tables-*.smt; do
     done
     if [ "$ok" = 1 ]; then
         n=$((n + 1))
-        echo "market $tag: $(wc -l < "$out/moves-$tag.tsv" | tr -d ' ') moves, $(wc -l < "$out/trace-$tag.tsv" | tr -d ' ') hashes: exact ($(sed 's/^sm_run: //' "$out/log-$tag.txt"))"
+        echo "market $tag: $(wc -l < "$out/moves-$tag.tsv" | tr -d ' ') moves, $(wc -l < "$out/trace-$tag.tsv" | tr -d ' ') hashes${lg:+, tables}: exact ($(sed 's/^sm_run: //' "$out/log-$tag.txt" | paste -sd ';' - | sed 's/;/; /'))"
     fi
 done
-if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-: with its test humans' moves between the buyers)"; fi
+if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-: with its test humans' moves between the buyers; l-: the league driver)"; fi
 exit $fail

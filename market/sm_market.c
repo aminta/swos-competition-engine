@@ -14,6 +14,9 @@ const char *const sm_reason_names[SM_R_N] = { "need", "upgrade", "role-min", "sq
                                               "squad-max", "contract" };
 
 /* ---- primitives ------------------------------------------------------------------------------------------------ */
+/* SM_CF_HUMAN: the human's club (w->human = its index + 1), skipped as an actor */
+static int is_human(const SmWorld *w, uint32_t club) { return w->human && club == w->human - 1u; }
+
 static int32_t floor_shr8(int32_t x) { return x >= 0 ? x >> 8 : -((-x + 255) >> 8); }
 
 static void stream(SwcRng *r, const SmWorld *w, const char *purpose, uint32_t id)
@@ -243,6 +246,7 @@ int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a)
     if (!w || !a || profile > 1 || !w->nkeys) return SM_E_ARG;
     if (!w->next_pid) w->next_pid = w->np;
     w->open = 0;
+    w->lg_open = 0;
     for (i = 0; i < w->np; i++)                  /* ascending ids, below next_pid */
         if ((i && w->pl[i].pid <= w->pl[i - 1].pid) || w->pl[i].pid >= w->next_pid) return SM_E_ARG;
     w->seed = seed; w->profile = profile; w->season = 1;
@@ -389,6 +393,7 @@ static int fix_squads(SmWorld *w, SmMoves *o, uint32_t *fills)
     int r, e;
     for (i = 0; i < w->nc; i++) {
         SmClub *c = &w->cl[i];
+        if (is_human(w, i)) continue;
         while (c->n > SM_SQUAD_MAX) if ((e = release(w, c, o))) return e;
         for (r = 0; r < SM_ROLES; r++)
             while (c->rc[r] < ROLE_MIN[r]) { if ((e = sign_fa_or_fill(w, c, r, SM_R_ROLE_MIN, o))) return e; (*fills)++; }
@@ -479,6 +484,143 @@ static uint32_t find_pid(const SmWorld *w, uint32_t pid)    /* pl is in ascendin
     return lo;
 }
 
+/* ---- the league driver (oracle_i.SeasonI): the divisions the host does not play ------------------------------- */
+static int32_t lg_gdiv(const SmWorld *w, const SmClub *c)       /* the club's global division, -1: none */
+{
+    if (c->lcountry == SM_NONE16 || c->div < 0 || c->lcountry >= w->nco) return -1;
+    return (int32_t)w->co[c->lcountry].d0 + c->div;
+}
+
+/* every division's clubs in index order: first[g] .. first[g + 1] - 1 in ids (a counting sort; arena) */
+static int lg_index(const SmWorld *w, SwcArena *a, uint16_t **first, uint16_t **ids)
+{
+    uint32_t i, g;
+    uint16_t *f = swc_alloc(a, 2u * (w->ndv + 1u)), *x = swc_alloc(a, 2u * (w->nc ? w->nc : 1u)), *fill;
+    if (!f || !x || !(fill = swc_alloc(a, 2u * (w->ndv + 1u)))) return SM_E_NOMEM;
+    for (i = 0; i < w->nc; i++) { int32_t d = lg_gdiv(w, &w->cl[i]); if (d >= 0 && d < w->ndv) f[d + 1]++; }
+    for (g = 0; g < w->ndv; g++) f[g + 1] = (uint16_t)(f[g + 1] + f[g]);
+    for (g = 0; g <= w->ndv; g++) fill[g] = f[g];
+    for (i = 0; i < w->nc; i++) { int32_t d = lg_gdiv(w, &w->cl[i]); if (d >= 0 && d < w->ndv) x[fill[d]++] = (uint16_t)i; }
+    *first = f; *ids = x;
+    return SM_OK;
+}
+
+static uint32_t lg_bucket(int32_t d)                              /* the strength gap in quarter points, + BMAX */
+{
+    int32_t x = d + SM_LG_STEP / 2, b = x >= 0 ? x / SM_LG_STEP : -((-x + SM_LG_STEP - 1) / SM_LG_STEP);
+    if (b > SM_LG_BMAX) b = SM_LG_BMAX;
+    if (b < -SM_LG_BMAX) b = -SM_LG_BMAX;
+    return (uint32_t)(b + SM_LG_BMAX);
+}
+
+static uint32_t lg_goals(SwcRng *r, uint32_t lam16, uint32_t p0)  /* SeasonI.goals: Poisson by inverse CDF */
+{
+    uint32_t u = swc_rng_next(r), k = 0, p = p0, cdf = p0;
+    while (u >= cdf && k < SM_LG_KMAX) { k++; p = (uint32_t)(((uint64_t)(p / k) * lam16) >> 16); cdf += p; }
+    return k;
+}
+
+int sm_league_begin(SmWorld *w, SmLeague *L, int leg)
+{
+    uint32_t i;
+    if (!w || !L || !L->played || !L->row || !L->str || (leg != 0 && leg != 1)) return SM_E_ARG;
+    if (w->open) return SM_E_OPEN;
+    if (L->phase || w->lg_open || (leg == 1 && L->done != 1u)) return SM_E_STATE;   /* (leg 1 once, after leg 0) */
+    if (leg == 0) { for (i = 0; i < 4u * w->nc; i++) L->row[i] = 0; L->done = 0; }
+    for (i = 0; i < w->nc; i++) {                /* the strengths: the squads as they are now */
+        int32_t g = lg_gdiv(w, &w->cl[i]), x[11], k, s = 0;
+        L->str[i] = 0;
+        if (g < 0 || g >= w->ndv || L->played[g]) continue;
+        xi(w, &w->cl[i], x);
+        for (k = 0; k < 11; k++) s += x[k];
+        L->str[i] = (uint16_t)s;
+    }
+    L->phase = 1; L->leg = (uint8_t)leg; L->pad = 0; L->next = 0; L->pad2 = 0;
+    w->lg_open = 1;
+    return SM_OK;
+}
+
+int sm_league_step(SmWorld *w, SmLeague *L, uint32_t budget, SwcArena *a)
+{
+    uint32_t mark, ran = 0, g;
+    uint16_t *first, *ids;
+    int e;
+    if (!w || !L || !a || !L->played || !L->row || !L->str) return SM_E_ARG;
+    if (L->phase != 1 || !w->lg_open) return SM_E_STATE;
+    mark = a->used;
+    if ((e = lg_index(w, a, &first, &ids))) goto out;
+    for (g = L->next; g < w->ndv; g++) {
+        const uint16_t *c = ids + first[g];
+        uint32_t n = (uint32_t)first[g + 1] - first[g], cost = n * (n - 1) / 2, i, j;
+        SwcRng r;
+        if (L->played[g] || n < 2) continue;
+        if (budget && ran && ran + cost > budget) break;
+        stream(&r, w, "lg", (uint32_t)L->leg << 16 | c[0]);
+        for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) {
+            uint32_t h = L->leg ? c[j] : c[i], v = L->leg ? c[i] : c[j], b, gh, ga, t;
+            int16_t *rh = L->row + 4u * h, *rv = L->row + 4u * v;
+            b = lg_bucket((int32_t)L->str[h] - (int32_t)L->str[v]);
+            gh = lg_goals(&r, sm_lg_lamh16[b], sm_lg_p0h[b]);
+            ga = lg_goals(&r, sm_lg_lama16[b], sm_lg_p0a[b]);
+            t = gh > ga ? 3u : gh == ga ? 1u : 0u;
+            rh[0]++; rh[1] = (int16_t)(rh[1] + t); rh[2] = (int16_t)(rh[2] + (int32_t)gh - (int32_t)ga); rh[3] = (int16_t)(rh[3] + gh);
+            t = ga > gh ? 3u : gh == ga ? 1u : 0u;
+            rv[0]++; rv[1] = (int16_t)(rv[1] + t); rv[2] = (int16_t)(rv[2] + (int32_t)ga - (int32_t)gh); rv[3] = (int16_t)(rv[3] + ga);
+        }
+        ran += cost;
+    }
+    L->next = (uint16_t)g;
+    if (g >= w->ndv) { L->phase = 0; L->done |= (uint8_t)(1u << L->leg); w->lg_open = 0; e = SM_OK; }
+    else e = SM_MORE;
+out:
+    swc_reset(a, mark);
+    return e;
+}
+
+int sm_league_tables(const SmWorld *w, const SmLeague *L, SmTable *t, uint16_t *rows, uint32_t *nt, SwcArena *a)
+{
+    uint32_t mark, g, k = 0, nr = 0;
+    uint16_t *first, *ids;
+    uint32_t *tie;
+    int e;
+    if (!w || !L || !t || !rows || !nt || !a || !L->played || !L->row) return SM_E_ARG;
+    if (L->phase || L->done != 3u) return SM_E_STATE;
+    mark = a->used;
+    if ((e = lg_index(w, a, &first, &ids))) goto out;
+    if (!(tie = swc_alloc(a, 4u * (w->nc ? w->nc : 1u)))) { e = SM_E_NOMEM; goto out; }
+    for (g = 0; g < w->ndv; g++) {
+        uint16_t *c = ids + first[g];
+        uint32_t n = (uint32_t)first[g + 1] - first[g], i, j;
+        SwcRng r;
+        if (L->played[g] || n < 2) continue;
+        stream(&r, w, "lgt", c[0]);
+        for (i = 0; i < n; i++) tie[c[i]] = swc_rng_next(&r);
+        for (i = 1; i < n; i++) {                /* points, goal difference, goals for, the draw: descending; index */
+            uint16_t x = c[i];
+            const int16_t *rx = L->row + 4u * x;
+            for (j = i; j > 0; j--) {
+                const int16_t *ry = L->row + 4u * c[j - 1];
+                int before = rx[1] != ry[1] ? rx[1] > ry[1] : rx[2] != ry[2] ? rx[2] > ry[2] : rx[3] != ry[3] ?
+                             rx[3] > ry[3] : tie[x] != tie[c[j - 1]] ? tie[x] > tie[c[j - 1]] : x < c[j - 1];
+                if (!before) break;
+                c[j] = c[j - 1];
+            }
+            c[j] = x;
+        }
+        t[k].country = w->dv[g].country; t[k].local = w->dv[g].local; t[k].n = (uint16_t)n; t[k].rows = rows + nr;
+        for (i = 0; i < n; i++) {
+            rows[nr++] = c[i];
+            rows[nr++] = (uint16_t)L->row[4u * c[i] + 1];
+            rows[nr++] = (uint16_t)L->row[4u * c[i]];
+        }
+        k++;
+    }
+    *nt = k;
+out:
+    swc_reset(a, mark);
+    return e;
+}
+
 int sm_compact(SmWorld *w, uint32_t *dropped)
 {
     uint32_t i, j, n = 0, nlst = 0, r, gone;
@@ -506,6 +648,7 @@ uint32_t sm_room(const SmWorld *w, int what)
     for (i = 0; i < w->nc; i++) {                /* fix_squads' fills: the role minima, then the squad minimum */
         const SmClub *c = &w->cl[i];
         uint32_t f = 0;
+        if (is_human(w, i)) continue;
         for (r = 0; r < SM_ROLES; r++) if (c->rc[r] < ROLE_MIN[r]) f += ROLE_MIN[r] - c->rc[r];
         if (c->n + f < SM_SQUAD_MIN) f = SM_SQUAD_MIN - c->n;
         n += f;
@@ -596,7 +739,7 @@ static int find(SmWorld *w, SwcRng *rng, SmClub *c, int role, int32_t lo, int32_
         int32_t q = p->q, price;
         int home;
         if (q < bq[home_first ? H : A]) continue;   /* (below every best that counts: enters none) */
-        if (p->club == SM_RETIRED || p->club == me || (p->flags & SM_F_MOVED)) continue;
+        if (p->club == SM_RETIRED || p->club == me || (p->flags & SM_F_MOVED) || (p->club >= 0 && is_human(w, (uint32_t)p->club))) continue;
         if (p->club == SM_FA) {
             price = val(w, p) * SM_PRICE_FREE256 >> 8;
             home = 1;                            /* (a free agent is in the home pass too) */
@@ -713,6 +856,7 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
     for (i = 0; i < w->nc; i++) {                /* the transfer lists: over the role target, ageing first */
         SmClub *c = &w->cl[i];
         c->arrivals = c->sold_starters = 0;
+        if (is_human(w, i)) continue;
         for (r = 0; r < SM_ROLES; r++) {
             uint32_t ids[SM_SQUAD_CAP], m = 0, k;
             for (j = 0; j < c->n; j++) if (w->pl[c->players[j]].role == r) ids[m++] = c->players[j];
@@ -720,7 +864,7 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
             for (k = 0; k + TARGETS[r] < m; k++) w->pl[ids[k]].flags |= SM_F_LISTED;
         }
     }
-    for (i = 0; i < w->nc; i++) if (chance(&s->rng, pf->active16[kind])) { buy[nbuy].idx = i; nbuy++; }
+    for (i = 0; i < w->nc; i++) if (!is_human(w, i) && chance(&s->rng, pf->active16[kind])) { buy[nbuy].idx = i; nbuy++; }
     for (i = 0; i < nbuy; i++) {
         uint64_t k = (uint64_t)(w->cl[buy[i].idx].income > 0 ? w->cl[buy[i].idx].income : 0)
                      * (SM_BUYER_F0 + swc_rng_below(&s->rng, SM_BUYER_FN));
@@ -1021,7 +1165,7 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
     uint16_t *pts, *gms;
     int e = SM_OK;
     if (!w || !s || !a || !s->smed || (nt && !t)) return SM_E_ARG;
-    if (w->open) return SM_E_OPEN;
+    if (w->open || w->lg_open) return SM_E_OPEN;
     for (i = 0; i < nt; i++) if (t[i].country >= w->nco || t[i].local >= w->co[t[i].country].nd) return SM_E_ARG;
     if (w->cap - w->np < sm_room(w, 2)) return SM_E_FULL;       /* (before any change: the state is kept) */
     mark = a->used;
@@ -1078,7 +1222,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             SwcRng r;
             int32_t ag, ae, ar, year = (int32_t)w->start_year + (int32_t)w->season;
             i = s->next++;
-            if (p->club == SM_RETIRED) continue;
+            if (p->club == SM_RETIRED || (p->club >= 0 && is_human(w, (uint32_t)p->club))) continue;
             ag = year - p->born;
             ae = ag - (p->role == SM_G ? SM_GK_AGE_SHIFT : 0);
             stream(&r, w, "age", p->pid);
@@ -1092,8 +1236,10 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             }
         } else if (s->phase == SE_CONTRACT) {    /* contract ends: outside the XI, above the minima */
             SmClub *c = &w->cl[s->next];
-            uint32_t x[11], nx = xi_ids(w, c, x), ids[SM_SQUAD_CAP], m = c->n;
+            uint32_t x[11], nx, ids[SM_SQUAD_CAP], m = c->n;
             i = s->next++;
+            if (is_human(w, i)) continue;
+            nx = xi_ids(w, c, x);
             for (j = 0; j < m; j++) ids[j] = c->players[j];
             for (j = 0; j < m; j++) {
                 SmPlayer *p = &w->pl[ids[j]];
@@ -1126,6 +1272,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             uint32_t ny;
             int32_t cap, add_;
             i = s->next++;
+            if (is_human(w, i)) continue;
             stream(&r, w, "ycnt", i);
             ny = SM_YOUTH_MIN + swc_rng_below(&r, SM_YOUTH_N);
             for (k = 0; k < ny; k++)

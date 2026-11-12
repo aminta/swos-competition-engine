@@ -50,6 +50,9 @@
 #define SM_SATIATION_MAX         3
 #define SM_EXODUS_STREAK         2
 #define SM_RULES_VERSION         3
+#define SM_LG_STEP               44
+#define SM_LG_BMAX               128
+#define SM_LG_KMAX               24
 
 /* per role G D M A */
 #define SM_XI_INIT          {1, 4, 4, 2}
@@ -70,6 +73,8 @@ extern const uint8_t  sm_retire_lim[SM_RETIRE_N];
 extern const uint32_t sm_retire16[SM_RETIRE_N];
 extern const uint32_t sm_expb4096[2049];
 extern const uint32_t sm_eb65536[769];
+extern const uint32_t sm_lg_lamh16[2 * SM_LG_BMAX + 1], sm_lg_lama16[2 * SM_LG_BMAX + 1];
+extern const uint32_t sm_lg_p0h[2 * SM_LG_BMAX + 1], sm_lg_p0a[2 * SM_LG_BMAX + 1];   /* index b + SM_LG_BMAX */
 extern const SmProfile sm_profiles[2];   /* [0] realistic, [1] calm */
 
 #endif

@@ -114,6 +114,42 @@ static void sliced(const char *tag, SmWorld *w, int what, uint32_t b, uint32_t w
     put_s(" ms, total "); put_u(tall); put_s(" ms\n");
 }
 
+/* the league driver on every division (both legs, then the tables) after the season end, in slices of b matches
+   (0: one call): "league matches hash(rows) tables ms" or the slices line - the begins (the strengths), the slowest
+   step, the tables, the total */
+static const uint32_t LBUD[] = {256, 1024, 4096, 8192, 16384};
+static void league(SmWorld *w, SmLeague *L, uint32_t b, SmTable *t, uint16_t *rows, SwcArena *a)
+{
+    uint32_t t0 = ticks, t1, tb = 0, tmax = 0, n = 0, tt, nt = 0, i, h = 2166136261u, nm = 0;
+    int e = 0, leg;
+    for (leg = 0; leg < 2 && !e; leg++) {
+        t1 = ticks;
+        e = sm_league_begin(w, L, leg);
+        t1 = ticks - t1;
+        if (t1 > tb) tb = t1;
+        while (!e) {
+            t1 = ticks;
+            e = sm_league_step(w, L, b, a);
+            t1 = ticks - t1;
+            if (t1 > tmax) tmax = t1;
+            n++;
+            if (e == SM_MORE) e = 0; else break;
+        }
+    }
+    tt = ticks;
+    if (!e) e = sm_league_tables(w, L, t, rows, &nt, a);
+    tt = ticks - tt;
+    if (e) { fail("league", e); return; }
+    for (i = 0; i < nt; i++) { h = swc_fnv1a_more(h, t[i].rows, 6u * t[i].n); nm += (uint32_t)t[i].n * (t[i].n - 1u); }
+    if (b) { put_s("slices league "); put_u(b); put_s(" "); }
+    else put_s("league ");
+    put_u(nm); put_s(" "); put_x(h); put_s(" "); put_x(nt);
+    if (b) {
+        put_s(" begin "); put_u(tb); put_s(" ms, "); put_u(n); put_s(" slices, slowest "); put_u(tmax);
+        put_s(" ms, tables "); put_u(tt); put_s(" ms, total "); put_u(ticks - t0); put_s(" ms\n");
+    } else { put_s(" "); put_u(ticks - t0); put_s(" ms (begins "); put_u(tb); put_s(" ms, tables "); put_u(tt); put_s(" ms)\n"); }
+}
+
 void bench_main(void)
 {
     static SmWorld w;
@@ -121,6 +157,9 @@ void bench_main(void)
     static SmMoves mv;
     static SmWin win;
     static SmSeasonEnd se;
+    static SmLeague lg;
+    SmTable *lt;
+    uint16_t *lrows;
     SmClub *cl0;
     const uint32_t *lst0;
     SmTable *t;
@@ -182,6 +221,11 @@ void bench_main(void)
     snap_cl = (SmClub *)heap; heap += (w.nc * sizeof(SmClub) + 15) & ~15u;
     snap_lst = (uint32_t *)heap; heap += (w.cap * 4u + 15) & ~15u;
     se.smed = (int32_t *)heap; heap += (4u * w.nkeys + 15) & ~15u;
+    lg.played = heap; heap += (w.ndv + 15u) & ~15u;           /* (zeroed: every division driven) */
+    lg.row = (int16_t *)heap; heap += (8u * w.nc + 15) & ~15u;
+    lg.str = (uint16_t *)heap; heap += (2u * w.nc + 15) & ~15u;
+    lt = (SmTable *)heap; heap += (w.ndv * sizeof(SmTable) + 15) & ~15u;
+    lrows = (uint16_t *)heap; heap += (6u * w.nc + 15) & ~15u;
     if (heap + (4u << 20) > HEAP_END || swc_init(&a, heap, 4u << 20) != 0) { put_s("error arena\n"); goto done; }   /* (4 MB: zeroed) */
     put_s("state season "); put_u(s); put_s(" np "); put_u(w.np); put_s(" clubs "); put_u(w.nc); put_s("\n");
 
@@ -200,6 +244,9 @@ void bench_main(void)
             if (e) goto done;
         }
     }
+    memset((void *)lg.played, 0, w.ndv);
+    for (i = 0; i < 5; i++) league(&w, &lg, LBUD[i], lt, lrows, &a);
+    league(&w, &lg, 0, lt, lrows, &a);
     put_s("arena peak "); put_u(a.peak); put_s("\n");
 done:
     __asm__ volatile("cli");

@@ -19,8 +19,8 @@ market-check: market $(OUT)/swc_i486.o
 	SM_RUN_FULLTEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market
 	@SM_RUN_UNDO_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 2>&1 | grep '^sm_run: undo test' | sed 's/^sm_run: /market /'
 	SM_RUN_PLAIN=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-plain | tail -1 | sed 's/^market:/market (plain: no kept lists, no compaction):/'
-	SM_RUN_FULLTEST=1 SM_RUN_BUDGET=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b1 | tail -1 | sed 's/^market:/market (windows and season ends in slices of 1):/'
-	SM_RUN_BUDGET=7 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b7 | tail -1 | sed 's/^market:/market (slices of 7):/'
+	SM_RUN_FULLTEST=1 SM_RUN_BUDGET=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b1 | tail -1 | sed 's/^market:/market (windows, season ends and league legs in slices of 1):/'
+	SM_RUN_BUDGET=7 SM_RUN_LG_BUDGET=50 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b7 | tail -1 | sed 's/^market:/market (slices of 7, league legs of 50 matches):/'
 	SM_RUN_PLAIN=1 SM_RUN_BUDGET=13 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-p13 | tail -1 | sed 's/^market:/market (plain, slices of 13):/'
 	@nm $(MARKET_I486) | awk '$$1 == "U" { print $$2 }' | sort -u > $(OUT)/market_u.txt
 	@nm $(MARKET_I486) $(OUT)/swc_i486.o | awk 'NF == 3 && $$2 ~ /[TDBRC]/ { print $$3 }' | sort -u > $(OUT)/market_d.txt

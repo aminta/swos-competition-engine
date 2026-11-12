@@ -197,8 +197,8 @@ static int call(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt,
 }
 
 /* SM_RUN_BUDGET=N: every window in slices of N units (sm_window_begin / sm_window_step), not one call.
-   SM_RUN_HUMAN=FILE: the host's own moves (oracle_i's test humans, smw.py --human / --human2): lines "wno at pid to
-   price [from_seen]" (from_seen: the club the human saw him at; the CPU moves of the window so far are the block),
+   SM_RUN_HUMAN=FILE: the host's own moves (oracle_i's test humans, smw.py --human / --human2): a first line "human C"
+   (the human's club, SmWorld.human = C + 1: SM_CF_HUMAN), then lines "wno at pid to price [from_seen]" (from_seen: the club the human saw him at; the CPU moves of the window so far are the block),
    sm_note_move'd when the window's next buyer is `at` (at = nbuy: after the last buyer, before the fills); the
    slices stop there whatever N is. */
 typedef struct { uint32_t wno, at, pid; int32_t to, price, from_seen; int has_from; } Human;
@@ -231,6 +231,8 @@ static void full_window(SmWorld *w, SmMoves *mv, SwcArena *a, int begin, int wha
    SM_E_OPEN and change nothing */
 static uint32_t nopen;
 static SmSeasonEnd se;
+static SmLeague lg;
+static int league;
 static void open_test(SmWorld *w, SwcArena *a)
 {
     uint32_t hp, hc, hp2, hc2, np = w->np, d = 12345;
@@ -241,6 +243,7 @@ static void open_test(SmWorld *w, SwcArena *a)
     e2 = sm_window_begin(w, &w2, 0, 1, a);
     e3 = sm_season_end_begin(w, &se, 0, 0, a);
     if (w->open == 2 && w->np) e4 = sm_note_move(w, w->pl[0].pid, SM_FA, 0, w->pl[0].club, 0);
+    if (league) { SmLeague l2 = lg; l2.phase = 0; if (sm_league_begin(w, &l2, 0) != SM_E_OPEN) e4 = -100; }
     sm_hash(w, &hp2, &hc2);
     if (e1 != SM_E_OPEN || e2 != SM_E_OPEN || e3 != SM_E_OPEN || e4 != SM_E_OPEN || d != 12345 || hp != hp2 ||
         hc != hc2 || w->np != np) {
@@ -381,11 +384,85 @@ done:
         static const char *const tag[3] = { "summer", "winter", "season-end" };
         sm_hash(w, &hp, &hc);
         fprintf(expect, "%s %u %08x %08x\n", tag[what], mv->n, hp, hc);
-        if (what == 2) { fclose(expect); expect = 0; }
+        if (what == 2) {                         /* the league driver on every division, after this season end */
+            SmLeague L;
+            SmTable *t = calloc(w->ndv ? w->ndv : 1, sizeof *t);
+            uint16_t *rows = calloc(3u * w->nc, 2);
+            uint32_t nt = 0, i, h = 2166136261u, nm = 0;
+            memset(&L, 0, sizeof L);
+            L.played = calloc(w->ndv ? w->ndv : 1, 1); L.row = calloc(4u * w->nc, 2); L.str = calloc(w->nc, 2);
+            if (!t || !rows || !L.played || !L.row || !L.str) die("memory");
+            check(sm_league_begin(w, &L, 0), "sm_league_begin"); check(sm_league_step(w, &L, 0, a), "sm_league_step");
+            check(sm_league_begin(w, &L, 1), "sm_league_begin"); check(sm_league_step(w, &L, 0, a), "sm_league_step");
+            check(sm_league_tables(w, &L, t, rows, &nt, a), "sm_league_tables");
+            for (i = 0; i < nt; i++) { h = swc_fnv1a_more(h, t[i].rows, 6u * t[i].n); nm += (uint32_t)t[i].n * (t[i].n - 1u); }
+            fprintf(expect, "league %u %08x %08x\n", nm, h, nt);
+            free(t); free(rows); free((void *)L.played); free(L.row); free(L.str);
+            fclose(expect); expect = 0;
+        }
     }
     if (hum) squads_check(w, name[what], s);
     if (w->np > npmax) npmax = w->np;
     if (what == 2 && !plain) { uint32_t d; keep(w); check(sm_compact(w, &d), "sm_compact"); dropped += d; }
+}
+
+/* SM_RUN_LEAGUE="C..." (country indices, or "none"): the league driver plays every division of the other countries
+   (sm_league_*: leg 0 after the summer window, leg 1 after the winter one), the file's tables give the host's (those
+   countries'); the merged tables (global division order) go to sm_season_end and to SM_RUN_TABLES_OUT (SMT1, for
+   check.sh to compare with the file: the oracle's SeasonI). SM_RUN_LG_BUDGET=N (default: SM_RUN_BUDGET): the legs
+   in slices of N matches;
+   between two slices the season end's begin must say SM_E_OPEN. */
+static uint8_t *lg_played;
+static uint32_t lg_budget, lg_slices, lg_matches;
+static SmTable *lg_t, *lg_all;
+static uint16_t *lg_rows;
+static double lg_ms;
+static FILE *lg_out;
+
+static void leg(SmWorld *w, int l, SwcArena *a)
+{
+    clock_t t0 = clock();
+    int e = sm_league_begin(w, &lg, l);
+    check(e, "sm_league_begin");
+    do {
+        e = sm_league_step(w, &lg, lg_budget, a);
+        lg_slices++;
+        if (e == SM_MORE) {
+            uint32_t hp, hc, hp2, hc2;
+            sm_hash(w, &hp, &hc);
+            if (sm_season_end_begin(w, &se, 0, 0, a) != SM_E_OPEN) die("season end begin in a leg: SM_E_OPEN wanted");
+            sm_hash(w, &hp2, &hc2);
+            if (hp != hp2 || hc != hc2) die("season end begin in a leg changed the state");
+            nopen++;
+        }
+    } while (e == SM_MORE);
+    check(e, "sm_league_step");
+    lg_ms += 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC;
+}
+
+static uint32_t lg_tables(SmWorld *w, const SmTable *ft, uint32_t fn, SwcArena *a)
+{   /* the driver's tables + the host's from the file, in global division order */
+    uint32_t nt = 0, i, g, k, na = 0;
+    check(sm_league_tables(w, &lg, lg_t, lg_rows, &nt, a), "sm_league_tables");
+    for (g = 0; g < w->ndv; g++) {
+        const SmDiv *d = &w->dv[g];
+        if (lg_played[g]) {
+            for (i = 0; i < fn; i++) if (ft[i].country == d->country && ft[i].local == d->local) lg_all[na++] = ft[i];
+        } else {
+            for (k = 0; k < nt; k++) if (lg_t[k].country == d->country && lg_t[k].local == d->local) lg_all[na++] = lg_t[k];
+        }
+    }
+    for (i = 0; i < nt; i++) lg_matches += (uint32_t)lg_t[i].n * (lg_t[i].n - 1u);
+    if (lg_out) {
+        uint16_t x = (uint16_t)na;
+        fwrite(&x, 2, 1, lg_out);
+        for (i = 0; i < na; i++) {
+            uint16_t h[3] = { lg_all[i].country, lg_all[i].local, lg_all[i].n };
+            fwrite(h, 2, 3, lg_out);
+            fwrite(lg_all[i].rows, 2, 3u * lg_all[i].n, lg_out);
+        }
+    }
+    return na;
 }
 
 int main(int argc, char **argv)
@@ -495,7 +572,14 @@ int main(int argc, char **argv)
         if (!f) die(getenv("SM_RUN_HUMAN"));
         char line[256];
         while (fgets(line, sizeof line, f)) {
-            int k = sscanf(line, "%u %u %u %d %d %d", &h.wno, &h.at, &h.pid, &h.to, &h.price, &h.from_seen);
+            unsigned hc;
+            int k;
+            if (sscanf(line, "human %u", &hc) == 1) {    /* the human's club (SM_CF_HUMAN) */
+                if (hc >= nc) die("human club");
+                w.human = (uint16_t)(hc + 1u);
+                continue;
+            }
+            k = sscanf(line, "%u %u %u %d %d %d", &h.wno, &h.at, &h.pid, &h.to, &h.price, &h.from_seen);
             if (k < 5) continue;
             h.has_from = k == 6;
             if (nhum == mh) { mh = mh ? 2 * mh : 64; hum = realloc(hum, mh * sizeof *hum); if (!hum) die("memory"); }
@@ -513,19 +597,49 @@ int main(int argc, char **argv)
     if (!plain && !(w.lst = calloc(w.cap, sizeof *w.lst))) die("memory");
     check(sm_init(&w, seed, (uint8_t)profile, &a), "sm_init");
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
+    if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {
+        const char *q = getenv("SM_RUN_LEAGUE");
+        league = 1;
+        lg_played = calloc(ndv ? ndv : 1, 1);
+        lg.row = calloc(4u * nc, 2); lg.str = calloc(nc, 2);
+        lg_t = calloc(ndv ? ndv : 1, sizeof *lg_t); lg_all = calloc(ndv ? ndv : 1, sizeof *lg_all);
+        lg_rows = calloc(3u * nc, 2);
+        if (!lg_played || !lg.row || !lg.str || !lg_t || !lg_all || !lg_rows) die("memory");
+        if (strcmp(q, "none")) while (*q) {
+            char *e;
+            unsigned long c = strtoul(q, &e, 10);
+            if (e == q) break;
+            for (i = 0; i < ndv; i++) if (w.dv[i].country == c) lg_played[i] = 1;
+            q = e;
+        }
+        lg.played = lg_played;
+        lg_budget = getenv("SM_RUN_LG_BUDGET") ? (uint32_t)atoi(getenv("SM_RUN_LG_BUDGET")) : budget;
+        if (getenv("SM_RUN_TABLES_OUT")) {
+            uint16_t x = (uint16_t)seasons;
+            if (!(lg_out = fopen(getenv("SM_RUN_TABLES_OUT"), "wb"))) die("SM_RUN_TABLES_OUT");
+            fwrite("SMT1", 1, 4, lg_out); fwrite(&x, 2, 1, lg_out);
+        }
+    }
     trace(ft, "init", 1, 0, &w);
     for (s = 1; s <= seasons; s++) {
+        const SmTable *st = tabs[s - 1];
+        uint32_t snt = ntab[s - 1];
         if (s == dump_s) dump(&w, strchr(getenv("SM_RUN_DUMP"), ':') + 1, s, tabs[s - 1], ntab[s - 1]);
         if (s > 1) {
             step(&w, 0, s, 0, 0, &mv, &a);
             moves(fm, &mv); trace(ft, "summer", s, mv.n, &w);
         }
+        if (league) leg(&w, 0, &a);
         step(&w, 1, s, 0, 0, &mv, &a);
         moves(fm, &mv); trace(ft, "winter", s, mv.n, &w);
-        step(&w, 2, s, tabs[s - 1], ntab[s - 1], &mv, &a);
+        if (league) { leg(&w, 1, &a); snt = lg_tables(&w, st, snt, &a); st = lg_all; }
+        step(&w, 2, s, st, snt, &mv, &a);
         moves(fm, &mv); trace(ft, "season-end", s, mv.n, &w);
     }
     fclose(fm); fclose(ft);
+    if (lg_out) fclose(lg_out);
+    if (league) fprintf(stderr, "sm_run: league driver %u matches in %u slices (budget %u), %.0f ms\n", lg_matches,
+                        lg_slices, lg_budget, lg_ms);
     fprintf(stderr, "sm_run: %u seasons, %u ids, np max %u%s, arena peak %u B, summer window max %.1f ms", seasons,
             w.next_pid, npmax, plain ? " (plain)" : "", a.peak, tmax[0]);
     if (budget || hum) fprintf(stderr, ", %u slices (budget %u), %u human moves", nslices, budget, nhuman);
