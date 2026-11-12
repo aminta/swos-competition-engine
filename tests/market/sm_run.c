@@ -206,7 +206,7 @@ typedef struct { uint32_t wno, at, pid; int32_t to, price, from_seen; int has_fr
                  uint32_t isnew, club, nat, born, role, q; } Human;   /* isnew: a "new" line (sm_note_new, pid = the id
                                                                          it must return) */
 static Human *hum;
-static uint32_t nhum, ihum, budget, nslices, nhuman, nnew;   /* nnew: sm_note_new's records (not in sm_room) */
+static uint32_t nhum, ihum, budget, nslices, nhuman, nnew, nfullnew;   /* nnew: sm_note_new's records (not in sm_room) */
 static SmWin win;
 static uint32_t win_room;
 
@@ -316,6 +316,22 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
             if (hum[ihum].isnew) {
                 uint32_t got = 0;
                 const Human *n = &hum[ihum];
+                if (full_test) {                 /* one record short (cap = np): SM_E_FULL, nothing changed */
+                    uint32_t cap = w->cap, hp, hc, hp2, hc2, np = w->np, nx = w->next_pid, cn = w->cl[n->club].n;
+                    sm_hash(w, &hp, &hc);
+                    w->cap = w->np;
+                    e = sm_note_new(w, n->club, (uint16_t)n->nat, (uint16_t)n->born, (uint8_t)n->role, (uint16_t)n->q,
+                                    &got);
+                    sm_hash(w, &hp2, &hc2);
+                    w->cap = cap;
+                    if (e != SM_E_FULL || hp2 != hp || hc2 != hc || w->np != np || w->next_pid != nx ||
+                        w->cl[n->club].n != cn) {
+                        fprintf(stderr, "sm_run: window %u, new player %u at cap: %d (SM_E_FULL wanted), or the state "
+                                "changed\n", wno, ihum, e);
+                        exit(1);
+                    }
+                    nfullnew++;
+                }
                 if ((e = sm_note_new(w, n->club, (uint16_t)n->nat, (uint16_t)n->born, (uint8_t)n->role, (uint16_t)n->q,
                                      &got)) || got != n->pid) {
                     fprintf(stderr, "sm_run: window %u, new player %u: %d, pid %u (oracle %u)\n", wno, ihum, e, got,
@@ -683,6 +699,7 @@ int main(int argc, char **argv)
     if (hum && nhuman != nhum) { fprintf(stderr, "\nsm_run: %u of %u human moves applied\n", nhuman, nhum); return 1; }
     if (full_test) fprintf(stderr, ", %u SM_E_FULL calls kept the state (room max: window %u, season end %u)", nfull,
                            roommax[0], roommax[1]);
+    if (full_test && nfullnew) fprintf(stderr, ", %u sm_note_new at cap kept it", nfullnew);
     fprintf(stderr, "\n");
     return 0;
 }

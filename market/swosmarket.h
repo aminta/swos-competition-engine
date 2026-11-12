@@ -184,7 +184,12 @@ int  sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a);
 /* the free records (cap - np) the next call may need at most: a window, its fills (the squads' shortfalls at its
    start: trades never open one); the season end, its youngsters (3 a club). With fewer the call returns SM_E_FULL
    before any change: the world, the moves and the arena are as they were (the host grows pl and calls again).
-   what: 0 / 1 a window, 2 the season end */
+   what: 0 / 1 a window, 2 the season end; SM_ROOM_NOTE_NEW: the records sm_note_new may take between two window
+   begins (SM_NOTE_NEW_MAX: bteam's 3 season call-ups a window, each with its replacement in the B record, + 5
+   trialists signed; MC 12/11). The host keeps cap >= np + sm_room(w, kind) + sm_room(w, SM_ROOM_NOTE_NEW) at each
+   begin, so sm_note_new never runs out between two begins; past that it may return SM_E_FULL (state kept). */
+#define SM_ROOM_NOTE_NEW  3
+#define SM_NOTE_NEW_MAX   8u
 uint32_t sm_room(const SmWorld *w, int what);
 /* a transfer window: kind 0 summer / 1 winter, wno its number (v3i: 2 x season, 2 x season + 1) */
 int  sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);

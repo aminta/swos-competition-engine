@@ -648,6 +648,7 @@ uint32_t sm_room(const SmWorld *w, int what)
 {
     uint32_t i, r, n = 0;
     if (what == 2) return (uint32_t)(SM_YOUTH_MIN + SM_YOUTH_N - 1) * w->nc;
+    if (what == SM_ROOM_NOTE_NEW) return SM_NOTE_NEW_MAX;
     for (i = 0; i < w->nc; i++) {                /* fix_squads' fills: the role minima, then the squad minimum */
         const SmClub *c = &w->cl[i];
         uint32_t f = 0;

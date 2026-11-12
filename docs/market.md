@@ -321,7 +321,10 @@ call-up is no move (the player stays in the B squad, which the CPU never touches
 makes itself** in either club (a trialist signed, the replacement bteam writes into the B record) come in
 through `sm_note_new`: pid `next_pid`, last in the club's arrival order, flag SM_F_GEN, no draw and no
 SmMove (the host logs it), in the week order with `sm_note_move`. Its record needs room in `pl` beyond
-`sm_room`'s (the host keeps a few spare records). Made inside a window, he is flagged SM_F_NEW and left out
+the window's: `sm_room(w, SM_ROOM_NOTE_NEW)` = SM_NOTE_NEW_MAX (8: bteam's 3 season call-ups a window with
+their replacements + 5 trialists), and the host keeps `cap >= np + sm_room(w, kind) + sm_room(w,
+SM_ROOM_NOTE_NEW)` at each begin (FULLTEST: every `sm_note_new` of the hb- runs first at `cap = np`: SM_E_FULL,
+the state kept). Made inside a window, he is flagged SM_F_NEW and left out
 of that window's role lists (v3i's byrole is the window start's: a list one longer would change the
 candidates' draws); the window's end clears the flag and rebuilds the kept lists whole for the next one.
 The levels' statistics (the caps, the squad-value medians, the drift) still count its
