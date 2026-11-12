@@ -161,6 +161,25 @@ int32_t sr_port_poll(sr_port *p, uint16_t unit, sr_port_fixture *f)
     return 1;
 }
 
+int32_t sr_port_missed(sr_port *p, const sr_port_host *h, uint16_t unit)
+{
+    int32_t played = 0;
+    if (!p) return SR_PORT_E_ARGS;
+    for (int32_t i = 0; i < p->n; i++) {
+        if (p->state[i] != SR_PORT_QUEUED || !career_in(p, i) || p->f[i].unit1 > unit) continue;
+        const int32_t e = simulate(p, h, i);
+        if (e) return e;
+        played++;
+    }
+    return played;
+}
+
+int32_t sr_port_revalidate(const sr_port *p, const sr_port_host *h, int32_t *bad)
+{
+    if (!p || !h || !h->league_plays) return SR_PORT_E_ARGS;
+    return check(p->f, p->n, p->n, p->unit, p->s4first, h, bad);   /* (rule 2 off: a save's units are past) */
+}
+
 int32_t sr_port_result_in(sr_port *p, const sr_port_host *h, const sr_port_result *r)
 {
     if (!p || !r) return SR_PORT_E_ARGS;

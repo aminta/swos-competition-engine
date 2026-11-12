@@ -954,7 +954,10 @@ int32_t sr_kns_dpre(const uint8_t *blk, int32_t len, uint8_t stamp, const uint16
  * calendar advance whether the career club plays one, installs it in slot 4 (ko_one), plays it and submits the
  * result; every other fixture is simulated through the host. No allocation, no globals (the caller's sr_port). ----
  * A team word is the game's: file | ordinal << 8 (gplay.c GP_MGR / ko_one). Units: the career calendar's (GP_WK). */
-#define SR_PORT_MAX    48           /* fixtures a season, all port competitions */
+#define SR_PORT_MAX    32           /* fixtures a season, all port competitions (~25 real: supercups, Coppa D,
+                                       deciders, 4 friendlies, Recopa / IC) */
+#define SR_PORT_SIZE   1584         /* sizeof(sr_port), asserted below: the exe budgets it (obj4 block / own page,
+                                       never gplay's .bss) */
 #define SR_PORT_NONE   0xFFFF       /* no club, no unit */
 #define SR_PORT_CLEAR  1            /* units a club's fixtures keep apart (rule 5: slot 4 cleared in between) */
 #define SR_PORT_VERSION 0           /* the FP section: 0 = draft (a release build must not read it) */
@@ -991,6 +994,7 @@ typedef struct {
     sr_port_fixture f[SR_PORT_MAX];
     sr_port_result  r[SR_PORT_MAX];
 } sr_port;
+typedef char sr_port_size_is[sizeof(sr_port) == SR_PORT_SIZE ? 1 : -1];
 /* errors: one code per rule, so a test can tell them apart */
 enum { SR_PORT_E_ARGS = -1, SR_PORT_E_FULL = -2, SR_PORT_E_R1 = -11, SR_PORT_E_R2 = -12, SR_PORT_E_R3 = -13,
        SR_PORT_E_R4 = -14, SR_PORT_E_R5 = -15, SR_PORT_E_R6 = -16, SR_PORT_E_LEVEL = -17, SR_PORT_E_ID = -18,
@@ -1009,6 +1013,12 @@ int32_t sr_port_advance(sr_port *p, const sr_port_host *h, uint16_t unit);
 /* The career club's next fixture (unit1 <= unit + 1, the lookahead): 1 and *f (installed, pending; asked again: the
  * same one until its result); 0 none; SR_PORT_E_MISSED a career fixture whose first unit has passed uninstalled. */
 int32_t sr_port_poll(sr_port *p, uint16_t unit, sr_port_fixture *f);
+/* After SR_PORT_E_MISSED: every queued career fixture whose unit1 <= unit is simulated (sim) and done, never
+ * installed into the past; the exe logs it and polls again. The number simulated; SR_PORT_E_SIM / _RESULT / _WINNER. */
+int32_t sr_port_missed(sr_port *p, const sr_port_host *h, uint16_t unit);
+/* After a load (which has no host, so no rule 1): the loaded queue against the league WITH the host, at the first
+ * advance. 0; the broken rule's code, *bad = the fixture -- a refusal and a message then, never a double booking. */
+int32_t sr_port_revalidate(const sr_port *p, const sr_port_host *h, int32_t *bad);
 /* The pending fixture's result: checked (match_id, legs, extra time / penalties only where the level allows,
  * the winner against the engine's own reading -- a mismatch refused, never overridden), stored, passed to done. */
 int32_t sr_port_result_in(sr_port *p, const sr_port_host *h, const sr_port_result *r);

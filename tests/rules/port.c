@@ -154,7 +154,8 @@ static void rules(void)
         EQ(sr_port_add(&P, &H, &g), 0, "a full season's fixtures");
     }
     sr_port_fixture g = fx(0x700, 18, 18, T(144, 120), T(144, 121), 1, SR_PORT_LV_PENS, 0);
-    EQ(sr_port_add(&P, &H, &g), SR_PORT_E_FULL, "the 49th fixture");
+    EQ(sr_port_add(&P, &H, &g), SR_PORT_E_FULL, "one fixture past SR_PORT_MAX");
+    EQ(sizeof(sr_port), SR_PORT_SIZE, "sizeof(sr_port)");
     cases += 3;
 }
 
@@ -275,6 +276,24 @@ static void run(void)
     sr_port_init(&P, JUV, 0, S4, 1);
     EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
     EQ(sr_port_poll(&P, REC.unit1, &f), SR_PORT_E_MISSED, "the Recopa's first unit passed uninstalled");
+    nsim = ndone = 0;
+    EQ(sr_port_missed(&P, &H, REC.unit1), 1, "the missed Recopa simulated");
+    EQ(nsim, 1, "one sim call"); EQ(P.state[0], SR_PORT_PLAYED, "played"); EQ(P.pending, 0, "never installed");
+    EQ(sr_port_poll(&P, REC.unit1, &f), 0, "poll again: nothing");
+    cases++;
+
+    /* a load has no rule 1: revalidate with the host at the first advance */
+    sr_port_init(&P, JUV, 0, S4, 1);
+    EQ(sr_port_add(&P, &H, &SUP), 0, "Supercoppa"); EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
+    const int32_t sn = sr_port_save(&P, buf, sizeof buf);
+    EQ(sr_port_load(&L, buf, sn, 1), 0, "loaded");
+    int32_t bad = -1;
+    EQ(sr_port_revalidate(&L, &H, &bad), 0, "no league clash");
+    nlg = 1; lg[0].team = BOC; lg[0].unit = REC.unit2;
+    EQ(sr_port_revalidate(&L, &H, &bad), SR_PORT_E_R1, "Boca's league match on leg 2: refused after the load");
+    EQ(bad, 1, "the Recopa");
+    EQ(sr_port_revalidate(&L, 0, &bad), SR_PORT_E_ARGS, "no host: no revalidation");
+    nlg = 0;
     cases++;
 }
 

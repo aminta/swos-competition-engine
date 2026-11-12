@@ -91,6 +91,12 @@ SwcStatus swc_port_result(SwcSeason *s, const SwcPortResult *r); /* = swc_submit
 - `swc_port_poll` is §5's `swc_next_event` filtered to the career club's MATCH events. While a fixture is installed
   and not yet submitted, it returns that same fixture again; nothing new is emitted.
 - `swc_port_result` is `swc_submit_result`. The engine then resolves the tie and its links.
+- **A missed fixture** (`SR_PORT_E_MISSED`: the career club's fixture whose first unit has passed uninstalled,
+  e.g. no poll that unit): the exe calls `sr_port_missed`, which plays it with the engine's simulation like a club
+  change, logs a line and polls again. It is never installed into the past (Motore's probe M1).
+- **After a load** the FP section has no host, so rule 1 is not checked there: at the first advance after a load the
+  exe calls `sr_port_revalidate` (the same `sr_port_check` WITH `league_plays`). A clash with the league is then a
+  refusal and a message at that moment, never a silent double booking.
 - **Career club change mid-season** (a job offer taken): the pending fixture is removed from slot 4, and
   `swc_port_advance` plays it with the engine's simulation. `swc_port_poll` then starts again for the new club.
 - **Trophies are a port duty.** The game's own credit (`cseg_3D7CB`) covers only the slot-3 winner (`D8CBE`,
@@ -101,6 +107,11 @@ SwcStatus swc_port_result(SwcSeason *s, const SwcPortResult *r); /* = swc_submit
   exe, so the port adds no hook to `cseg_91428`.
 
 ## 5. The save block (option E)
+
+**Size (the exe budgets it):** `SR_PORT_MAX` = 32 fixtures a season (the real consumers need ~25: supercups,
+Coppa D, deciders, 4 friendlies, Recopa / IC); `sizeof(sr_port)` = `SR_PORT_SIZE` = **1584 B**, asserted at compile
+time in swosrules.h. It does not fit gplay's .bss (the 1-bank case has 0x126 B of headroom, backlog-42): it goes in
+an obj4 data block or a page of its own. The FP section is at most 20 + 32 x 49 = 1588 B (sr_port_save_size).
 
 There is one SWC1 block, the existing grow-able `'EN'` item (swe.c). Its 20-B header already has the version, world,
 spec hash, season, flags and seed. The port adds:
