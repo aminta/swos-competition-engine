@@ -65,7 +65,8 @@ static int32_t check(const sr_port_fixture *f, int32_t n, int32_t from, uint16_t
         else if (x->neutral && x->legs != 1) e = SR_PORT_E_R3;
         else if (x->home == SR_PORT_NONE || x->away == SR_PORT_NONE || x->home == x->away) e = SR_PORT_E_R4;
         else if (i >= from && x->unit1 <= unit) e = SR_PORT_E_R2;
-        else if (x->legs == 2 ? x->unit2 <= x->unit1 : x->unit2 != x->unit1) e = SR_PORT_E_R3;
+        else if ((x->legs == 2 ? x->unit2 <= x->unit1 : x->unit2 != x->unit1) || x->unit2 == SR_PORT_NONE)
+            e = SR_PORT_E_R3;                   /* (SR_PORT_NONE is no unit: fuzz_lib's find, a tie at FFFFh a load refused) */
         else if (reserved(h, s4first, x)) e = SR_PORT_E_SLOT4_RESERVED;
         for (int32_t j = 0; !e && j < i; j++) {
             const sr_port_fixture *y = &f[j];

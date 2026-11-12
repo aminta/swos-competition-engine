@@ -7,6 +7,9 @@
      5 sr_reg    the registry: build, then season ends (sr_reg_check after each)
      6 sr_stled  the ledger item 'ST' (byte 0 = FEh, so the finds above keep their targets): a begun block and
                  results into it, or any bytes as a loaded block -- sr_st_check, then sr_st_group / sr_st_record
+     7 sr_port   the fixture port (byte 0 = FDh): any bytes as a loaded FP section (a save's: accepted ones round
+                 trip byte for byte), or a run -- add / advance / poll / result_in / club_change / missed /
+                 revalidate / save + load in any order on a host of the fuzzer's (league, calendar gaps, windows)
    Byte 1's low bit: 'sane' -- the shape's own fields (rounds, levels, files ...) in their ranges, so the fuzzer
    spends its time past the first refusal; the rest stays the fuzzer's.
    The arrays are the sizes the header gives (SR_CLUB_SLOTS, SR_DIVS ...), the counts at most those (the caller's
@@ -29,7 +32,7 @@ static void BYTES(void *p, size_t n) { for (size_t i = 0; i < n; i++) ((uint8_t 
 
 #define CHECK(c, ...) do { if (!(c)) { fprintf(stderr, "fuzz_lib: " __VA_ARGS__); fputc('\n', stderr); abort(); } } while (0)
 
-static uint64_t ran[7], ok[7];
+static uint64_t ran[8], ok[8];
 static int sane;
 
 /* ---- 0: sr_cupd ---- */
@@ -558,12 +561,149 @@ static void t_stled(void)
     }
 }
 
+/* ---- 7: sr_port ---- */
+static uint32_t pt_seed;
+static uint16_t pt_win[4][3][2];                /* windows of team & 3 */
+static int pt_nwin[4];
+static uint32_t pt_h(uint32_t a, uint32_t b) { uint32_t h = (a * 2654435761u) ^ (b * 2246822519u) ^ pt_seed; h ^= h >> 15; return h * 2654435761u; }
+static int32_t pt_plays(void *c, uint16_t team, uint16_t unit) { (void)c; return (pt_h(team, unit) & 15) == 0; }
+static int32_t pt_prev(void *c, uint16_t u) { (void)c; const int32_t p = (int32_t)u - 1 - (int32_t)(pt_h(u, 7) & 1); return p < 0 ? -1 : p; }
+static int32_t pt_wins(void *c, uint16_t team, uint16_t (*out)[2], int32_t max)
+{
+    (void)c;
+    int32_t n = 0;
+    for (; n < pt_nwin[team & 3] && n < max; n++) out[n][0] = pt_win[team & 3][n][0], out[n][1] = pt_win[team & 3][n][1];
+    return n;
+}
+static int32_t pt_sim(void *c, const sr_port_fixture *f, sr_port_result *r)
+{
+    (void)c;
+    const uint32_t h = pt_h(f->match_id, 99);
+    r->g90[0] = (uint8_t)(1 + (h & 3)); r->g90[1] = (uint8_t)(h >> 2 & 1);
+    r->get[0] = r->get[1] = r->pens[0] = r->pens[1] = 0xFF;
+    r->winner = (uint8_t)sr_port_winner(f, r);
+    return (h >> 8 & 31) == 0;                  /* (a sim that fails now and then) */
+}
+static void pt_done(void *c, const sr_port_fixture *f, const sr_port_result *r)
+{
+    (void)c;
+    CHECK(sr_port_winner(f, r) == r->winner, "port done: a result the engine reads otherwise");
+}
+
+static void pt_inv(const sr_port *p, const char *after)
+{
+    int inst = 0;
+    CHECK(p->n <= SR_PORT_MAX, "port %s: n %u", after, p->n);
+    for (int i = 0; i < p->n; i++) {
+        CHECK(p->state[i] <= SR_PORT_PLAYED, "port %s: state %u", after, p->state[i]);
+        if (p->state[i] == SR_PORT_INSTALLED) { inst++; CHECK(p->f[i].match_id == p->pending, "port %s: installed, not pending", after); }
+        if (p->state[i] == SR_PORT_PLAYED)
+            CHECK(sr_port_winner(&p->f[i], &p->r[i]) == p->r[i].winner && p->r[i].match_id == p->f[i].match_id,
+                  "port %s: a played fixture with an inconsistent result", after);
+    }
+    CHECK(inst == (p->pending != 0), "port %s: %d installed, pending %u", after, inst, (unsigned)p->pending);
+}
+
+static void t_port(void)
+{
+    static sr_port P, L;
+    static uint8_t buf[4 * SR_PORT_MAX * 64], b2[sizeof buf];
+    if (U8() & 1) {                             /* any bytes as a loaded FP section */
+        const int32_t len = (int32_t)(U16() % sizeof buf);
+        BYTES(buf, (size_t)len);
+        uint32_t hash = U32();
+        if (sane && len >= 20) { buf[0] = buf[1] = buf[18] = buf[19] = 0; buf[2] %= SR_PORT_MAX + 1; buf[3] = 0;
+            hash = (uint32_t)(buf[4] | buf[5] << 8 | buf[6] << 16 | (uint32_t)buf[7] << 24); }
+        const int32_t r = sr_port_load(&P, buf, len, hash);
+        CHECK(r == 0 || r == SR_PORT_E_SAVE, "port_load %d", (int)r);
+        if (r) { CHECK(P.n == 0 && P.pending == 0, "port_load: a refused section left a port"); return; }
+        pt_inv(&P, "load");
+        CHECK(sr_port_save_size(&P) == len && sr_port_save(&P, b2, (int32_t)sizeof b2) == len && !memcmp(buf, b2, (size_t)len),
+              "port_load: save(load(x)) != x");
+        ok[7]++;
+        return;
+    }
+    pt_seed = U32();
+    const int win = (int)(U8() & 1);
+    for (int t = 0; t < 4; t++) {
+        pt_nwin[t] = (int)(U8() % 4);
+        for (int k = 0; k < pt_nwin[t]; k++) {
+            pt_win[t][k][0] = (uint16_t)(U8() % 128);
+            pt_win[t][k][1] = (uint16_t)(U8() & 1 ? 0xFFFF : pt_win[t][k][0] + U8() % 8);
+        }
+    }
+    const sr_port_host H = { pt_plays, pt_sim, pt_done, pt_prev, win ? pt_wins : 0, 0 };
+    const uint16_t s4 = win ? SR_PORT_NONE : (uint16_t)(sane ? 40 + U8() % 88 : U16());
+    sr_port_init(&P, (uint16_t)(U8() % 6), 0, s4, 77);
+    uint16_t unit = 0;
+    for (int k = (int)U8(); k > 0 && in < end; k--) {
+        const uint32_t op = U8() % 8;
+        int32_t r = 0;
+        if (op == 0) {                          /* add */
+            sr_port_fixture f;
+            BYTES(&f, sizeof f);
+            if (sane) {
+                f.legs = (uint8_t)(1 + f.legs % 2); f.level = (uint8_t)(1 + f.level % 5); f.neutral &= f.legs == 1;
+                f.home %= 6; f.away %= 6; f.unit1 = (uint16_t)(unit + 1 + f.unit1 % 24);
+                f.unit2 = (uint16_t)(f.legs == 2 ? f.unit1 + 1 + f.unit2 % 6 : f.unit1); f.flags &= 5;
+            }
+            const uint16_t n0 = P.n;
+            r = sr_port_add(&P, &H, &f);
+            CHECK(r <= 0 && r >= SR_PORT_E_ID && (r != 0) == (P.n == n0), "port_add %d", (int)r);
+        } else if (op == 1) {                   /* advance */
+            unit = (uint16_t)(unit + U8() % 4);
+            r = sr_port_advance(&P, &H, unit);
+            CHECK(r >= 0 || r == SR_PORT_E_SIM || r == SR_PORT_E_RESULT || r == SR_PORT_E_WINNER, "port_advance %d", (int)r);
+        } else if (op == 2) {                   /* poll */
+            const uint16_t next = (uint16_t)(unit + 1 + U8() % 3);
+            const uint32_t pend = P.pending;
+            sr_port_fixture f;
+            r = sr_port_poll(&P, &H, unit, next, &f);
+            CHECK(r == 0 || r == 1 || r == SR_PORT_E_MISSED || r == SR_PORT_E_SLOT4_RESERVED, "port_poll %d", (int)r);
+            if (r == 1 && !pend) {
+                int32_t bad;
+                CHECK(f.unit1 > unit && f.unit1 <= next && f.match_id == P.pending &&
+                      sr_port_check(&f, 1, unit, s4, &H, &bad) == 0, "port_poll: installed a fixture the rules refuse");
+            }
+            if (r == 1 && pend) CHECK(f.match_id == pend, "port_poll: another fixture while one is pending");
+        } else if (op == 3) {                   /* result_in: the fuzzer's, or the engine's own reading */
+            sr_port_result x;
+            BYTES(&x, sizeof x);
+            if (sane) x.match_id = P.pending;
+            r = sr_port_result_in(&P, &H, &x);
+            CHECK(r == 0 || r == SR_PORT_E_PENDING || r == SR_PORT_E_RESULT || r == SR_PORT_E_WINNER, "port_result_in %d", (int)r);
+        } else if (op == 4) {
+            r = sr_port_club_change(&P, &H, (uint16_t)(U8() % 6));
+            CHECK(r == 0 || r == SR_PORT_E_SIM || r == SR_PORT_E_RESULT || r == SR_PORT_E_WINNER, "port_club_change %d", (int)r);
+        } else if (op == 5) {
+            r = sr_port_missed(&P, &H, unit, (uint16_t)(unit + 1 + U8() % 3));
+            CHECK(r >= 0 || r == SR_PORT_E_SIM || r == SR_PORT_E_RESULT || r == SR_PORT_E_WINNER, "port_missed %d", (int)r);
+        } else if (op == 6) {
+            int32_t bad = -1;
+            r = sr_port_revalidate(&P, &H, &bad);
+            CHECK(r <= 0 && (r == 0 || (bad >= 0 && bad < P.n)), "port_revalidate %d (bad %d)", (int)r, (int)bad);
+        } else {                                /* save + load: the same port back */
+            const int32_t len = sr_port_save(&P, buf, (int32_t)sizeof buf);
+            CHECK(len == sr_port_save_size(&P), "port_save %d", (int)len);
+            r = sr_port_load(&L, buf, len, 77);
+            CHECK(r == 0 && sr_port_save(&L, b2, (int32_t)sizeof b2) == len && !memcmp(buf, b2, (size_t)len),
+                  "port: save + load of an accepted port: %d", (int)r);
+        }
+        pt_inv(&P, "a step");
+    }
+    ok[7]++;
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
 {
     if (n < 1) return 0;
     in = d + 1;
     end = d + n;
-    const int t = d[0] == 0xFE ? 6 : d[0] % 6;
+#ifdef FUZZ_T
+    const int t = FUZZ_T;                       /* (one target only: -DFUZZ_T=7) */
+#else
+    const int t = d[0] == 0xFE ? 6 : d[0] == 0xFD ? 7 : d[0] % 6;
+#endif
     sane = (int)(U8() & 1);
     ran[t]++;
     switch (t) {
@@ -573,7 +713,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     case 3: t_stage(); break;
     case 4: t_pool(); break;
     case 5: t_reg(); break;
-    default: t_stled(); break;
+    case 6: t_stled(); break;
+    default: t_port(); break;
     }
     return 0;
 }
@@ -705,14 +846,14 @@ int main(int argc, char **argv)
     for (int k = 0; k < it; k++) {
         const size_t len = 1 + (size_t)((r = r * 1103515245u + 12345u) >> 8) % 8192;
         for (size_t i = 0; i < len; i++) m[i] = (uint8_t)((r = r * 1103515245u + 12345u) >> 16);
-        m[0] = (uint8_t)(k % 7 == 6 ? 0xFE : k % 7);
+        m[0] = (uint8_t)(k % 8 == 7 ? 0xFD : k % 8 == 6 ? 0xFE : k % 8);
         LLVMFuzzerTestOneInput(m, len);
     }
-    printf("PASS: fuzz_lib, %d finds of the fuzzer replayed; %d random inputs: cupd %llu/%llu, cups %llu/%llu, groups %llu/%llu, stage %llu/%llu, pool %llu/%llu, reg %llu/%llu, stled %llu/%llu (accepted / run), no sanitizer report, every promise held\n",
+    printf("PASS: fuzz_lib, %d finds of the fuzzer replayed; %d random inputs: cupd %llu/%llu, cups %llu/%llu, groups %llu/%llu, stage %llu/%llu, pool %llu/%llu, reg %llu/%llu, stled %llu/%llu, port %llu/%llu (accepted / run), no sanitizer report, every promise held\n",
            nreg, it, (unsigned long long)ok[0], (unsigned long long)ran[0], (unsigned long long)ok[1], (unsigned long long)ran[1],
            (unsigned long long)ok[2], (unsigned long long)ran[2], (unsigned long long)ok[3], (unsigned long long)ran[3],
            (unsigned long long)ok[4], (unsigned long long)ran[4], (unsigned long long)ok[5], (unsigned long long)ran[5],
-           (unsigned long long)ok[6], (unsigned long long)ran[6]);
+           (unsigned long long)ok[6], (unsigned long long)ran[6], (unsigned long long)ok[7], (unsigned long long)ran[7]);
     return 0;
 }
 #endif

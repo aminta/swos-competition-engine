@@ -109,7 +109,8 @@ static void rules(void)
         { "rule 3: three legs", SR_PORT_E_R3 }, { "rule 3: a neutral two-leg tie", SR_PORT_E_R3 },
         { "rule 3: one leg, two units", SR_PORT_E_R3 }, { "rule 3: two legs, leg 2 before leg 1", SR_PORT_E_R3 },
         { "rule 4: a club against itself", SR_PORT_E_R4 }, { "rule 4: no away club", SR_PORT_E_R4 },
-        { "rule 6: leg 2 in the season end's slot-4 units", SR_PORT_E_SEASON_END }, { "level 0 (BETTER: a table rule)", SR_PORT_E_LEVEL },
+        { "rule 6: leg 2 in the season end's slot-4 units", SR_PORT_E_SEASON_END },
+        { "a unit of SR_PORT_NONE (no unit)", SR_PORT_E_R3 }, { "level 0 (BETTER: a table rule)", SR_PORT_E_LEVEL },
         { "level 6 (BETTER_PTS)", SR_PORT_E_LEVEL }, { "away goals on one leg", SR_PORT_E_LEVEL },
         { "match id 0", SR_PORT_E_ID }, { "a replay without its first match", SR_PORT_E_ID },
         { "a match id twice", SR_PORT_E_ID } };
@@ -128,18 +129,19 @@ static void rules(void)
         case 6: f.away = NAP; break;
         case 7: f.away = SR_PORT_NONE; break;
         case 8: f.legs = 2; f.unit2 = S4; break;
-        case 9: f.level = 0; break;
-        case 10: f.level = 6; break;
-        case 11: f.level = SR_PORT_LV_AWAY_PENS; break;
-        case 12: f.match_id = 0; break;
-        case 13: f.flags = SR_PORT_F_REPLAY; break;
-        case 14: EQ(sr_port_add(&P, &H, &REC), 0, "the Recopa"); f.match_id = REC.match_id; f.unit1 = f.unit2 = 20; break;
+        case 9: f.unit1 = f.unit2 = SR_PORT_NONE; break;
+        case 10: f.level = 0; break;
+        case 11: f.level = 6; break;
+        case 12: f.level = SR_PORT_LV_AWAY_PENS; break;
+        case 13: f.match_id = 0; break;
+        case 14: f.flags = SR_PORT_F_REPLAY; break;
+        case 15: EQ(sr_port_add(&P, &H, &REC), 0, "the Recopa"); f.match_id = REC.match_id; f.unit1 = f.unit2 = 20; break;
         }
         const uint16_t n0 = P.n;
         EQ(sr_port_add(&P, &H, &f), k[c].code, k[c].what);
         EQ(P.n, n0, "a refused fixture not queued");
         int32_t bad = -1;
-        if (c != 14) { EQ(sr_port_check(&f, 1, 3, S4, &H, &bad), k[c].code, k[c].what); EQ(bad, 0, "its index"); }
+        if (c != 15) { EQ(sr_port_check(&f, 1, 3, S4, &H, &bad), k[c].code, k[c].what); EQ(bad, 0, "its index"); }
         cases++;
     }
     /* rule 1 on leg 2 too, and the same fixture accepted with no league match */
