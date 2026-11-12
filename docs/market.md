@@ -7,7 +7,7 @@
 > mossa: stesso mondo, stesso seme e stesse classifiche danno le stesse mosse e gli stessi hash di
 > stato. `make market-check` lo verifica sul mondo sintetico CC0 di `tests/market/sample`.
 
-Status: milestone 2 (the module exact on the synthetic world), 2026-11-12. Not in `make test` yet.
+Status: milestone 3 (World 2026-27 exact over 20 seasons), 2026-11-12. Not in `make test` yet.
 
 ## 1. What it is
 
@@ -54,7 +54,7 @@ The host owns everything: the player, club, country, level and division arrays, 
 Record sizes, checked by static asserts in `swosmarket.h`: `SmPlayer` 14 B, `SmClub` 160 B
 (32 player slots), `SmMove` 16 B.
 
-Peak scratch per call on i486 (pointers 4 B, `Buyer` 12 B), with `nc` clubs, `np` player records
+Peak scratch per call (`Buyer` 12 B; no 8-byte item in the arena, which aligns to 4), with `nc` clubs, `np` player records
 (retired and generated included: ids never move), `K` level keys, `ndv` divisions and `nlv` levels:
 
 | call | scratch (bytes) |
@@ -63,12 +63,34 @@ Peak scratch per call on i486 (pointers 4 B, `Buyer` 12 B), with `nc` clubs, `np
 | `sm_window` | 126 nc + 4 np + 16 K |
 | `sm_season_end` | 34 nc + 4 ndv + 24 nlv + 4 K |
 
-The window is the peak. World 2026-27 (the Mod's full world: 60,680 players, 2,226 clubs, K = 121)
-at the start: about 280 KB + 4 np = **0.53 MB** of arena for np = 61k. The player array grows by
-the youngsters and fillers (about 2 a club a season), and retired players keep their records.
-The 20-season figures on the full world come with milestone 3 (World 2026-27 exact).
+The window is the peak. Measured on World 2026-27 (the Mod's full world: 60,680 players, 2,226
+clubs, 121 level keys) over 20 seasons, seed 1, host build (pointers 8 B):
 
-The stack: `find` holds 3 x 160 candidates (about 2 KB); everything else stays under 1 KB.
+| profile | moves | final np | arena peak | summer window, max (Apple M1, -O2) | 20 seasons |
+|---|---|---|---|---|---|
+| calm | 299,286 | 140,942 | 831 KB | 64-67 ms | 1.9 s |
+| realistic | 512,427 | 146,431 | 852 KB | 115-155 ms | 3.0 s |
+
+Both are exact against v3i (60 hashes each). The player array is the big item: retired players
+keep their records, and the youngsters and fillers add about 1.8 (calm) to 1.9 (realistic)
+records a club a season.
+
+**The host's cap rule.** Before every call, `cap - np` must leave room for the worst case of that
+call; otherwise the call returns `SM_E_FULL` **before changing anything** (the world, the moves and
+the arena are as they were), and the host can grow `pl` and call again:
+
+- `sm_window`: `SM_ROOM_WINDOW(nc)` = 16 x nc (the fills: at most `SM_SQUAD_MIN` a club);
+- `sm_season_end`: `SM_ROOM_SEASON_END(nc)` = 3 x nc (the youngsters: at most 3 a club).
+
+For a career of S seasons with a fixed array: `cap = np0 + nc x (2.5 x S + 16)` (the measured
+growth of at most 1.93 per club-season, with 30% margin, plus one window's worst case). For World
+2026-27 over 20 seasons that is 60,680 + 2,226 x 66 = 207,596 records = 2.9 MB of `SmPlayer`.
+`make market-check` tests the rule: every call is made first with one free record too few
+(`SM_RUN_FULLTEST=1`), and must return `SM_E_FULL` with both hashes, `np`, the season, the
+moves and the arena unchanged; then the run continues and must still match the goldens.
+
+The stack: `find` holds its Floyd set (512 x 4 B) and 160 candidates with 3 arrays of ties (about
+4.6 KB in all); everything else stays under 1 KB.
 
 ## 4. The test
 
@@ -91,8 +113,15 @@ first line that differs.
 make market-check
 ```
 
-Both profiles (calm, realistic; seed 1, 20 seasons) are exact: 7,867 and 12,006 moves, 60 hashes
-each, every kind of move exercised, under ASan / UBSan.
+Both profiles (calm, realistic) and three seeds (1, 2, 3), 20 seasons each, are exact: 7,794 to
+12,266 moves and 60 hashes per run, with every kind of move exercised, under ASan / UBSan.
+
+The real world is not in the repo (it is the Mod's data). `make market-world` regenerates its
+goldens with the Mod's oracle and runs the same check (several minutes: the oracle is Python):
+
+```
+make market-world MOD=<swos-9697-mod checkout> WORLD=<World 2026-27 pack dir> [SEASONS=20] [SEEDS=1]
+```
 
 ## 5. What it does not do (yet)
 

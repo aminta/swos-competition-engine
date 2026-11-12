@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "swosmarket.h"
 
 static unsigned char *buf;
@@ -51,6 +52,45 @@ static void moves(FILE *f, const SmMoves *m)
 static void check(int e, const char *what)
 {
     if (e) { fprintf(stderr, "sm_run: %s failed: %d\n", what, e); exit(1); }
+}
+
+/* one call; SM_RUN_FULLTEST=1: first the same call with one free record too few, which must return SM_E_FULL and
+   leave the world (both hashes, np, season), the moves and the arena as they were */
+static int full_test;
+static uint32_t nfull;
+static double tmax[3];
+
+static int call(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt, SmMoves *mv, SwcArena *a)
+{
+    mv->n = 0;
+    return what == 2 ? sm_season_end(w, t, nt, mv, a) : sm_window(w, what, 2 * s + (uint32_t)what, mv, a);
+}
+
+static void step(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt, SmMoves *mv, SwcArena *a)
+{
+    static const char *const name[3] = { "summer window", "winter window", "season end" };
+    clock_t t0;
+    double ms;
+    if (full_test) {
+        uint32_t cap = w->cap, hp, hc, hp2, hc2, np = w->np, season = w->season, used = a->used;
+        uint32_t room = what == 2 ? SM_ROOM_SEASON_END(w->nc) : SM_ROOM_WINDOW(w->nc);
+        int e;
+        sm_hash(w, &hp, &hc);
+        w->cap = w->np + room - 1;
+        e = call(w, what, s, t, nt, mv, a);
+        sm_hash(w, &hp2, &hc2);
+        if (e != SM_E_FULL || hp2 != hp || hc2 != hc || w->np != np || w->season != season || mv->n || a->used != used) {
+            fprintf(stderr, "sm_run: %s, season %u, cap one short: %d, state %s\n", name[what], s, e,
+                    hp2 != hp || hc2 != hc || w->np != np || w->season != season || mv->n || a->used != used ? "changed" : "kept");
+            exit(1);
+        }
+        w->cap = cap;
+        nfull++;
+    }
+    t0 = clock();
+    check(call(w, what, s, t, nt, mv, a), name[what]);
+    ms = (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC;
+    if (ms > tmax[what]) tmax[what] = ms;
 }
 
 int main(int argc, char **argv)
@@ -146,22 +186,23 @@ int main(int argc, char **argv)
     fm = fopen(argv[5], "w"); ft = fopen(argv[6], "w");
     if (!mv.m || !fm || !ft) die("output");
 
+    full_test = getenv("SM_RUN_FULLTEST") && *getenv("SM_RUN_FULLTEST") == '1';
     check(sm_init(&w, seed, (uint8_t)profile, &a), "sm_init");
     trace(ft, "init", 1, 0, &w);
     for (s = 1; s <= seasons; s++) {
         if (s > 1) {
-            mv.n = 0;
-            check(sm_window(&w, 0, 2 * s, &mv, &a), "summer window");
+            step(&w, 0, s, 0, 0, &mv, &a);
             moves(fm, &mv); trace(ft, "summer", s, mv.n, &w);
         }
-        mv.n = 0;
-        check(sm_window(&w, 1, 2 * s + 1, &mv, &a), "winter window");
+        step(&w, 1, s, 0, 0, &mv, &a);
         moves(fm, &mv); trace(ft, "winter", s, mv.n, &w);
-        mv.n = 0;
-        check(sm_season_end(&w, tabs[s - 1], ntab[s - 1], &mv, &a), "season end");
+        step(&w, 2, s, tabs[s - 1], ntab[s - 1], &mv, &a);
         moves(fm, &mv); trace(ft, "season-end", s, mv.n, &w);
     }
     fclose(fm); fclose(ft);
-    fprintf(stderr, "sm_run: %u seasons, %u players, arena peak %u B\n", seasons, w.np, a.peak);
+    fprintf(stderr, "sm_run: %u seasons, %u players, arena peak %u B, summer window max %.1f ms", seasons, w.np, a.peak,
+            tmax[0]);
+    if (full_test) fprintf(stderr, ", %u SM_E_FULL calls kept the state", nfull);
+    fprintf(stderr, "\n");
     return 0;
 }

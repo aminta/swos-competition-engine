@@ -20,7 +20,11 @@ for t in "$dir"/tables-*.smt; do
         fail=1
         continue
     fi
-    gunzip -c "$dir/golden-moves-$tag.tsv.gz" > "$out/golden-moves-$tag.tsv"
+    if [ -f "$dir/golden-moves-$tag.tsv" ]; then
+        cp "$dir/golden-moves-$tag.tsv" "$out/golden-moves-$tag.tsv"
+    else
+        gunzip -c "$dir/golden-moves-$tag.tsv.gz" > "$out/golden-moves-$tag.tsv"
+    fi
     ok=1
     for k in trace moves; do
         if [ "$k" = trace ]; then g=$dir/golden-trace-$tag.tsv; else g=$out/golden-moves-$tag.tsv; fi

@@ -96,6 +96,10 @@ enum { SM_OK = 0, SM_E_ARG = -1, SM_E_NOMEM = -2, SM_E_FULL = -3, SM_E_MOVES = -
 
 /* season-1 money, brands and youngsters' nationalities; season = 1 */
 int  sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a);
+/* SM_E_FULL: fewer than SM_ROOM_WINDOW / SM_ROOM_SEASON_END free player records (cap - np), checked before any
+   change: the world, the moves and the arena are as they were (the host grows pl and calls again) */
+#define SM_ROOM_WINDOW(nc)      ((uint32_t)SM_SQUAD_MIN * (nc))
+#define SM_ROOM_SEASON_END(nc)  ((uint32_t)(SM_YOUTH_MIN + SM_YOUTH_N - 1) * (nc))
 /* a transfer window: kind 0 summer / 1 winter, wno its number (v3i: 2 x season, 2 x season + 1) */
 int  sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);
 /* the season end: places, brands, promotions, ageing, retirements, contract ends, youngsters, money; season + 1 */
