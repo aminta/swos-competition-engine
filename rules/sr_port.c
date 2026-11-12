@@ -34,7 +34,8 @@ static int32_t inst(const sr_port_host *h, uint16_t u)
 }
 
 /* rule 6: does the fixture meet a slot-4 window reserved for either club's division? Outside one = done before its
-   build unit B (unit2 < B), or installed after its last match E (the advance before unit1 > E): no slot clear */
+   build unit B (unit2 < B), or installed at or after its last match E (the advance before unit1 >= E: the advance
+   from E runs after E's matches, probe fprobe-clash98: installed at the Supercoppa's E 93, played at 98): no slot clear */
 static int reserved(const sr_port_host *h, uint16_t s4first, const sr_port_fixture *x)
 {
     uint16_t w[SR_PORT_WINDOWS][2];
@@ -44,7 +45,7 @@ static int reserved(const sr_port_host *h, uint16_t s4first, const sr_port_fixtu
         if (h && h->slot4_windows) n = h->slot4_windows(h->ctx, s ? x->away : x->home, w, SR_PORT_WINDOWS);
         if (n > SR_PORT_WINDOWS) n = SR_PORT_WINDOWS;
         for (int32_t k = 0; k < n; k++)
-            if (!(x->unit2 < w[k][0] || inst(h, x->unit1) > (int32_t)w[k][1])) return 1;
+            if (!(x->unit2 < w[k][0] || inst(h, x->unit1) >= (int32_t)w[k][1])) return 1;
     }
     return 0;
 }

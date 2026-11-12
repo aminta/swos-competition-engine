@@ -61,7 +61,8 @@ fixture starting in this unit?*
    contest and E is the unit of its last match. The users are dplay's play-offs and gp_lend at the season end, the
    Apertura / Clausura finals (gp_s3 / gp_lend on split leagues), gplay's mid-season stages, the Coppa D, and the
    supercups at the season start. A fixture is outside a window when it is done before B (`unit2` < B) or installed
-   after E (its install unit, the advance before `unit1`, > E: there is no slot clear, rule 5). Both clubs'
+   at or after E (its install unit, the advance before `unit1`, >= E: the advance from E runs after E's matches,
+   probe fprobe-clash98; there is no slot clear, rule 5). Both clubs'
    divisions' windows count (the host's `slot4_windows(team)`). So at the season end, with L = the unit whose advance
    builds the play-offs (for dplay and gp_lend, the division's last league unit), every fixture has `unit2` < L.
    Probe Q6 (12/11, remote/fprobe-send3 vs fprobe-send-ctl) shows that a fixture left pending into such a window

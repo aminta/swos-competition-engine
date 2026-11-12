@@ -390,7 +390,8 @@ static void windows(void)
         { 21, 23, SR_PORT_E_SLOT4_RESERVED, "mid-season: leg 1 inside it" },
         { 17, 19, 0, "all before B = 20" },
         { 24, 26, 0, "all after E = 22 (installed at 23)" },
-        { 23, 25, SR_PORT_E_SLOT4_RESERVED, "control: installed at 22, the window's last match" },
+        { 23, 25, 0, "installed at 22 = E: the advance from E runs after its matches (fprobe-clash98)" },
+        { 22, 25, SR_PORT_E_SLOT4_RESERVED, "control: installed at 21, inside the window" },
         { 10, 35, SR_PORT_E_SLOT4_RESERVED, "a span over a whole window" } };
     for (int c = 0; c < (int)(sizeof k / sizeof k[0]); c++) {
         x.unit1 = k[c].u1; x.unit2 = k[c].u2;
