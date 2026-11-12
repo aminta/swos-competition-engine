@@ -318,12 +318,13 @@ before each `sm_window_begin` it copies the human squad from the game's records 
 (club, q16, born, flags; `lst_np = 0` when a level changed). Whether the human's players also age
 and retire is the career option below.
 
-**Ageing on / off (the career option "Invecchiamento SI / NO", Davide 12/11).** `w->frozen` = 1 is
-NO, for every club alike: at the season end nobody ages, retires or reaches a contract end and no
-youngsters come; only the unsigned free agents still leave the pool (the same rule as with ageing,
-no draws), so the pool does not grow. The windows trade as always, and the squad fixes still fill a
-squad below its minima. 0 (the default of a zeroed SmWorld) is SI. The flag is read by the season
-end's steps only, so the host may change it between seasons, never while a season end is open.
+**Ageing on / off (the career option "Invecchiamento SI / NO", Davide 12/11).** Chosen once at the
+career start and fixed for the whole career; the default is NO (a career from before 4.3 is NO).
+`w->ageing` = 0 is NO, and it is what a zeroed SmWorld gets: for every club alike, at the season end
+nobody ages, retires or reaches a contract end and no youngsters come; only the unsigned free agents
+still leave the pool (the same rule as with ageing, no draws), so the pool does not grow. The
+windows trade as always, and the squad fixes still fill a squad below its minima. 1 is SI (the
+goldens' default: `sm_run` sets it unless `SM_RUN_FROZEN=1`). Only the season end's steps read it.
 
 Money bounds (i32): a price is at most 41,699 (value 24,207 x unlisted 1.5 x foreign 1.15); a
 cash goes below 0 only by such refunds, one per human move, so the i32 range holds by orders of

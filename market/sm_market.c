@@ -1225,7 +1225,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             i = s->next++;
             if (p->club == SM_RETIRED) continue;
             ag = year - p->born;
-            if (w->frozen) {                     /* ageing off: only the unsigned free agents leave */
+            if (!w->ageing) {                    /* ageing off: only the unsigned free agents leave */
                 if (p->club == SM_FA && (ag >= SM_FA_RETIRE_AGE || (int32_t)w->season - (int32_t)p->fa_since >= 1)) {
                     if ((e = moves_add(o, w, SM_K_RETIRE, SM_R_AGE, i, p->club, SM_RETIRED, 0))) goto out;
                     p->club = SM_RETIRED;
@@ -1251,7 +1251,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             SmClub *c = &w->cl[s->next];
             uint32_t x[11], nx, ids[SM_SQUAD_CAP], m = c->n;
             i = s->next++;
-            if (is_human(w, i) || w->frozen) continue;
+            if (is_human(w, i) || !w->ageing) continue;
             nx = xi_ids(w, c, x);
             for (j = 0; j < m; j++) ids[j] = c->players[j];
             for (j = 0; j < m; j++) {
@@ -1287,7 +1287,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             i = s->next++;
             if (is_human(w, i)) continue;
             stream(&r, w, "ycnt", i);
-            ny = w->frozen ? 0 : SM_YOUTH_MIN + swc_rng_below(&r, SM_YOUTH_N);
+            ny = !w->ageing ? 0 : SM_YOUTH_MIN + swc_rng_below(&r, SM_YOUTH_N);
             for (k = 0; k < ny; k++)
                 if (c->n < SM_SQUAD_MAX && (e = make_player(w, c, 1, -1, SM_R_YOUTH, o))) goto out;
             c->income = income(w, c);

@@ -595,7 +595,7 @@ int main(int argc, char **argv)
     if (!win.order || !win.cap) die("memory");
     w.next_pid = w.np;
     if (!plain && !(w.lst = calloc(w.cap, sizeof *w.lst))) die("memory");
-    w.frozen = getenv("SM_RUN_FROZEN") && *getenv("SM_RUN_FROZEN") == '1';   /* ageing NO (smw.py --frozen) */
+    w.ageing = !(getenv("SM_RUN_FROZEN") && *getenv("SM_RUN_FROZEN") == '1');   /* SI; SM_RUN_FROZEN=1: NO (--frozen) */
     check(sm_init(&w, seed, (uint8_t)profile, &a), "sm_init");
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {
