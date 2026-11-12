@@ -56,8 +56,19 @@ fixture starting in this unit?*
    `CareerGameListCommon` `[ptr+5]`). The next fixture is installed at the game's advance before its `unit1`, so the
    one before must end strictly earlier: `unit2` < that install unit (the host's `prev_unit`; the calendar skips
    units).
-6. Every fixture's `unit2` is earlier than the first unit that the season end's own slot-4 users take (the
-   play-offs, `gp_s3busy`). Both swcc and `swc_port_poll` check this.
+6. **The season-end window is closed to the port** (probe Q6: a port fixture still in slot 4 after the last league
+   unit silently drops the Serie B play-off; remote/fprobe-send3, control fprobe-send-ctl). Let L be a club's
+   division's last league unit. If that division's season end has slot-4 users (dplay's play-offs, gplay's stages /
+   `gp_s3busy`, a supercup due after the league), every port fixture of that club must have `unit2` < L. L is per
+   club (the host's `season_end(team)`; a fixture takes the earlier of its two clubs').
+   - swcc refuses a stage that cannot meet this (through the same `sr_port_check`), with
+     `port: fixture <stage> unit2 <u> >= last league unit <L> of <division> (season-end slot-4 users: <list>)`.
+   - At run time `sr_port_poll` reads L live (a club change, a play-off known late) and returns
+     `SR_PORT_E_SEASON_END` (< 0, = `SR_PORT_E_R6`; swcc's `SWC_E_SEASON_END`): the fixture is never handed to the
+     adapter. The adapter logs `[port] refused ...`, leaves slot 4 to the season end and calls `sr_port_missed`, which
+     plays the fixture with the engine's simulation.
+   - The adapter keeps its own guard as well: no install when GP_WK + lead >= L with a season-end user still
+     pending (old or corrupt saves).
 
 ## 3. The result record: `SwcPortResult` (16 B)
 
@@ -185,7 +196,7 @@ backed by a memory read and a screenshot.
 If answer 1 or 4 is no, B needs a second virtual slot, and Fable's estimate rises by about 20 h. That decision
 comes before any code.
 
-**Answered by Motore's probe (42-fprobe 7ccf020):** Q1, Q3, Q4, Q9 yes. Q2: slot 4 is never cleared (the fixtures
+**Answered by Motore's probe (42-fprobe 7ccf020):** Q1, Q3, Q4, Q9 yes. Q6: a port fixture in slot 4 past the last league unit drops the play-off (rule 6). Q2: slot 4 is never cleared (the fixtures
 list dereferences the pointer), the next install overwrites it (rule 5). Q10: no neutral venue in slot 4, the game
 hosts `team[0]`. The calendar skips units, hence `poll(unit, next_unit)` and rule 5 on the install unit. Q5-Q8:
 running; the FP save stays version 0, a draft.

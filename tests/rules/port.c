@@ -43,7 +43,7 @@ static void done(void *c, const sr_port_fixture *f, const sr_port_result *r)
     if (ndone < SR_PORT_MAX) done_id[ndone] = f->match_id;
     ndone++;
 }
-static const sr_port_host H = { plays, sim, done, 0, 0 };   /* (prev_unit NULL: every unit an advance) */
+static const sr_port_host H = { plays, sim, done, 0, 0, 0 };   /* (prev_unit NULL: every unit an advance) */
 
 static sr_port_fixture fx(uint32_t id, uint16_t u1, uint16_t u2, uint16_t h, uint16_t a, int legs, int lv, int neutral)
 {
@@ -109,7 +109,7 @@ static void rules(void)
         { "rule 3: three legs", SR_PORT_E_R3 }, { "rule 3: a neutral two-leg tie", SR_PORT_E_R3 },
         { "rule 3: one leg, two units", SR_PORT_E_R3 }, { "rule 3: two legs, leg 2 before leg 1", SR_PORT_E_R3 },
         { "rule 4: a club against itself", SR_PORT_E_R4 }, { "rule 4: no away club", SR_PORT_E_R4 },
-        { "rule 6: leg 2 in the season end's slot-4 units", SR_PORT_E_R6 }, { "level 0 (BETTER: a table rule)", SR_PORT_E_LEVEL },
+        { "rule 6: leg 2 in the season end's slot-4 units", SR_PORT_E_SEASON_END }, { "level 0 (BETTER: a table rule)", SR_PORT_E_LEVEL },
         { "level 6 (BETTER_PTS)", SR_PORT_E_LEVEL }, { "away goals on one leg", SR_PORT_E_LEVEL },
         { "match id 0", SR_PORT_E_ID }, { "a replay without its first match", SR_PORT_E_ID },
         { "a match id twice", SR_PORT_E_ID } };
@@ -241,16 +241,16 @@ static void run(void)
     EQ(sr_port_add(&P, &H, &SUP), 0, "Supercoppa");
     EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
     round_trip(&P, "save: all queued");
-    EQ(sr_port_poll(&P, 1, 1 + 1, &f), 0, "unit 1: nothing for the career club");
+    EQ(sr_port_poll(&P, &H, 1, 1 + 1, &f), 0, "unit 1: nothing for the career club");
     EQ(sr_port_advance(&P, &H, 1), 0, "unit 1: the Supercoppa not yet");
     EQ(sr_port_advance(&P, &H, 2), 1, "unit 2: the Supercoppa simulated");
     EQ(nsim, 1, "one sim call"); EQ(ndone, 1, "its outcome to the producer");
     EQ(P.state[0], SR_PORT_PLAYED, "the Supercoppa played"); EQ(P.r[0].winner, 0, "Inter (2-1)");
     EQ(sr_port_advance(&P, &H, 3), 0, "the career club's tie never simulated by advance");
-    EQ(sr_port_poll(&P, 4, 4 + 1, &f), 0, "unit 4: the Recopa two units off");
-    EQ(sr_port_poll(&P, 5, 5 + 1, &f), 1, "unit 5: the Recopa, one unit ahead");
+    EQ(sr_port_poll(&P, &H, 4, 4 + 1, &f), 0, "unit 4: the Recopa two units off");
+    EQ(sr_port_poll(&P, &H, 5, 5 + 1, &f), 1, "unit 5: the Recopa, one unit ahead");
     EQ(f.match_id, REC.match_id, "the Recopa installed"); EQ(P.pending, REC.match_id, "pending");
-    EQ(sr_port_poll(&P, 6, 6 + 1, &f), 1, "asked again: the same"); EQ(f.match_id, REC.match_id, "the same fixture");
+    EQ(sr_port_poll(&P, &H, 6, 6 + 1, &f), 1, "asked again: the same"); EQ(f.match_id, REC.match_id, "the same fixture");
     round_trip(&P, "save: the Recopa installed");
     r = res(0x9999, 1, 0, 1, 1, NG, NG, NG, NG, 0);
     EQ(sr_port_result_in(&P, &H, &r), SR_PORT_E_PENDING, "another match's result");
@@ -263,7 +263,7 @@ static void run(void)
     EQ(sr_port_result_in(&P, &H, &r), 0, "the Recopa's result in");
     EQ(P.pending, 0, "nothing pending"); EQ(ndone, 2, "its outcome to the producer");
     EQ(sr_port_result_in(&P, &H, &r), SR_PORT_E_PENDING, "the same result twice");
-    EQ(sr_port_poll(&P, 10, 10 + 1, &f), 0, "the career club's season done");
+    EQ(sr_port_poll(&P, &H, 10, 10 + 1, &f), 0, "the career club's season done");
     round_trip(&P, "save: all played");
     /* the control: a stored winner flipped in the saved section */
     static uint8_t buf[4096];
@@ -276,11 +276,11 @@ static void run(void)
     /* MISSED: the exe never polled before the Recopa's first unit */
     sr_port_init(&P, JUV, 0, S4, 1);
     EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
-    EQ(sr_port_poll(&P, REC.unit1, REC.unit1 + 1, &f), SR_PORT_E_MISSED, "the Recopa's first unit passed uninstalled");
+    EQ(sr_port_poll(&P, &H, REC.unit1, REC.unit1 + 1, &f), SR_PORT_E_MISSED, "the Recopa's first unit passed uninstalled");
     nsim = ndone = 0;
     EQ(sr_port_missed(&P, &H, REC.unit1), 1, "the missed Recopa simulated");
     EQ(nsim, 1, "one sim call"); EQ(P.state[0], SR_PORT_PLAYED, "played"); EQ(P.pending, 0, "never installed");
-    EQ(sr_port_poll(&P, REC.unit1, REC.unit1 + 1, &f), 0, "poll again: nothing");
+    EQ(sr_port_poll(&P, &H, REC.unit1, REC.unit1 + 1, &f), 0, "poll again: nothing");
     cases++;
 
     /* a load has no rule 1: revalidate with the host at the first advance */
@@ -307,14 +307,14 @@ static void club_change(void)
     sr_port_init(&P, JUV, 0, S4, 1);
     EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
     EQ(sr_port_add(&P, &H, &g), 0, "Napoli - Boca");
-    EQ(sr_port_poll(&P, 5, 5 + 1, &f), 1, "the Recopa installed");
+    EQ(sr_port_poll(&P, &H, 5, 5 + 1, &f), 1, "the Recopa installed");
     EQ(sr_port_advance(&P, &H, 7), 0, "leg 1 played in slot 4, unit 7: nothing else due");
     EQ(sr_port_club_change(&P, &H, NAP), 0, "between the legs Juventus' manager goes to Napoli");
     EQ(nsim, 1, "the pending Recopa simulated"); EQ(ndone, 1, "and its outcome given");
     EQ(P.state[0], SR_PORT_PLAYED, "the Recopa played"); EQ(P.pending, 0, "slot 4 free");
     EQ(P.career, NAP, "the new career club");
     EQ(sr_port_advance(&P, &H, 11), 0, "Napoli's tie is the career club's now: not simulated");
-    EQ(sr_port_poll(&P, 10, 10 + 1, &f), 1, "Napoli's tie next"); EQ(f.match_id, g.match_id, "Napoli - Boca");
+    EQ(sr_port_poll(&P, &H, 10, 10 + 1, &f), 1, "Napoli's tie next"); EQ(f.match_id, g.match_id, "Napoli - Boca");
     EQ(sr_port_club_change(&P, &H, JUV), 0, "back to Juventus with Napoli's tie pending");
     EQ(sr_port_advance(&P, &H, 12), 0, "the pending tie simulated by the change, not again");
     EQ(nsim, 2, "two sim calls in all"); EQ(ndone, 2, "two outcomes");
@@ -335,7 +335,7 @@ static int32_t prevu(void *c, uint16_t u)
 }
 static void gaps(void)
 {
-    const sr_port_host G = { plays, sim, done, prevu, 0 };
+    const sr_port_host G = { plays, sim, done, prevu, 0, 0 };
     sr_port P;
     sr_port_fixture f, a = fx(0x801, 57, 59, JUV, BOC, 2, SR_PORT_LV_AWAY_PENS, 0), b = fx(0x802, 61, 61, JUV, PRO, 1, SR_PORT_LV_PENS, 0);
     int32_t bad = -1;
@@ -350,16 +350,54 @@ static void gaps(void)
     sr_port_init(&P, JUV, 56, S4 + 100, 1);
     b.unit1 = b.unit2 = 63;
     EQ(sr_port_add(&P, &G, &a), 0, "Recopa 57 / 59"); EQ(sr_port_add(&P, &G, &b), 0, "the tie at 63");
-    EQ(sr_port_poll(&P, 56, 57, &f), 1, "advance 56, next 57: the Recopa due"); EQ(f.match_id, a.match_id, "Recopa");
+    EQ(sr_port_poll(&P, &G, 56, 57, &f), 1, "advance 56, next 57: the Recopa due"); EQ(f.match_id, a.match_id, "Recopa");
     sr_port_result r = res(a.match_id, 1, 0, 0, 0, NG, NG, NG, NG, 0);
     EQ(sr_port_result_in(&P, &G, &r), 0, "the Recopa played");
-    EQ(sr_port_poll(&P, 59, 61, &f), 0, "advance 59, next 61: the tie at 63 not yet");
-    EQ(sr_port_poll(&P, 61, 63, &f), 1, "advance 61, next 63 (62 skipped): the tie installed"); EQ(f.match_id, b.match_id, "the tie");
+    EQ(sr_port_poll(&P, &G, 59, 61, &f), 0, "advance 59, next 61: the tie at 63 not yet");
+    EQ(sr_port_poll(&P, &G, 61, 63, &f), 1, "advance 61, next 63 (62 skipped): the tie installed"); EQ(f.match_id, b.match_id, "the tie");
     sr_port_init(&P, JUV, 56, S4 + 100, 1);
     EQ(sr_port_add(&P, &G, &b), 0, "the tie at 63");
-    EQ(sr_port_poll(&P, 59, 61, &f), 0, "advance 59, next 61");
-    EQ(sr_port_poll(&P, 63, 65, &f), SR_PORT_E_MISSED, "advance 63 with the tie never installed: MISSED (no poll at 61)");
+    EQ(sr_port_poll(&P, &G, 59, 61, &f), 0, "advance 59, next 61");
+    EQ(sr_port_poll(&P, &G, 63, 65, &f), SR_PORT_E_MISSED, "advance 63 with the tie never installed: MISSED (no poll at 61)");
     EQ(sr_port_missed(&P, &G, 63), 1, "the missed tie simulated");
+    cases += 3;
+}
+
+/* rule 6 (probe Q6): the season-end window closed to the port -- L per club through season_end, statically at add /
+   check and live at poll (a club change, a play-off decided late); the refused tie simulated, slot 4 left alone */
+static uint16_t Ljuv = 30, Lnap = SR_PORT_NONE;
+static uint16_t send(void *c, uint16_t team)
+{
+    (void)c;
+    return team == JUV ? Ljuv : team == NAP ? Lnap : SR_PORT_NONE;
+}
+static void season_end(void)
+{
+    const sr_port_host E = { plays, sim, done, 0, send, 0 };
+    sr_port P;
+    sr_port_fixture f, late = fx(0x901, 28, 30, JUV, BOC, 2, SR_PORT_LV_AWAY_PENS, 0);
+    int32_t bad = -1;
+    nlg = nsim = ndone = 0;
+    Ljuv = 30; Lnap = SR_PORT_NONE;
+    sr_port_init(&P, JUV, 0, SR_PORT_NONE, 1);
+    EQ(sr_port_add(&P, &E, &late), SR_PORT_E_SEASON_END, "Juventus' leg 2 at L = 30: the play-offs' window");
+    EQ(sr_port_check(&late, 1, 0, SR_PORT_NONE, &E, &bad), SR_PORT_E_SEASON_END, "sr_port_check, the same (swcc)");
+    late.unit2 = 29;
+    EQ(sr_port_add(&P, &E, &late), 0, "leg 2 at 29 < L");
+    sr_port_fixture nap = fx(0x902, 33, 33, NAP, PRO, 1, SR_PORT_LV_PENS, 0);
+    EQ(sr_port_add(&P, &E, &nap), 0, "Napoli's tie at 33: no season-end slot-4 users in its division");
+    nap.home = JUV; nap.match_id = 0x903; nap.unit1 = nap.unit2 = 40;
+    EQ(sr_port_check(&nap, 1, 0, SR_PORT_NONE, &E, &bad), SR_PORT_E_SEASON_END, "L per club: Juventus' L for any tie of theirs");
+    EQ(sr_port_club_change(&P, &E, NAP), 0, "the manager goes to Napoli");
+    Lnap = 33;                                                      /* Napoli's division: a play-off after all */
+    EQ(sr_port_poll(&P, &E, 32, 33, &f), SR_PORT_E_SEASON_END, "poll: Napoli's tie at 33 >= L, refused live");
+    EQ(P.pending, 0, "never installed: slot 4 left to the season end"); EQ(P.state[1], SR_PORT_QUEUED, "still queued");
+    EQ(sr_port_missed(&P, &E, 32), 1, "the refused tie simulated"); EQ(P.state[1], SR_PORT_PLAYED, "played by the sim");
+    EQ(sr_port_poll(&P, &E, 32, 33, &f), 0, "poll again: nothing");
+    sr_port_init(&P, JUV, 0, 30, 1);                                /* no season_end callback: s4first is L */
+    EQ(sr_port_add(&P, &H, &late), 0, "s4first 30, leg 2 at 29");
+    late.match_id = 0x904; late.home = NAP; late.unit1 = 31; late.unit2 = 31; late.legs = 1; late.level = SR_PORT_LV_PENS;
+    EQ(sr_port_add(&P, &H, &late), SR_PORT_E_SEASON_END, "s4first 30, a tie at 31");
     cases += 3;
 }
 
@@ -372,9 +410,9 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change(); gaps();
+    q_b(); rules(); winners(); run(); club_change(); gaps(); season_end();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
-           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, "
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 live, "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }
