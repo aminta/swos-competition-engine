@@ -37,7 +37,7 @@ fixture starting in this unit?*
 | 12 | u16 | `home` | team word of the first leg's host (or of the first named side when neutral) |
 | 14 | u16 | `away` | team word |
 | 16 | u8 | `legs` | 1 or 2 |
-| 17 | u8 | `level` | what settles a tie still level after the play: the existing `LV_*` codes (pens, extra time + pens, away goals, replay) |
+| 17 | u8 | `level` | what settles a tie still level after the play. Only what the slot-4 contest byte can express (gplay.c:37; `ko_one`'s byte at gplay.c:1394 / 1544: legs 0x80 / 0x01, ET 0x10, PENS 0x04): `ET_PENS`, `PENS`, `ET_BETTER`, `AWAY_PENS`, `AWAY_BETTER`. swcc refuses the table rules (`BETTER`, `BETTER_PTS`, `SECOND`) for a port stage. A replay is never a level: it is a new fixture the engine emits (flag bit 1) |
 | 18 | u8 | `neutral` | 1 = neutral ground (one leg only) |
 | 19 | u8 | `kind` | the exe's contest kind for screens and trophies (`K_SC`, `K_CUPD`, `K_GF`, new `K_PORT`) |
 | 20 | u8 | `lfile` | the team file whose names the contest header lists (`ko_one`'s `lfile`) |
@@ -51,19 +51,23 @@ fixture starting in this unit?*
 2. `unit1` is greater than the unit just played.
 3. A two-leg fixture has `unit2 > unit1`.
 4. A fixture is only emitted once both sides are known. There are no placeholders.
+5. The career club's port fixtures never overlap. Their [`unit1`, `unit2`] spans are disjoint, and that includes
+   the unit needed to clear slot 4.
+6. Every fixture's `unit2` is earlier than the first unit that the season end's own slot-4 users take (the
+   play-offs, `gp_s3busy`). Both swcc and `swc_port_poll` check this.
 
 ## 3. The result record: `SwcPortResult` (16 B)
 
 | Off | Type | Field | Meaning |
 |---|---|---|---|
 | 0 | u32 | `match_id` | the fixture's |
-| 4 | u8[2] | `g90` | leg 1 goals after 90', home / away |
-| 6 | u8[2] | `g90b` | leg 2 goals after 90', from the leg-1 host's side (0 for one leg) |
+| 4 | u8[2] | `g90` | leg 1 goals after 90', as played (that leg's home / away) |
+| 6 | u8[2] | `g90b` | leg 2 goals after 90', as played (that leg's home / away; 0 for one leg). The engine converts; the adapter never swaps |
 | 8 | u8[2] | `get` | goals in extra time (the deciding leg), 0xFF = no extra time |
 | 10 | u8[2] | `pens` | the shoot-out, 0xFF = none |
 | 12 | u8[2] | `cards` | fair-play points per side (yellow 1, red 3), for rules that need them |
 | 14 | u8 | `status` | 0 played, 1 forfeit home, 2 forfeit away, 3 abandoned (replay) |
-| 15 | u8 | `winner` | 0 home, 1 away, as the game decided it; the engine checks it against its own reading of the goals and `level` (a mismatch is an error, not a correction) |
+| 15 | u8 | `winner` | 0 home, 1 away, as the game decided it. The engine checks it against its own reading of the goals and `level`. A mismatch is refused at run time with a message, never silently overridden |
 
 ## 4. Mapping onto the driver loop (§5)
 
@@ -75,7 +79,8 @@ SwcStatus swc_port_advance(SwcSeason *s, uint16_t unit);      /* the engine play
                                                                   (swc_next_event + the host's sim callback +
                                                                   swc_submit_result, inside the engine)          */
 SwcStatus swc_port_poll(SwcSeason *s, uint16_t unit, SwcFixture *fx);   /* 1 = the career club's next fixture starts
-                                                                  at unit1 <= unit + lookahead: install it now;
+                                                                  at unit1 <= unit + 1 (the lookahead is fixed at
+                                                                  1): install it now;
                                                                   0 = none; < 0 a broken calendar rule (§2)      */
 /* When the slot-4 contest has been played (slot 4 free again, both legs done):          */
 SwcStatus swc_port_result(SwcSeason *s, const SwcPortResult *r); /* = swc_submit_result(match_id, ...) */
@@ -86,6 +91,12 @@ SwcStatus swc_port_result(SwcSeason *s, const SwcPortResult *r); /* = swc_submit
 - `swc_port_poll` is §5's `swc_next_event` filtered to the career club's MATCH events. While a fixture is installed
   and not yet submitted, it returns that same fixture again; nothing new is emitted.
 - `swc_port_result` is `swc_submit_result`. The engine then resolves the tie and its links.
+- **Career club change mid-season** (a job offer taken): the pending fixture is removed from slot 4, and
+  `swc_port_advance` plays it with the engine's simulation. `swc_port_poll` then starts again for the new club.
+- **Trophies are a port duty.** The game's own credit (`cseg_3D7CB`) covers only the slot-3 winner (`D8CBE`,
+  `D6C64` / `66` / `68`; gplay.py:1309, 2307), so it never sees a port title. At a port competition's final, the
+  adapter itself credits WINNERS ('WN'), the management record and the season review. A friendly (flag bit 2) is
+  credited nowhere.
 - Season end is unchanged: `swc_season_end` gives the next entrants. The league's own season end still runs in the
   exe, so the port adds no hook to `cseg_91428`.
 
@@ -96,7 +107,8 @@ spec hash, season, flags and seed. The port adds:
 - **Section `FP`** (the port's state): u16 version; u32 pack hash; u32 `pending` (the installed, not yet submitted
   `match_id`, or 0); then each port competition's state as the engine serialises it (named fields; no pointers, no
   addresses). The slot-4 contest buffer itself is saved by the game, as today: after a load, `pending` and that
-  buffer must agree, and a mismatch is a refusal (a message), never a guess.
+  buffer must agree, and a mismatch is a refusal (a message), never a guess. A career club change sets `pending`
+  to 0 once the engine has simulated the removed fixture (§4).
 - **Folding** GP / GS / CE / CT / CD / SC into SWC1 sections uses the existing mechanism:
   - `engine.retire_item` makes each old item load-only;
   - `swe_import` turns it into a section on a save from before;
@@ -107,6 +119,8 @@ spec hash, season, flags and seed. The port adds:
   change already requires these.
 
 ## 6. The first consumers
+
+Every consumer's titles are credited by the port (§4, trophies), never by the game's slot-3 path.
 
 | Release | Competition | Replaces |
 |---|---|---|
@@ -151,6 +165,18 @@ backed by a memory read and a screenshot.
 9. **Units outside the league's span:** can a fixture be installed before the league's first unit or after its
    last one (preseason friendlies, a late supercup), and does the calendar advance through it?
 10. **Neutral ground:** can a one-leg slot-4 tie be played on neutral ground, and which flag picks the host?
+11. **Stale list pointers:** after slot 4 is cleared, do VIEW WORLD and the COMPETIZ. list still work in the same
+    unit, or do they read stale complist pointers?
 
 If answer 1 or 4 is no, B needs a second virtual slot, and Fable's estimate rises by about 20 h. That decision
 comes before any code.
+
+## 8. Risks (MC, 12/11)
+
+- **R1:** the first consumer (Recopa / IC) starts only once the probe answers yes to Q1, Q4 and Q5. Otherwise it
+  goes to MC's second-slot fallback. We never build both.
+- **R2:** the GP / GS / CE / CT / CD / SC items are folded into SWC1 one item at a time. Each fold passes oldsave,
+  mestre and career_20seasons with C20_SEASONS=2, and none ships in the same release as the first consumer.
+- **R3:** Q7 (cards carried over) decides how the friendlies work. They may need a hook that restores the
+  suspensions after the match.
+- **R4:** the Q5 probe (the same-unit clash) runs with the DOSBox watchdog on.
