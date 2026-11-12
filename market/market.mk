@@ -17,6 +17,7 @@ market: $(OUT)/sm_run $(MARKET_I486)
 
 market-check: market $(OUT)/swc_i486.o
 	SM_RUN_FULLTEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market
+	SM_RUN_PLAIN=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-plain | tail -1 | sed 's/^market:/market (plain: no kept lists, no compaction):/'
 	@nm $(MARKET_I486) | awk '$$1 == "U" { print $$2 }' | sort -u > $(OUT)/market_u.txt
 	@nm $(MARKET_I486) $(OUT)/swc_i486.o | awk 'NF == 3 && $$2 ~ /[TDBRC]/ { print $$3 }' | sort -u > $(OUT)/market_d.txt
 	@if [ -n "$$(comm -23 $(OUT)/market_u.txt $(OUT)/market_d.txt)" ]; then echo "the market's i486 objects need symbols from outside:"; comm -23 $(OUT)/market_u.txt $(OUT)/market_d.txt; exit 1; fi
@@ -31,3 +32,25 @@ market-world: market
 	sh tests/market/world.sh $(OUT)/sm_run $(MOD) $(WORLD) $(OUT)/market-world $(or $(SEASONS),20) "$(or $(SEEDS),1)" "$(or $(PROFILES),calm realistic)"
 
 .PHONY: market-world
+
+# the 486 bench (tests/market/dos, docs/market.md section 5): BENCH.COM (nasm: XMS + 32-bit flat protected mode, no
+# extender) and BENCH.BIN (the market's own i486 objects + bench.c, ld.lld flat binary at 4 MB). The state comes from
+# sm_run SM_RUN_DUMP=S:DIR; tests/market/dos/run.sh DIR runs it in DOSBox-X at fixed cycles and checks it.
+LLD       ?= ld.lld
+NASM      ?= nasm
+MARKET_DOS = $(OUT)/market-dos
+
+$(MARKET_DOS)/BENCH.BIN: tests/market/dos/bench.c tests/market/dos/entry.S tests/market/dos/link.ld $(MARKET_I486) $(OUT)/swc_i486.o $(MARKET_H)
+	@mkdir -p $(MARKET_DOS)
+	$(CC) $(I486) -Imarket -Iformat -c -o $(MARKET_DOS)/bench.o tests/market/dos/bench.c
+	$(CC) -target i686-unknown-none-elf -march=i486 -c -o $(MARKET_DOS)/entry.o tests/market/dos/entry.S
+	$(LLD) -m elf_i386 -T tests/market/dos/link.ld --oformat=binary -o $@ $(MARKET_DOS)/entry.o $(MARKET_DOS)/bench.o \
+	    $(MARKET_I486) $(OUT)/swc_i486.o
+
+$(MARKET_DOS)/BENCH.COM: tests/market/dos/loader.asm
+	@mkdir -p $(MARKET_DOS)
+	$(NASM) -f bin -o $@ $<
+
+market-dos: $(MARKET_DOS)/BENCH.BIN $(MARKET_DOS)/BENCH.COM
+
+.PHONY: market-dos

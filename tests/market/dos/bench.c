@@ -1,0 +1,136 @@
+/* The market on a 486: one season of the real world (a summer window, a winter window, a season end) from the state
+   sm_run dumped (SM_RUN_DUMP=S:DIR -> STATE.BIN, EXPECT.TXT), in 32-bit flat protected mode under DOS (loader.asm),
+   timed by the PIT at 1 kHz. Writes "step moves hash_players hash_clubs ms" lines to the loader's buffer, which it saves:
+   the same three lines as EXPECT.TXT plus the time, so the run checks the i486 code as well as timing it.
+   Freestanding, the market's own i486 objects; nothing from a library. */
+#include "swosmarket.h"
+
+#define STATE    ((uint8_t *)0x600000)
+#define HEAP     ((uint8_t *)0xA00000)
+#define HEAP_END ((uint8_t *)0x2000000)
+
+extern uint32_t result_lin;                      /* entry.S: the loader's buffer (4 KB) */
+volatile uint32_t ticks;                         /* isr_tick (entry.S): 1 ms */
+extern void isr_tick(void), isr_m(void), isr_s(void), isr_fault(void);
+
+/* the compiler may call these for a copy or a clear; byte loops through volatile pointers it cannot turn back into
+   calls */
+void *memcpy(void *d, const void *s, unsigned n)
+{
+    volatile uint8_t *x = d;
+    const volatile uint8_t *y = s;
+    while (n--) *x++ = *y++;
+    return d;
+}
+void *memset(void *d, int c, unsigned n)
+{
+    volatile uint8_t *x = d;
+    while (n--) *x++ = (uint8_t)c;
+    return d;
+}
+
+static inline void outb(uint16_t port, uint8_t v) { __asm__ volatile("outb %0, %1" : : "a"(v), "Nd"(port)); }
+static inline uint8_t inb(uint16_t port) { uint8_t v; __asm__ volatile("inb %1, %0" : "=a"(v) : "Nd"(port)); return v; }
+
+static char *out;
+static void put_s(const char *s) { while (*s) *out++ = *s++; }
+static void put_u(uint32_t x) { char b[12]; int n = 0; do b[n++] = (char)('0' + x % 10); while (x /= 10); while (n) *out++ = b[--n]; }
+static void put_x(uint32_t x) { int i; for (i = 28; i >= 0; i -= 4) *out++ = "0123456789abcdef"[(x >> i) & 15]; }
+static void fail(const char *m, int e) { put_s("error "); put_s(m); put_s(" "); put_u((uint32_t)-e); put_s("\n"); }
+
+static uint32_t at;
+static uint32_t rd(void) { uint32_t x = *(uint32_t *)(STATE + at); at += 4; return x; }
+static void *take(uint32_t n) { void *p = STATE + at; at += (n + 3) & ~3u; return p; }
+
+typedef struct { uint16_t lo, sel; uint8_t zero, type; uint16_t hi; } Gate;
+static Gate idt[256];
+static struct __attribute__((packed)) { uint16_t lim; uint32_t base; } idtr;
+
+static void pic(uint8_t base_m, uint8_t base_s, uint8_t mask_m, uint8_t mask_s)
+{
+    outb(0x20, 0x11); outb(0xA0, 0x11); outb(0x21, base_m); outb(0xA1, base_s);
+    outb(0x21, 4); outb(0xA1, 2); outb(0x21, 1); outb(0xA1, 1); outb(0x21, mask_m); outb(0xA1, mask_s);
+}
+
+static void pit(uint16_t div) { outb(0x43, 0x36); outb(0x40, (uint8_t)div); outb(0x40, (uint8_t)(div >> 8)); }
+
+static void step(const char *tag, int e, const SmWorld *w, const SmMoves *mv, uint32_t t0)
+{
+    uint32_t hp, hc, ms = ticks - t0;
+    if (e) { fail(tag, e); return; }
+    sm_hash(w, &hp, &hc);
+    put_s(tag); put_s(" "); put_u(mv->n); put_s(" "); put_x(hp); put_s(" "); put_x(hc); put_s(" "); put_u(ms);
+    put_s(" ms\n");
+}
+
+void bench_main(void)
+{
+    static SmWorld w;
+    static SwcArena a;
+    static SmMoves mv;
+    SmTable *t;
+    uint8_t *heap = HEAP, mask_m, mask_s;
+    uint32_t i, r, s, nt, sz[5], t0;
+    int e;
+    out = (char *)result_lin;
+    for (i = 0; i < 256; i++) {                  /* exceptions -> the way back; IRQs 0x20.. (the PIC remapped) */
+        void (*h)(void) = i == 0x20 ? isr_tick : i > 0x20 && i < 0x28 ? isr_m : i >= 0x28 && i < 0x30 ? isr_s : isr_fault;
+        idt[i].lo = (uint16_t)(uint32_t)h; idt[i].hi = (uint16_t)((uint32_t)h >> 16);
+        idt[i].sel = 0x08; idt[i].zero = 0; idt[i].type = 0x8E;
+    }
+    idtr.lim = sizeof idt - 1; idtr.base = (uint32_t)idt;
+    __asm__ volatile("lidt %0" : : "m"(idtr));
+    mask_m = inb(0x21); mask_s = inb(0xA1);
+    pic(0x20, 0x28, 0xFE, 0xFF);                 /* the timer only */
+    pit(1193);                                   /* 1000.15 Hz */
+    __asm__ volatile("sti");
+
+    if (rd() != 0x31424D53u) { put_s("error STATE.BIN magic\n"); goto done; }   /* 'SMB1' */
+    for (i = 0; i < 5; i++) sz[i] = rd();
+    if (sz[0] != sizeof(SmPlayer) || sz[1] != sizeof(SmClub) || sz[2] != sizeof(SmCountry) || sz[3] != sizeof(SmLevel) ||
+        sz[4] != sizeof(SmDiv)) { put_s("error record sizes\n"); goto done; }
+    w.np = rd(); w.nc = (uint16_t)rd(); w.nco = (uint16_t)rd(); w.nlv = (uint16_t)rd(); w.ndv = (uint16_t)rd();
+    w.nkeys = (uint16_t)rd(); w.start_year = (uint16_t)rd(); w.next_pid = rd();
+    w.seed = rd(); w.seed |= (uint64_t)rd() << 32;
+    w.season = rd(); w.profile = (uint8_t)rd(); w.q0 = (int32_t)rd(); w.drift = (int32_t)rd(); w.base_min = (int32_t)rd();
+    for (r = 0; r < SM_ROLES; r++) w.nl[r] = rd();
+    w.lst_np = rd(); s = rd(); nt = rd();
+    w.cap = w.np + 16384;                        /* (sm_room: <= 3 a club at the season end) */
+    {
+        const SmPlayer *p = take(w.np * sizeof(SmPlayer));
+        w.pl = (SmPlayer *)heap; heap += (w.cap * sizeof(SmPlayer) + 15) & ~15u;
+        memcpy(w.pl, p, w.np * sizeof(SmPlayer));
+    }
+    w.cl = take(w.nc * sizeof(SmClub));
+    w.co = take(w.nco * sizeof(SmCountry));
+    w.lv = take(w.nlv * sizeof(SmLevel));
+    w.dv = take(w.ndv * sizeof(SmDiv));
+    w.level_base = take(w.nkeys * 4u);
+    w.level_youth = take(w.nkeys * 4u);
+    {
+        const uint32_t *l = take(w.lst_np == w.np ? w.np * 4u : 0);
+        w.lst = (uint32_t *)heap; heap += (w.cap * 4u + 15) & ~15u;
+        if (w.lst_np == w.np) memcpy(w.lst, l, w.np * 4u);
+    }
+    t = (SmTable *)heap; heap += (nt * sizeof(SmTable) + 15) & ~15u;
+    for (i = 0; i < nt; i++) {
+        const uint16_t *h = take(8);
+        t[i].country = h[0]; t[i].local = h[1]; t[i].n = h[2];
+        t[i].rows = take(6u * t[i].n);
+    }
+    mv.max = 65536; mv.m = (SmMove *)heap; heap += mv.max * sizeof(SmMove);
+    if (heap + (4u << 20) > HEAP_END || swc_init(&a, heap, 4u << 20) != 0) { put_s("error arena\n"); goto done; }   /* (4 MB: zeroed) */
+    put_s("state season "); put_u(s); put_s(" np "); put_u(w.np); put_s(" clubs "); put_u(w.nc); put_s("\n");
+
+    mv.n = 0; t0 = ticks; e = sm_window(&w, 0, 2 * s, &mv, &a); step("summer", e, &w, &mv, t0);
+    if (e) goto done;
+    mv.n = 0; t0 = ticks; e = sm_window(&w, 1, 2 * s + 1, &mv, &a); step("winter", e, &w, &mv, t0);
+    if (e) goto done;
+    mv.n = 0; t0 = ticks; e = sm_season_end(&w, t, nt, &mv, &a); step("season-end", e, &w, &mv, t0);
+    put_s("arena peak "); put_u(a.peak); put_s("\n");
+done:
+    __asm__ volatile("cli");
+    pit(0);                                      /* 18.2 Hz again */
+    pic(0x08, 0x70, mask_m, mask_s);
+    *out = 0;
+}

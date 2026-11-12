@@ -7,7 +7,8 @@
 > mossa: stesso mondo, stesso seme e stesse classifiche danno le stesse mosse e gli stessi hash di
 > stato. `make market-check` lo verifica sul mondo sintetico CC0 di `tests/market/sample`.
 
-Status: milestone 3 (World 2026-27 exact over 20 seasons), 2026-11-12. Not in `make test` yet.
+Status: milestone 3 + MC's follow-ups (retired records out, kept role lists, a 486 run), 2026-11-12. Not in
+`make test` yet.
 
 ## 1. What it is
 
@@ -25,6 +26,8 @@ to the market:
 | `sm_window(kind 1, 2s+1)` | winter | the same with the winter profile |
 | `sm_season_end` | after the last match day | places, streaks, brands, promotions and relegations, ageing, retirements, contract ends, youngsters, income and cash; `season + 1` |
 | `sm_hash` | any time | FNV-1a of the players and of the clubs (the trace's two columns) |
+| `sm_room` | before a call | the most new player records that call may make (the cap rule, section 3) |
+| `sm_compact` | between calls (after a season end) | drops the retired records, keeps the pid order, remaps the lists |
 
 Every call appends its moves to an `SmMove` buffer (kind, reason, player, from, to, price). The
 host applies them to its own data: a move is self-contained, so a generated player (`from = -3`)
@@ -47,50 +50,59 @@ and skills from `(seed, season, slot)`.
 
 ## 3. Memory
 
-The host owns everything: the player, club, country, level and division arrays, and an arena
-(`SwcArena`) for the scratch space. Every call gives its scratch back before it returns. Only
-`sm_init` keeps `8 x K` bytes (the level bases and youngsters' medians).
+The host owns everything: the player, club, country, level and division arrays, the role lists
+(optional) and an arena (`SwcArena`) for the scratch space. Every call gives its scratch back
+before it returns. Only `sm_init` keeps `8 x K` bytes (the level bases and youngsters' medians).
 
-Record sizes, checked by static asserts in `swosmarket.h`: `SmPlayer` 14 B, `SmClub` 160 B
-(32 player slots), `SmMove` 16 B.
+Record sizes, checked by static asserts in `swosmarket.h`: `SmPlayer` 16 B (with its `pid`),
+`SmClub` 160 B (32 player slots), `SmMove` 16 B.
 
-Peak scratch per call (`Buyer` 12 B; no 8-byte item in the arena, which aligns to 4), with `nc` clubs, `np` player records
-(retired and generated included: ids never move), `K` level keys, `ndv` divisions and `nlv` levels:
+**Player ids and retired records.** Every record carries its `pid`, and `pl[]` stays in ascending
+pid order, so the rules' ties "by id" are ties by index. Moves, hashes and draws name the pid.
+Retired players (`club = SM_RETIRED`) may stay in `pl` or go: `sm_compact(w)` drops them (the
+host keeps them: `sm_season_end` hands them over as `retire` moves) and remaps the clubs' lists
+and the role lists. The results are the same either way: `make market-check` runs every sample
+both ways. `next_pid` (host-filled; a new world: `np`) is the id the next generated player takes.
+
+**The role lists** (`SmWorld.lst`, `cap` entries, optional): every player but the retired, per
+role by (-q, id). With them the engine builds the lists at `sm_init` and each season end (a
+counting sort by q, O(np)), and each window only merges in its own fillers; without them
+(`lst = NULL`) every window rebuilds them in the arena. The host sets `lst_np = 0` when it changes
+a player's level or role itself, or adds or removes records.
+
+Peak scratch per call (`Buyer` 12 B; no 8-byte item in the arena, which aligns to 4), with `nc`
+clubs, `np` player records, `K` level keys, `ndv` divisions and `nlv` levels:
 
 | call | scratch (bytes) |
 |---|---|
-| `sm_init` | 110 nc + 12 K |
-| `sm_window` | 126 nc + 4 np + 16 K |
-| `sm_season_end` | 34 nc + 4 ndv + 24 nlv + 4 K |
+| `sm_init` | 110 nc + 12 K, and 12.6 KB for the lists' counting sort |
+| `sm_window` | 126 nc + 16 K + 4.1 KB (Floyd's set), + 4 np without kept lists |
+| `sm_season_end` | 34 nc + 4 ndv + 24 nlv + 4 K, and 12.6 KB for the lists |
 
-The window is the peak. Measured on World 2026-27 (the Mod's full world: 60,680 players, 2,226
-clubs, 121 level keys) over 20 seasons, seed 1, host build (pointers 8 B):
+Measured on World 2026-27 (the Mod's full world: 60,680 players, 2,226 clubs, 121 level keys)
+over 20 seasons, seed 1, with the role lists kept and the host compacting after each season end:
 
-| profile | moves | final np | arena peak | summer window, max (Apple M1, -O2) | 20 seasons |
-|---|---|---|---|---|---|
-| calm | 299,286 | 140,942 | 831 KB | 64-67 ms | 1.9 s |
-| realistic | 512,427 | 146,431 | 852 KB | 115-155 ms | 3.0 s |
+| profile | moves | ids made | np, max | arena peak | summer window, max (Apple M1, -O2) | 20 seasons |
+|---|---|---|---|---|---|---|
+| calm | 299,286 | 140,942 | 68,748 | 287 KB | 54-61 ms | 1.5 s |
+| realistic | 512,427 | 146,431 | 69,498 | 287 KB | 96-131 ms | 2.5 s |
 
-Both are exact against v3i (60 hashes each). The player array is the big item: retired players
-keep their records, and the youngsters and fillers add about 1.8 (calm) to 1.9 (realistic)
-records a club a season.
+**The host's cap rule.** `sm_room(w, call)` is the most free records (`cap - np`) the next call
+may need: a window, the squads' shortfalls at its start (role minima, then 16 players; trades never
+open one: a seller keeps its minima, a buyer releases only above 30); the season end, its
+youngsters (3 a club). With less room the call returns `SM_E_FULL` **before changing anything**
+(the world, the moves and the arena are as they were), and the host can grow `pl` and call again.
+On World 2026-27 the window needed at most 28 records and the season end 6,678; with compaction
+the array peaks at 69,498 + 6,678 = **76,176 records = 1.2 MB** of `SmPlayer` (plus 0.3 MB of role
+lists), instead of 2.9 MB without it.
 
-**The host's cap rule.** Before every call, `cap - np` must leave room for the worst case of that
-call; otherwise the call returns `SM_E_FULL` **before changing anything** (the world, the moves and
-the arena are as they were), and the host can grow `pl` and call again:
+`make market-check` tests both promises: every call is made first with one record too few
+(`SM_RUN_FULLTEST=1`) and must return `SM_E_FULL` with both hashes, `np`, `next_pid`, the lists,
+the season, the moves and the arena unchanged; and no call may make more records than `sm_room`
+said.
 
-- `sm_window`: `SM_ROOM_WINDOW(nc)` = 16 x nc (the fills: at most `SM_SQUAD_MIN` a club);
-- `sm_season_end`: `SM_ROOM_SEASON_END(nc)` = 3 x nc (the youngsters: at most 3 a club).
-
-For a career of S seasons with a fixed array: `cap = np0 + nc x (2.5 x S + 16)` (the measured
-growth of at most 1.93 per club-season, with 30% margin, plus one window's worst case). For World
-2026-27 over 20 seasons that is 60,680 + 2,226 x 66 = 207,596 records = 2.9 MB of `SmPlayer`.
-`make market-check` tests the rule: every call is made first with one free record too few
-(`SM_RUN_FULLTEST=1`), and must return `SM_E_FULL` with both hashes, `np`, the season, the
-moves and the arena unchanged; then the run continues and must still match the goldens.
-
-The stack: `find` holds its Floyd set (512 x 4 B) and 160 candidates with 3 arrays of ties (about
-4.6 KB in all); everything else stays under 1 KB.
+The stack: `find` holds 160 candidates and two sets of ties (about 4.5 KB); everything else stays
+under 1 KB.
 
 ## 4. The test
 
@@ -123,8 +135,34 @@ goldens with the Mod's oracle and runs the same check (several minutes: the orac
 make market-world MOD=<swos-9697-mod checkout> WORLD=<World 2026-27 pack dir> [SEASONS=20] [SEEDS=1]
 ```
 
-## 5. What it does not do (yet)
+## 5. On a 486
 
-- No compaction of retired players: ids never move, and the oracle depends on that.
+`tests/market/dos` runs the module on a 486 in DOSBox-X: `BENCH.COM` (nasm, 0.7 KB: XMS, its own
+GDT, 32-bit flat protected mode, no extender) loads `BENCH.BIN` (the market's i486 objects and
+`bench.c`, linked by ld.lld as a flat binary at 4 MB) and a state dumped by `sm_run`, plays one
+season (summer window, winter window, season end) timed by the PIT at 1 kHz, and checks the moves
+and hashes against what the host computed. So the timing run also proves the i486 code exact.
+
+```
+make market-dos
+SM_RUN_DUMP=19:DIR build/sm_run world.smw tables-realistic-s1.smt realistic 1 /dev/null /dev/null
+cp build/market-dos/BENCH.* DIR/ && sh tests/market/dos/run.sh DIR 26800
+```
+
+World 2026-27, realistic, season 19 (np 65,094), DOSBox-X core normal, cputype 486,
+`cycles=fixed 26800` (the usual DOSBox equivalent of a 486DX2-66), exact:
+
+| step | moves | time |
+|---|---|---|
+| summer window | 10,853 | 24.2 s |
+| winter window | 3,060 | 4.4 s |
+| season end | 12,928 | 3.5 s |
+
+DOSBox cycles count instructions, not a real 486's clocks, so these are estimates. The summer
+window is dominated by v3i's own work: 27,292 `find`s, 26,335 of them drawing Floyd's 160
+candidates (4.2M draws) and checking up to 6.2M candidates.
+
+## 6. What it does not do (yet)
+
 - National teams, loans, transfer fees spread over time, and wages as a separate account are
   later rule versions; `SM_RULES_VERSION` names the one implemented.

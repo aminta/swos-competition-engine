@@ -25,11 +25,13 @@ enum { SM_G = 0, SM_D = 1, SM_M = 2, SM_A = 3, SM_ROLES = 4 };
 #define SM_F_GEN      1u              /* SmPlayer.flags: generated (youth or filler) */
 #define SM_F_FILLER   2u
 #define SM_F_LISTED   4u              /* (a window's scratch: on its club's transfer list) */
+#define SM_F_MOVED    8u              /* (a window's scratch: moved in this window = v3i's moved_w == wno) */
 
 typedef struct {
+    uint32_t pid;                     /* the player's id, never reused: moves, hashes and draws name it. pl[] is in
+                                         ascending pid order (the rules' ties are by id = by index) */
     uint16_t nat, born, q;            /* q = q16: the level x 16 (0..SM_Q_MAX16) */
     int16_t  club;                    /* >= 0, SM_FA, SM_RETIRED */
-    int16_t  moved_w;                 /* the window number of its last move, -1 */
     uint16_t fa_since;                /* the season it became a free agent */
     uint8_t  role, flags;
 } SmPlayer;
@@ -59,7 +61,13 @@ typedef struct {                       /* one final table (the league the host p
 
 typedef struct {
     /* the host fills these (sm_init reads them) */
-    SmPlayer  *pl;  uint32_t np, cap;  /* players (np used, cap: room for the generated ones) */
+    SmPlayer  *pl;  uint32_t np, cap;  /* players (np used, cap: room for the generated ones); retired ones may stay
+                                          or go (sm_compact): the results are the same */
+    uint32_t   next_pid;               /* the id the next generated player takes (a new world: np) */
+    uint32_t  *lst;                    /* optional, cap entries: the window's role lists kept between calls (rebuilt
+                                          at the season end, patched by the windows); NULL: rebuilt in the arena */
+    uint32_t   nl[SM_ROLES], lst_np;   /* (their lengths; valid while lst_np == np: the host sets lst_np = 0 when
+                                          it changes a player's level or role, or adds or removes records itself) */
     SmClub    *cl;  uint16_t nc;
     SmCountry *co;  uint16_t nco;
     SmLevel   *lv;  uint16_t nlv;      /* every country's levels, in country order */
@@ -96,14 +104,18 @@ enum { SM_OK = 0, SM_E_ARG = -1, SM_E_NOMEM = -2, SM_E_FULL = -3, SM_E_MOVES = -
 
 /* season-1 money, brands and youngsters' nationalities; season = 1 */
 int  sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a);
-/* SM_E_FULL: fewer than SM_ROOM_WINDOW / SM_ROOM_SEASON_END free player records (cap - np), checked before any
-   change: the world, the moves and the arena are as they were (the host grows pl and calls again) */
-#define SM_ROOM_WINDOW(nc)      ((uint32_t)SM_SQUAD_MIN * (nc))
-#define SM_ROOM_SEASON_END(nc)  ((uint32_t)(SM_YOUTH_MIN + SM_YOUTH_N - 1) * (nc))
+/* the free records (cap - np) the next call may need at most: a window, its fills (the squads' shortfalls at its
+   start: trades never open one); the season end, its youngsters (3 a club). With fewer the call returns SM_E_FULL
+   before any change: the world, the moves and the arena are as they were (the host grows pl and calls again).
+   what: 0 / 1 a window, 2 the season end */
+uint32_t sm_room(const SmWorld *w, int what);
 /* a transfer window: kind 0 summer / 1 winter, wno its number (v3i: 2 x season, 2 x season + 1) */
 int  sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);
 /* the season end: places, brands, promotions, ageing, retirements, contract ends, youngsters, money; season + 1 */
 int  sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *out, SwcArena *a);
+/* drops the retired records from pl (the host keeps them: sm_season_end's retire moves), keeping the pid order;
+   remaps the clubs' player lists and the role lists. Returns the records dropped. */
+uint32_t sm_compact(SmWorld *w);
 /* FNV-1a: players (id u32, club i16, q16 u16, born u16, flags u8) and clubs (cash i32, income i32, brand i16,
    streak u8, division u8 (255: none), level u16), little-endian bytes */
 void sm_hash(const SmWorld *w, uint32_t *players, uint32_t *clubs);
@@ -112,7 +124,7 @@ extern const char *const sm_kind_names[SM_K_N];
 extern const char *const sm_reason_names[SM_R_N];
 
 /* record sizes (MC 12/11 note c): the arena / room plan in docs/market.md counts on them */
-typedef char sm_assert_player[sizeof(SmPlayer) == 14 ? 1 : -1];
+typedef char sm_assert_player[sizeof(SmPlayer) == 16 ? 1 : -1];
 typedef char sm_assert_club[sizeof(SmClub) == 32 + 4 * SM_SQUAD_CAP ? 1 : -1];
 typedef char sm_assert_move[sizeof(SmMove) == 16 ? 1 : -1];
 
