@@ -231,3 +231,6 @@ if grep -q pl_fw "$MOD/tools/gplay.c"; then
 else
     echo "SKIP: a played title play-off's own final (this Mod checkout's gplay.c has no GP_IN.pl_fw: before 4.2)"
 fi
+
+# 4.2: the fixture port's levels are gplay.c's LV_* (the slot-4 contest byte's), from this checkout, never retyped
+OUT="$OUT" MOD="$MOD" sh $T/port_lv.sh "$CC"

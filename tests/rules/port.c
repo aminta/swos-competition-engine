@@ -1,0 +1,320 @@
+/* The fixture port (sr_port.c, docs/fixture-port.md): the slot-4 Supercoppa (one leg, neutral) and a two-leg Recopa
+ * in one port, and a Coppa D-style one-leg tie inside the Recopa's [unit1, unit2] span that rule 5 must refuse; every
+ * rule and field refusal of sr_port_check / sr_port_add, each with its own code; the engine's winner reading for every
+ * level (90', extra time, penalties, aggregate, away goals, the listed side, forfeits) and the inconsistent results it
+ * refuses; the run: advance simulates the others, poll's lookahead and the pending fixture, result_in's refusals
+ * (another id, a winner the engine reads otherwise, extra time where the level has none), MISSED; the career club
+ * changed between the Recopa's two legs (the pending tie goes to the sim, the new club's fixture next); the FP save
+ * round trip in three states and its refusals; the team word. Controls: rule 5's boundary both ways, a stored winner
+ * flipped in a save. */
+#include <stdio.h>
+#include <string.h>
+#include "swosrules.h"
+static int fails, cases;
+#define FAIL(...) do { if (fails++ < 30) { printf("FAIL "); printf(__VA_ARGS__); printf("\n"); } } while (0)
+#define EQ(got, want, what) do { long g_ = (long)(got), w_ = (long)(want); \
+    if (g_ != w_) FAIL("%s: %ld, want %ld (line %d)", what, g_, w_, __LINE__); } while (0)
+#define T SR_PORT_TEAM
+#define NG 0xFF
+
+/* host: league matches as (team, unit) pairs; sim: the home side 2-1 (one leg) / 1-0, 0-0 (two legs) */
+static struct { uint16_t team, unit; } lg[16];
+static int nlg, nsim, ndone;
+static uint32_t done_id[SR_PORT_MAX];
+static int32_t plays(void *c, uint16_t team, uint16_t unit)
+{
+    (void)c;
+    for (int i = 0; i < nlg; i++) if (lg[i].team == team && lg[i].unit == unit) return 1;
+    return 0;
+}
+static int32_t sim(void *c, const sr_port_fixture *f, sr_port_result *r)
+{
+    (void)c;
+    nsim++;
+    r->g90[0] = f->legs == 2 ? 1 : 2; r->g90[1] = f->legs == 2 ? 0 : 1;
+    r->get[0] = r->get[1] = r->pens[0] = r->pens[1] = NG;
+    r->match_id = f->match_id;
+    r->winner = (uint8_t)sr_port_winner(f, r);
+    return 0;
+}
+static void done(void *c, const sr_port_fixture *f, const sr_port_result *r)
+{
+    (void)c; (void)r;
+    if (ndone < SR_PORT_MAX) done_id[ndone] = f->match_id;
+    ndone++;
+}
+static const sr_port_host H = { plays, sim, done, 0 };
+
+static sr_port_fixture fx(uint32_t id, uint16_t u1, uint16_t u2, uint16_t h, uint16_t a, int legs, int lv, int neutral)
+{
+    sr_port_fixture f;
+    memset(&f, 0, sizeof f);
+    f.match_id = id; f.unit1 = u1; f.unit2 = u2; f.home = h; f.away = a;
+    f.legs = (uint8_t)legs; f.level = (uint8_t)lv; f.neutral = (uint8_t)neutral;
+    f.comp_id = (uint16_t)(id >> 8); f.label_id = 7; f.kind = 1; f.lfile = 102;
+    memcpy(f.names, "SUPERCOP", 8);
+    return f;
+}
+static sr_port_result res(uint32_t id, int a, int b, int a2, int b2, int eta, int etb, int pa, int pb, int w)
+{
+    sr_port_result r;
+    memset(&r, 0, sizeof r);
+    r.match_id = id;
+    r.g90[0] = (uint8_t)a; r.g90[1] = (uint8_t)b; r.g90b[0] = (uint8_t)a2; r.g90b[1] = (uint8_t)b2;
+    r.get[0] = (uint8_t)eta; r.get[1] = (uint8_t)etb; r.pens[0] = (uint8_t)pa; r.pens[1] = (uint8_t)pb;
+    r.winner = (uint8_t)w;
+    return r;
+}
+
+/* the career club: Juventus (102, 3); Supercoppa Inter (102, 0) - Napoli (102, 1) at unit 2, neutral;
+   Recopa Juventus - Boca (off-file 200, 4) units 6 / 9; the Coppa D tie Juventus - Pro Patria (144, 50) at unit 8 */
+#define JUV T(102, 3)
+#define INT T(102, 0)
+#define NAP T(102, 1)
+#define BOC T(200, 4)
+#define PRO T(144, 50)
+#define S4 40
+static sr_port_fixture SUP, REC, CPD;
+
+static void q_b(void)
+{
+    sr_port P;
+    int32_t bad = -1;
+    sr_port_init(&P, JUV, 0, S4, 0xC0FFEE);
+    EQ(sr_port_add(&P, &H, &SUP), 0, "the Supercoppa (one leg, neutral) queued");
+    EQ(sr_port_add(&P, &H, &REC), 0, "the two-leg Recopa queued");
+    EQ(sr_port_add(&P, &H, &CPD), SR_PORT_E_R5, "a Coppa D tie inside the Recopa's span: rule 5");
+    EQ(P.n, 2, "the refused tie left out");
+    sr_port_fixture all[3] = { SUP, REC, CPD };
+    EQ(sr_port_check(all, 3, 0, S4, &H, &bad), SR_PORT_E_R5, "sr_port_check, the same table");
+    EQ(bad, 2, "rule 5's fixture");
+    /* the controls: rule 5's boundary -- unit2 + CLEAR is still too close, unit2 + CLEAR + 1 is not */
+    all[2].unit1 = all[2].unit2 = (uint16_t)(REC.unit2 + SR_PORT_CLEAR);
+    EQ(sr_port_check(all, 3, 0, S4, &H, &bad), SR_PORT_E_R5, "control: the tie one unit after the Recopa");
+    all[2].unit1 = all[2].unit2 = (uint16_t)(REC.unit2 + SR_PORT_CLEAR + 1);
+    EQ(sr_port_check(all, 3, 0, S4, &H, &bad), 0, "control: the tie past the clear unit accepted");
+    all[2].unit1 = all[2].unit2 = (uint16_t)(REC.unit1 - SR_PORT_CLEAR - 1);
+    EQ(sr_port_check(all, 3, 0, S4, &H, &bad), 0, "control: the tie before the Recopa, clear unit kept");
+    all[2].home = INT;      /* another club's tie inside the span: no shared club, no rule 5 -- but Inter's */
+    all[2].unit1 = all[2].unit2 = SUP.unit1 + 1;                    /* Supercoppa is one unit before it */
+    EQ(sr_port_check(all, 3, 0, S4, &H, &bad), SR_PORT_E_R5, "rule 5 holds for every club, not only the career's");
+    cases++;
+}
+
+static void rules(void)
+{
+    struct { const char *what; int code; } k[] = {
+        { "rule 1: a league match the same unit", SR_PORT_E_R1 }, { "rule 2: a unit already past", SR_PORT_E_R2 },
+        { "rule 3: three legs", SR_PORT_E_R3 }, { "rule 3: a neutral two-leg tie", SR_PORT_E_R3 },
+        { "rule 3: one leg, two units", SR_PORT_E_R3 }, { "rule 3: two legs, leg 2 before leg 1", SR_PORT_E_R3 },
+        { "rule 4: a club against itself", SR_PORT_E_R4 }, { "rule 4: no away club", SR_PORT_E_R4 },
+        { "rule 6: leg 2 in the season end's slot-4 units", SR_PORT_E_R6 }, { "level 0 (BETTER: a table rule)", SR_PORT_E_LEVEL },
+        { "level 6 (BETTER_PTS)", SR_PORT_E_LEVEL }, { "away goals on one leg", SR_PORT_E_LEVEL },
+        { "match id 0", SR_PORT_E_ID }, { "a replay without its first match", SR_PORT_E_ID },
+        { "a match id twice", SR_PORT_E_ID } };
+    for (int c = 0; c < (int)(sizeof k / sizeof k[0]); c++) {
+        sr_port P;
+        sr_port_init(&P, JUV, 3, S4, 1);
+        sr_port_fixture f = fx(0x501, 10, 10, NAP, PRO, 1, SR_PORT_LV_PENS, 0);
+        nlg = 0;
+        switch (c) {
+        case 0: lg[nlg].team = PRO; lg[nlg++].unit = 10; break;
+        case 1: f.unit1 = f.unit2 = 3; break;
+        case 2: f.legs = 3; break;
+        case 3: f.legs = 2; f.unit2 = 12; f.neutral = 1; break;
+        case 4: f.unit2 = 11; break;
+        case 5: f.legs = 2; f.unit2 = 10; break;
+        case 6: f.away = NAP; break;
+        case 7: f.away = SR_PORT_NONE; break;
+        case 8: f.legs = 2; f.unit2 = S4; break;
+        case 9: f.level = 0; break;
+        case 10: f.level = 6; break;
+        case 11: f.level = SR_PORT_LV_AWAY_PENS; break;
+        case 12: f.match_id = 0; break;
+        case 13: f.flags = SR_PORT_F_REPLAY; break;
+        case 14: EQ(sr_port_add(&P, &H, &REC), 0, "the Recopa"); f.match_id = REC.match_id; f.unit1 = f.unit2 = 20; break;
+        }
+        const uint16_t n0 = P.n;
+        EQ(sr_port_add(&P, &H, &f), k[c].code, k[c].what);
+        EQ(P.n, n0, "a refused fixture not queued");
+        int32_t bad = -1;
+        if (c != 14) { EQ(sr_port_check(&f, 1, 3, S4, &H, &bad), k[c].code, k[c].what); EQ(bad, 0, "its index"); }
+        cases++;
+    }
+    /* rule 1 on leg 2 too, and the same fixture accepted with no league match */
+    sr_port P;
+    sr_port_fixture f = fx(0x502, 10, 14, NAP, PRO, 2, SR_PORT_LV_AWAY_PENS, 0);
+    sr_port_init(&P, JUV, 3, S4, 1);
+    nlg = 1; lg[0].team = NAP; lg[0].unit = 14;
+    EQ(sr_port_add(&P, &H, &f), SR_PORT_E_R1, "rule 1 on leg 2's unit");
+    nlg = 0;
+    EQ(sr_port_add(&P, &H, &f), 0, "the same tie, no league match");
+    for (int i = 1; i < SR_PORT_MAX; i++) {
+        sr_port_fixture g = fx(0x600 + (uint32_t)i, 16, 16, T(144, (uint16_t)(2 * i)), T(144, (uint16_t)(2 * i + 1)), 1, SR_PORT_LV_PENS, 0);
+        EQ(sr_port_add(&P, &H, &g), 0, "a full season's fixtures");
+    }
+    sr_port_fixture g = fx(0x700, 18, 18, T(144, 120), T(144, 121), 1, SR_PORT_LV_PENS, 0);
+    EQ(sr_port_add(&P, &H, &g), SR_PORT_E_FULL, "the 49th fixture");
+    cases += 3;
+}
+
+static void winners(void)
+{
+    sr_port_fixture one = fx(1, 5, 5, NAP, PRO, 1, SR_PORT_LV_ET_PENS, 1), two = fx(2, 5, 8, NAP, PRO, 2, SR_PORT_LV_AWAY_PENS, 0);
+    struct { const sr_port_fixture *f; int lv; sr_port_result r; int w; const char *what; } k[] = {
+        { &one, SR_PORT_LV_ET_PENS, res(1, 2, 1, 0, 0, NG, NG, NG, NG, 0), 0, "one leg, 90'" },
+        { &one, SR_PORT_LV_ET_PENS, res(1, 1, 1, 0, 0, 0, 1, NG, NG, 0), 1, "one leg, extra time" },
+        { &one, SR_PORT_LV_ET_PENS, res(1, 1, 1, 0, 0, 1, 1, 4, 5, 0), 1, "one leg, penalties" },
+        { &one, SR_PORT_LV_ET_PENS, res(1, 1, 1, 0, 0, NG, NG, 4, 3, 0), -1, "ET_PENS level, no extra time" },
+        { &one, SR_PORT_LV_ET_PENS, res(1, 2, 1, 0, 0, 0, 0, NG, NG, 0), -1, "extra time after a 90' win" },
+        { &one, SR_PORT_LV_ET_PENS, res(1, 1, 1, 0, 0, 2, 1, 4, 3, 0), -1, "penalties after an e.t. win" },
+        { &one, SR_PORT_LV_ET_PENS, res(1, 1, 1, 0, 0, 1, 1, 3, 3, 0), -1, "penalties level" },
+        { &one, SR_PORT_LV_ET_PENS, res(1, 1, 1, 0, 0, 1, NG, NG, NG, 0), -1, "extra time on one side only" },
+        { &one, SR_PORT_LV_ET_PENS, res(1, 1, 0, 1, 0, NG, NG, NG, NG, 0), -1, "a second leg on one leg" },
+        { &one, SR_PORT_LV_PENS, res(1, 0, 0, 0, 0, NG, NG, 2, 4, 0), 1, "PENS: straight to penalties" },
+        { &one, SR_PORT_LV_PENS, res(1, 0, 0, 0, 0, 1, 0, NG, NG, 0), -1, "PENS: no extra time" },
+        { &one, SR_PORT_LV_ET_BETTER, res(1, 0, 0, 0, 0, 0, 0, NG, NG, 0), 0, "ET_BETTER: the listed side" },
+        { &one, SR_PORT_LV_ET_BETTER, res(1, 0, 0, 0, 0, 0, 0, 5, 4, 0), -1, "ET_BETTER: no penalties" },
+        { &two, SR_PORT_LV_AWAY_PENS, res(2, 2, 0, 1, 0, NG, NG, NG, NG, 0), 0, "aggregate 2-1" },
+        { &two, SR_PORT_LV_AWAY_PENS, res(2, 0, 1, 1, 2, NG, NG, NG, NG, 0), 0, "aggregate 2-2, away goals the home's" },
+        { &two, SR_PORT_LV_AWAY_PENS, res(2, 1, 1, 0, 0, NG, NG, NG, NG, 0), 1, "1-1, 0-0: the away side's away goal" },
+        { &two, SR_PORT_LV_AWAY_PENS, res(2, 1, 0, 1, 0, 1, 1, NG, NG, 0), 0, "e.t. goals level: the home side's away goal" },
+        { &two, SR_PORT_LV_AWAY_PENS, res(2, 1, 0, 1, 0, 0, 0, 3, 5, 0), 0, "e.t. 0-0, penalties (leg 2's home first)" },
+        { &two, SR_PORT_LV_AWAY_PENS, res(2, 1, 0, 1, 0, 1, 0, NG, NG, 0), 1, "e.t. won by leg 2's home" },
+        { &two, SR_PORT_LV_AWAY_BETTER, res(2, 1, 0, 1, 0, NG, NG, NG, NG, 0), 0, "AWAY_BETTER: the listed side" },
+        { &two, SR_PORT_LV_AWAY_BETTER, res(2, 1, 0, 1, 0, 0, 0, NG, NG, 0), -1, "AWAY_BETTER: no extra time" },
+        { &two, SR_PORT_LV_ET_PENS, res(2, 1, 1, 0, 0, 0, 0, 4, 2, 0), 1, "ET_PENS on two legs: no away goals" },
+    };
+    for (int c = 0; c < (int)(sizeof k / sizeof k[0]); c++) {
+        sr_port_fixture f = *k[c].f;
+        f.level = (uint8_t)k[c].lv;
+        EQ(sr_port_winner(&f, &k[c].r), k[c].w, k[c].what);
+        cases++;
+    }
+    sr_port_result r = res(1, 0, 3, 0, 0, NG, NG, NG, NG, 0);
+    r.status = 1; EQ(sr_port_winner(&one, &r), 1, "a home forfeit");
+    r.status = 2; EQ(sr_port_winner(&one, &r), 0, "an away forfeit");
+    r.status = 3; EQ(sr_port_winner(&one, &r), -1, "status 3");
+    r.status = 0; r.match_id = 9; EQ(sr_port_winner(&one, &r), -1, "another match's result");
+    cases += 4;
+}
+
+static int saved_same(const sr_port *a, const sr_port *b)
+{
+    static uint8_t x[4096], y[4096];
+    const int32_t n = sr_port_save(a, x, sizeof x), m = sr_port_save(b, y, sizeof y);
+    return n > 0 && n == m && !memcmp(x, y, (size_t)n);
+}
+static void round_trip(const sr_port *P, const char *what)
+{
+    static uint8_t buf[4096];
+    static sr_port L;
+    const int32_t n = sr_port_save(P, buf, sizeof buf);
+    EQ(n, sr_port_save_size(P), what);
+    EQ(sr_port_save(P, buf, n - 1), SR_PORT_E_SAVE, "room one byte short");
+    EQ(sr_port_load(&L, buf, n, P->pack_hash), 0, what);
+    if (L.n != P->n || L.pending != P->pending || L.career != P->career || L.unit != P->unit ||
+        memcmp(L.state, P->state, P->n) || memcmp(L.f, P->f, P->n * sizeof L.f[0]) || !saved_same(P, &L))
+        FAIL("%s: the loaded port differs", what);
+    for (int i = 0; i < P->n; i++)
+        if (P->state[i] == SR_PORT_PLAYED && memcmp(&L.r[i], &P->r[i], sizeof L.r[i])) FAIL("%s: result %d", what, i);
+    EQ(sr_port_load(&L, buf, n, P->pack_hash + 1), SR_PORT_E_SAVE, "another pack's save");
+    EQ(sr_port_load(&L, buf, n - 1, P->pack_hash), SR_PORT_E_SAVE, "a truncated section");
+    buf[n] = 0;
+    EQ(sr_port_load(&L, buf, n + 1, P->pack_hash), SR_PORT_E_SAVE, "a byte past the section");
+    buf[0] = 1;
+    EQ(sr_port_load(&L, buf, n, P->pack_hash), SR_PORT_E_SAVE, "version 1 (a draft is 0)");
+    EQ(L.n, 0, "a refused load leaves no port");
+    buf[0] = 0;
+    cases++;
+}
+
+static void run(void)
+{
+    sr_port P;
+    sr_port_fixture f;
+    sr_port_result r;
+    nlg = nsim = ndone = 0;
+    sr_port_init(&P, JUV, 0, S4, 0xC0FFEE);
+    EQ(sr_port_add(&P, &H, &SUP), 0, "Supercoppa");
+    EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
+    round_trip(&P, "save: all queued");
+    EQ(sr_port_poll(&P, 1, &f), 0, "unit 1: nothing for the career club");
+    EQ(sr_port_advance(&P, &H, 1), 0, "unit 1: the Supercoppa not yet");
+    EQ(sr_port_advance(&P, &H, 2), 1, "unit 2: the Supercoppa simulated");
+    EQ(nsim, 1, "one sim call"); EQ(ndone, 1, "its outcome to the producer");
+    EQ(P.state[0], SR_PORT_PLAYED, "the Supercoppa played"); EQ(P.r[0].winner, 0, "Inter (2-1)");
+    EQ(sr_port_advance(&P, &H, 3), 0, "the career club's tie never simulated by advance");
+    EQ(sr_port_poll(&P, 4, &f), 0, "unit 4: the Recopa two units off");
+    EQ(sr_port_poll(&P, 5, &f), 1, "unit 5: the Recopa, one unit ahead");
+    EQ(f.match_id, REC.match_id, "the Recopa installed"); EQ(P.pending, REC.match_id, "pending");
+    EQ(sr_port_poll(&P, 6, &f), 1, "asked again: the same"); EQ(f.match_id, REC.match_id, "the same fixture");
+    round_trip(&P, "save: the Recopa installed");
+    r = res(0x9999, 1, 0, 1, 1, NG, NG, NG, NG, 0);
+    EQ(sr_port_result_in(&P, &H, &r), SR_PORT_E_PENDING, "another match's result");
+    r = res(REC.match_id, 1, 0, 1, 1, NG, NG, NG, NG, 1);
+    EQ(sr_port_result_in(&P, &H, &r), SR_PORT_E_WINNER, "1-0, 1-1: Boca reported, the engine reads Juventus");
+    EQ(P.state[1], SR_PORT_INSTALLED, "a refused result changes nothing");
+    r = res(REC.match_id, 1, 0, 1, 1, 0, 0, NG, NG, 0);
+    EQ(sr_port_result_in(&P, &H, &r), SR_PORT_E_RESULT, "extra time after an aggregate win");
+    r = res(REC.match_id, 1, 0, 1, 1, NG, NG, NG, NG, 0);
+    EQ(sr_port_result_in(&P, &H, &r), 0, "the Recopa's result in");
+    EQ(P.pending, 0, "nothing pending"); EQ(ndone, 2, "its outcome to the producer");
+    EQ(sr_port_result_in(&P, &H, &r), SR_PORT_E_PENDING, "the same result twice");
+    EQ(sr_port_poll(&P, 10, &f), 0, "the career club's season done");
+    round_trip(&P, "save: all played");
+    /* the control: a stored winner flipped in the saved section */
+    static uint8_t buf[4096];
+    static sr_port L;
+    const int32_t n = sr_port_save(&P, buf, sizeof buf);
+    buf[n - 1] ^= 1;
+    EQ(sr_port_load(&L, buf, n, P.pack_hash), SR_PORT_E_SAVE, "control: a saved winner flipped");
+    cases++;
+
+    /* MISSED: the exe never polled before the Recopa's first unit */
+    sr_port_init(&P, JUV, 0, S4, 1);
+    EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
+    EQ(sr_port_poll(&P, REC.unit1, &f), SR_PORT_E_MISSED, "the Recopa's first unit passed uninstalled");
+    cases++;
+}
+
+static void club_change(void)
+{
+    sr_port P;
+    sr_port_fixture f, g = fx(0x401, 12, 12, NAP, BOC, 1, SR_PORT_LV_ET_PENS, 0);
+    nlg = nsim = ndone = 0;
+    g.unit1 = g.unit2 = REC.unit2 + SR_PORT_CLEAR + 1;              /* Napoli's next tie, after Boca's Recopa */
+    sr_port_init(&P, JUV, 0, S4, 1);
+    EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
+    EQ(sr_port_add(&P, &H, &g), 0, "Napoli - Boca");
+    EQ(sr_port_poll(&P, 5, &f), 1, "the Recopa installed");
+    EQ(sr_port_advance(&P, &H, 7), 0, "leg 1 played in slot 4, unit 7: nothing else due");
+    EQ(sr_port_club_change(&P, &H, NAP), 0, "between the legs Juventus' manager goes to Napoli");
+    EQ(nsim, 1, "the pending Recopa simulated"); EQ(ndone, 1, "and its outcome given");
+    EQ(P.state[0], SR_PORT_PLAYED, "the Recopa played"); EQ(P.pending, 0, "slot 4 free");
+    EQ(P.career, NAP, "the new career club");
+    EQ(sr_port_advance(&P, &H, 11), 0, "Napoli's tie is the career club's now: not simulated");
+    EQ(sr_port_poll(&P, 10, &f), 1, "Napoli's tie next"); EQ(f.match_id, g.match_id, "Napoli - Boca");
+    EQ(sr_port_club_change(&P, &H, JUV), 0, "back to Juventus with Napoli's tie pending");
+    EQ(sr_port_advance(&P, &H, 12), 0, "the pending tie simulated by the change, not again");
+    EQ(nsim, 2, "two sim calls in all"); EQ(ndone, 2, "two outcomes");
+    EQ(sr_port_club_change(&P, &H, NAP), 0, "a change with nothing pending");
+    EQ(nsim, 2, "no sim call");
+    cases++;
+}
+
+int main(void)
+{
+    SUP = fx(0x101, 2, 2, INT, NAP, 1, SR_PORT_LV_PENS, 1);
+    REC = fx(0x201, 6, 9, JUV, BOC, 2, SR_PORT_LV_AWAY_PENS, 0);
+    CPD = fx(0x301, 8, 8, JUV, PRO, 1, SR_PORT_LV_ET_PENS, 0);
+    /* the team word: the registry's file | ordinal << 8, once */
+    EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
+    EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
+    cases++;
+    q_b(); rules(); winners(); run(); club_change();
+    printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, FP "
+           "save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
+    return fails != 0;
+}
