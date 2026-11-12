@@ -248,4 +248,22 @@ typedef char sm_assert_player[sizeof(SmPlayer) == 16 ? 1 : -1];
 typedef char sm_assert_club[sizeof(SmClub) == 32 + 4 * SM_SQUAD_CAP ? 1 : -1];
 typedef char sm_assert_move[sizeof(SmMove) == 16 ? 1 : -1];
 
+/* ---- PIDMAP.W<world> (sm_pidmap.c): the player identity map the Mod's tools/cpumarket/pidmap.py writes (design:
+   mercato-pid.md). pid -> loc = file u8 (0..117: team file 101..218, 128 + (f - 101): the pool RS<world><f>.DAT) |
+   ordinal u11 | slot u5 (0..15 the TEAM record, 16..29 the XTRA block); SM_PID_NONE: no record in this data (a
+   retired pid: sm_pidmap_retired has his last record). Pids >= the career's gen0 are generated (no loc). */
+#define SM_PIDMAP_HEADER 32u
+#define SM_PIDMAP_FMT    1u
+#define SM_PID_NONE      0xFFFFFFu
+typedef struct {
+    const uint8_t *loc, *ret;          /* (into the caller's buffer, which must outlive it) */
+    uint32_t npid, nret, lineage;
+    uint16_t ver;
+    uint8_t  world;
+} SmPidMap;
+/* checks the tag, the format, the sizes and the body's FNV-1a: SM_E_ARG on any mismatch (the market off: fallback) */
+int  sm_pidmap_open(SmPidMap *m, const uint8_t *buf, uint32_t n);
+uint32_t sm_pidmap_loc(const SmPidMap *m, uint32_t pid);                  /* SM_PID_NONE past npid or retired */
+const uint8_t *sm_pidmap_retired(const SmPidMap *m, uint32_t pid);        /* his last 38-B record, or 0 */
+
 #endif

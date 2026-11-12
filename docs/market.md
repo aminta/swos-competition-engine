@@ -33,6 +33,7 @@ results from the clubs' XI strengths; the host hands all the final tables to the
 | `sm_hash` | any time | FNV-1a of the players and of the clubs (the trace's two columns) |
 | `sm_window_begin` + `sm_window_step(budget)` | the same window in slices | begin: the caps, the transfer lists, the buyers and their order; each step the next `budget` units (a buyer, or at the end the fills; 0: all). Any budgets give `sm_window`'s moves and hashes (section 5) |
 | `sm_note_move(pid, to, price, from_seen, block)` | between two steps (or outside a window) | the host's own move (the human's); the human always wins over CPU moves not shown yet: see "The human's moves" in section 5 |
+| `sm_pidmap_open(m, buf, n)`, `sm_pidmap_loc(m, pid)`, `sm_pidmap_retired(m, pid)` | career load / team load | PIDMAP.W5, the player identity map (sm_pidmap.c; the Mod's tools/cpumarket/pidmap.py, mercato-pid.md): checks the header and the body's FNV-1a; pid -> where his record is (team file, ordinal, slot), or a retired pid's last 38-B record |
 | `sm_note_new(club, nat, born, role, q, &pid)` | between two steps (or outside a window) | a player the game made in a human club (a trialist signed, bteam's replacement in the B record): the next pid, no draw; see "The human's club" in section 5 |
 | `sm_league_begin(leg)` + `sm_league_step(budget)` | leg 0 after the summer window, leg 1 after the winter one | the league driver: every division the host does not play, a double round robin with Poisson goals; `budget` matches a step (whole divisions) |
 | `sm_league_tables` | after leg 1, before the season end | the driven divisions' final tables (points, goal difference, goals for, a draw), in global division order |
@@ -364,11 +365,15 @@ player, both undone).
 
 `make market-check`: the 6 plain runs, the 3 human runs, the 3 week-rule runs, 2 B-team runs (`smw.py --humanb`:
 oracle_i.TestHumanB = TestHuman2 + call-ups, returns and `sm_note_new` replacements in `w->human2`, `humanb-`,
-`tables-hb-`, `golden-hb-`; the log's `new` lines carry the pid the oracle gave), the 6 league-driver runs and
+`tables-hb-`, `golden-hb-`; the log's `new` lines carry the pid the oracle gave), 1 job-change run (`--hjob 8:40`:
+the human takes club 40 at season 8 without a B team, the old clubs become CPU actors; `humanj-`, `golden-hj-`), the
+6 league-driver runs and
 5 ageing-off runs (`smw.py --frozen`: `tables-f-`, `golden-f-`, and with TestHuman2 `humanf2-`,
 `tables-fh2-`, `golden-fh2-`), each in one call (FULLTEST), plain, windows, season ends and league legs in
 slices of 1 (FULLTEST: the begins, the windows' last slice and the season end's first step with one record
-short), of 7 (league legs of 50 matches), and plain in slices of 13: 5 x 25 runs, all exact; and the undo
+short), of 7 (league legs of 50 matches), and plain in slices of 13: 5 x 26 runs, all exact; the PIDMAP reader
+(`SM_RUN_PIDMAP`: the sample world's PIDMAP.W5 - every player at his slot - and PIDMAP-v2.W5 - 3 retired records -,
+corrupt copies refused); and the undo
 self-test.
 
 ## 6. What it does not do (yet)

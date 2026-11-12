@@ -196,6 +196,55 @@ static int call(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt,
     return what == 2 ? sm_season_end(w, t, nt, mv, a) : sm_window(w, what, 2 * s + (uint32_t)what, mv, a);
 }
 
+/* SM_RUN_PIDMAP=V1:V2 (before sm_init; tests/market/sample/PIDMAP.W5 and PIDMAP-v2.W5, pidmap.py on the sample world):
+   v1: every club's players (arrival order = players.csv order) have loc slot j at their place j, one (file, ordinal) a
+   club, ascending over the clubs; npid = np. A flipped body byte, a short buffer and a bad tag: SM_E_ARG. v2: pids 5,
+   100, 1000 retired (loc SM_PID_NONE, their records: pid lo, pid hi, 7, then 0..34), every other loc as v1. */
+static void pidmap_test(const SmWorld *w, const char *spec)
+{
+    char p1[512], *p2;
+    size_t n1, n2;
+    unsigned char *b1, *b2;
+    SmPidMap m, m2;
+    uint32_t c, j, prev = 0, nchk = 0;
+    if (strlen(spec) >= sizeof p1 || !(p2 = strchr(strcpy(p1, spec), ':'))) die("SM_RUN_PIDMAP=V1:V2");
+    *p2++ = 0;
+    b1 = slurp(p1, &n1);
+    b2 = slurp(p2, &n2);
+    if (sm_pidmap_open(&m, b1, (uint32_t)n1) || m.npid != w->np || m.nret || m.ver != 1 || m.world != 5)
+        die("pidmap v1: open / header");
+    for (c = 0; c < w->nc; c++) {
+        uint32_t fo = 0;
+        for (j = 0; j < w->cl[c].n; j++) {
+            uint32_t loc = sm_pidmap_loc(&m, w->pl[w->cl[c].players[j]].pid);
+            if (loc == SM_PID_NONE || (loc & 31u) != j) die("pidmap v1: slot");
+            if (!j) { fo = loc >> 5; if (c && fo <= prev) die("pidmap v1: club order"); prev = fo; }
+            else if (loc >> 5 != fo) die("pidmap v1: one club, one (file, ordinal)");
+            nchk++;
+        }
+    }
+    if (sm_pidmap_loc(&m, m.npid) != SM_PID_NONE || sm_pidmap_retired(&m, 5)) die("pidmap v1: past npid / retired");
+    b1[SM_PIDMAP_HEADER + 7] ^= 1;
+    if (sm_pidmap_open(&m2, b1, (uint32_t)n1) != SM_E_ARG) die("pidmap: a flipped byte accepted");
+    b1[SM_PIDMAP_HEADER + 7] ^= 1;
+    if (sm_pidmap_open(&m2, b1, (uint32_t)n1 - 1) != SM_E_ARG || sm_pidmap_open(&m2, b1, 31) != SM_E_ARG) die("pidmap: short");
+    b1[0] = 'X';
+    if (sm_pidmap_open(&m2, b1, (uint32_t)n1) != SM_E_ARG) die("pidmap: bad tag accepted");
+    b1[0] = 'P';
+    if (sm_pidmap_open(&m2, b2, (uint32_t)n2) || m2.nret != 3 || m2.ver != 2 || m2.lineage != m.lineage) die("pidmap v2: header");
+    for (j = 0; j < m.npid; j++) {
+        const uint8_t *r = sm_pidmap_retired(&m2, j);
+        int ret = j == 5 || j == 100 || j == 1000;
+        if (ret != (sm_pidmap_loc(&m2, j) == SM_PID_NONE) || ret != (r != 0)) die("pidmap v2: retired");
+        if (!ret && sm_pidmap_loc(&m2, j) != sm_pidmap_loc(&m, j)) die("pidmap v2: loc");
+        if (ret && (r[0] != (j & 255u) || r[1] != (j >> 8) || r[2] != 7 || r[3] != 0 || r[37] != 34)) die("pidmap v2: record");
+    }
+    fprintf(stderr, "sm_run: pidmap: %u players at their slots in %u clubs, 3 corrupt copies refused, 3 retired records\n",
+            nchk, w->nc);
+    free(b1);
+    free(b2);
+}
+
 /* SM_RUN_BUDGET=N: every window in slices of N units (sm_window_begin / sm_window_step), not one call.
    SM_RUN_HUMAN=FILE: the host's own moves (oracle_i's test humans, smw.py --human / --human2): a first line "human C"
    (the human's club, SmWorld.human = C + 1: SM_CF_HUMAN), optionally "human2 B" (its B team, smw.py --humanb), then
@@ -206,7 +255,8 @@ typedef struct { uint32_t wno, at, pid; int32_t to, price, from_seen; int has_fr
                  uint32_t isnew, club, nat, born, role, q; } Human;   /* isnew: a "new" line (sm_note_new, pid = the id
                                                                          it must return) */
 static Human *hum;
-static uint32_t nhum, ihum, budget, nslices, nhuman, nnew, nfullnew;   /* nnew: sm_note_new's records (not in sm_room) */
+static uint32_t nhum, ihum, budget, nslices, nhuman, nnew, nfullnew;
+static uint32_t job_s, job_c;                  /* "job S C": the human takes club C at season S's start (B team none) */   /* nnew: sm_note_new's records (not in sm_room) */
 static SmWin win;
 static uint32_t win_room;
 
@@ -612,6 +662,10 @@ int main(int argc, char **argv)
             unsigned hc;
             int k;
             memset(&h, 0, sizeof h);
+            if (sscanf(line, "job %u %u", &job_s, &job_c) == 2) {   /* a job change (SM_CF_HUMAN moves) */
+                if (job_c >= nc || job_s < 2) die("job");
+                continue;
+            }
             if (sscanf(line, "human2 %u", &hc) == 1) {   /* its B team (SmWorld.human2) */
                 if (hc >= nc) die("human2 club");
                 w.human2 = (uint16_t)(hc + 1u);
@@ -646,6 +700,7 @@ int main(int argc, char **argv)
     w.next_pid = w.np;
     if (!plain && !(w.lst = calloc(w.cap, sizeof *w.lst))) die("memory");
     w.ageing = !(getenv("SM_RUN_FROZEN") && *getenv("SM_RUN_FROZEN") == '1');   /* SI; SM_RUN_FROZEN=1: NO (--frozen) */
+    if (getenv("SM_RUN_PIDMAP") && *getenv("SM_RUN_PIDMAP")) pidmap_test(&w, getenv("SM_RUN_PIDMAP"));
     check(sm_init(&w, seed, (uint8_t)profile, &a), "sm_init");
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {
@@ -676,6 +731,7 @@ int main(int argc, char **argv)
         const SmTable *st = tabs[s - 1];
         uint32_t snt = ntab[s - 1];
         if (s == dump_s) dump(&w, strchr(getenv("SM_RUN_DUMP"), ':') + 1, s, tabs[s - 1], ntab[s - 1]);
+        if (job_s && s == job_s) { w.human = (uint16_t)(job_c + 1u); w.human2 = 0; }   /* (the host: CT synced before) */
         if (s > 1) {
             step(&w, 0, s, 0, 0, &mv, &a);
             moves(fm, &mv); trace(ft, "summer", s, mv.n, &w);
