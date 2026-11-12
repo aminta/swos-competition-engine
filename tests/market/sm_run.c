@@ -167,10 +167,32 @@ static void full_window(SmWorld *w, SmMoves *mv, SwcArena *a, int begin, int wha
     w->cap = cap;
 }
 
+/* while a window or a season end is open: sm_compact, both begins and sm_note_move (in a season end) must say
+   SM_E_OPEN and change nothing */
+static uint32_t nopen;
+static SmSeasonEnd se;
+static void open_test(SmWorld *w, SwcArena *a)
+{
+    uint32_t hp, hc, hp2, hc2, np = w->np, d = 12345;
+    SmWin w2 = win;
+    int e1, e2, e3, e4 = SM_E_OPEN;
+    sm_hash(w, &hp, &hc);
+    e1 = sm_compact(w, &d);
+    e2 = sm_window_begin(w, &w2, 0, 1, a);
+    e3 = sm_season_end_begin(w, &se, 0, 0, a);
+    if (w->open == 2 && w->np) e4 = sm_note_move(w, w->pl[0].pid, SM_FA, 0);
+    sm_hash(w, &hp2, &hc2);
+    if (e1 != SM_E_OPEN || e2 != SM_E_OPEN || e3 != SM_E_OPEN || e4 != SM_E_OPEN || d != 12345 || hp != hp2 ||
+        hc != hc2 || w->np != np) {
+        fprintf(stderr, "sm_run: open %u: %d %d %d %d (SM_E_OPEN wanted), or the state changed\n", w->open, e1, e2, e3, e4);
+        exit(1);
+    }
+    nopen++;
+}
+
 /* SM_RUN_SE_BUDGET=N (default: SM_RUN_BUDGET): every season end in slices of N units (sm_season_end_begin /
    _step); SM_RUN_FULLTEST: the begin and the first step with one record short too */
 static uint32_t se_budget, se_slices;
-static SmSeasonEnd se;
 
 static void full_se(SmWorld *w, SmMoves *mv, SwcArena *a, int begin, const SmTable *t, uint32_t nt)
 {
@@ -193,7 +215,7 @@ static void full_se(SmWorld *w, SmMoves *mv, SwcArena *a, int begin, const SmTab
 
 static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, SwcArena *a, int full)
 {
-    int e, first = 1;
+    int e, first = 1, first_more = 1;
     mv->n = 0;
     if (full) full_se(w, mv, a, 1, t, nt);
     if ((e = sm_season_end_begin(w, &se, t, nt, a))) return e;
@@ -202,7 +224,9 @@ static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, Swc
         first = 0;
         se_slices++;
         e = sm_season_end_step(w, &se, se_budget, mv, a);
+        if (e == SM_MORE && first_more) { first_more = 0; open_test(w, a); }
     } while (e == SM_MORE);
+    if (!e && w->open) die("season end done, w->open set");
     return e;
 }
 
@@ -234,7 +258,8 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
         }
         nslices++;
         e = sm_window_step(w, &win, b, mv, a);
-        if (e != SM_MORE) return e;
+        if (e != SM_MORE) { if (!e && w->open) die("window done, w->open set"); return e; }
+        if (win.next == 1 || win.next == win.nbuy) open_test(w, a);
     }
 }
 
@@ -293,7 +318,7 @@ done:
         if (what == 2) { fclose(expect); expect = 0; }
     }
     if (w->np > npmax) npmax = w->np;
-    if (what == 2 && !plain) { keep(w); dropped += sm_compact(w); }
+    if (what == 2 && !plain) { uint32_t d; keep(w); check(sm_compact(w, &d), "sm_compact"); dropped += d; }
 }
 
 int main(int argc, char **argv)
@@ -433,6 +458,7 @@ int main(int argc, char **argv)
             w.next_pid, npmax, plain ? " (plain)" : "", a.peak, tmax[0]);
     if (budget || hum) fprintf(stderr, ", %u slices (budget %u), %u human moves", nslices, budget, nhuman);
     if (se_budget) fprintf(stderr, ", season ends in %u slices (budget %u)", se_slices, se_budget);
+    if (nopen) fprintf(stderr, ", %u SM_E_OPEN checks", nopen);
     if (hum && nhuman != nhum) { fprintf(stderr, "\nsm_run: %u of %u human moves applied\n", nhuman, nhum); return 1; }
     if (full_test) fprintf(stderr, ", %u SM_E_FULL calls kept the state (room max: window %u, season end %u)", nfull,
                            roommax[0], roommax[1]);

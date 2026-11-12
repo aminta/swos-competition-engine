@@ -29,7 +29,7 @@ to the market:
 | `sm_window_begin` + `sm_window_step(budget)` | the same window in slices | begin: the caps, the transfer lists, the buyers and their order; each step the next `budget` units (a buyer, or at the end the fills; 0: all). Any budgets give `sm_window`'s moves and hashes (section 5) |
 | `sm_note_move` | between two steps (or outside a window) | the host's own move (the human's): see "The human's moves" in section 5 |
 | `sm_room` | before a call | the most new player records that call may make (the cap rule, section 3) |
-| `sm_compact` | between calls (after a season end) | drops the retired records, keeps the pid order, remaps the lists |
+| `sm_compact` | between calls (after a season end) | drops the retired records, keeps the pid order, remaps the lists; `SM_E_OPEN` while a window or a season end is open |
 
 Every call appends its moves to an `SmMove` buffer (kind, reason, player, from, to, price). The
 host applies them to its own data: a move is self-contained, so a generated player (`from = -3`)
@@ -200,8 +200,11 @@ counts units (`SM_SE_W_*`: a player's ageing 1, a club's contract ends or money 
 a club, the lists 1 a player; a step runs one item at least). Every draw there is a player's or a
 club's own substream, so any slices give the same moves and hashes. Its state, `SmSeasonEnd`
 (phase, cursor, the squad-value medians), is one fixed save record `SM_SE_SAVE(nkeys)` = 8 +
-4·nkeys bytes (World 2026-27: 492 B). No `sm_compact` while a season end is open (its cursor is
-an index).
+4·nkeys bytes (World 2026-27: 492 B). `w->open` says what is open between two slices (1 a window,
+2 a season end; a host loading a save mid-way sets it from the record's phase). While one is open,
+`sm_compact`, both begins and (in a season end) `sm_note_move` return `SM_E_OPEN` and change
+nothing: the season end's cursor is an index. `sm_run` checks all four at every open window and
+season end.
 
 All three on the i486, season 19, the same moves and hashes as the one call for every budget:
 

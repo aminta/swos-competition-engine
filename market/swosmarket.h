@@ -83,6 +83,9 @@ typedef struct {
     int32_t   *level_youth;            /* per level key, -1: none */
     int32_t    base_min;
     uint32_t   freed;                  /* (the last season end's contract ends) */
+    uint8_t    open;                   /* 0, or what is open between two slices: 1 a window, 2 a season end (the
+                                          begins set it, the last step clears it; a host loading a save mid-way
+                                          sets it again from SmWin / SmSeasonEnd's phase) */
 } SmWorld;
 
 enum { SM_K_SUMMER, SM_K_WINTER, SM_K_SUMMER_FREE, SM_K_WINTER_FREE, SM_K_FREE, SM_K_YOUTH, SM_K_FILLER,
@@ -116,7 +119,8 @@ typedef struct {
 } SmWin;
 
 /* a season end in slices (sm_season_end_begin / _step): its state between two slices, host-owned, saved with the
-   world (SM_SE_SAVE(nkeys) bytes). No sm_compact while one is open (the player cursor is an index). */
+   world (SM_SE_SAVE(nkeys) bytes). While one is open sm_compact, sm_note_move and every begin return SM_E_OPEN (the
+   player cursor is an index). */
 typedef struct {
     uint8_t  phase;                    /* 0: none open; 1 ageing, 2 contract ends, 3 money medians, 4 money, 5 lists */
     uint8_t  pad[3];
@@ -132,7 +136,7 @@ typedef struct {
 #define SM_WIN_SAVE(nc, nkeys)  (28u + 2u * (nc) + 4u * (nkeys))
 #define SM_WIN_BUDGET           64     /* buyers a slice (docs/market.md section 5: <= ~3 s on a 486DX2-66) */
 
-enum { SM_MORE = 1, SM_OK = 0, SM_E_ARG = -1, SM_E_NOMEM = -2, SM_E_FULL = -3, SM_E_MOVES = -4, SM_E_STATE = -5 };
+enum { SM_MORE = 1, SM_OK = 0, SM_E_ARG = -1, SM_E_NOMEM = -2, SM_E_FULL = -3, SM_E_MOVES = -4, SM_E_STATE = -5, SM_E_OPEN = -6 };
 
 /* season-1 money, brands and youngsters' nationalities; season = 1 */
 int  sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a);
@@ -162,8 +166,9 @@ int  sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *out, SwcA
 int  sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t nt, SwcArena *a);
 int  sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *out, SwcArena *a);
 /* drops the retired records from pl (the host keeps them: sm_season_end's retire moves), keeping the pid order;
-   remaps the clubs' player lists and the role lists. Returns the records dropped. */
-uint32_t sm_compact(SmWorld *w);
+   remaps the clubs' player lists and the role lists; *dropped = the records dropped. SM_E_OPEN (nothing done) while a
+   window or a season end is open. */
+int  sm_compact(SmWorld *w, uint32_t *dropped);                  /* SM_E_OPEN while w->open */
 /* FNV-1a: players (id u32, club i16, q16 u16, born u16, flags u8) and clubs (cash i32, income i32, brand i16,
    streak u8, division u8 (255: none), level u16), little-endian bytes */
 void sm_hash(const SmWorld *w, uint32_t *players, uint32_t *clubs);

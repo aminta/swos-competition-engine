@@ -242,6 +242,7 @@ int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a)
     int32_t *v, *med;
     if (!w || !a || profile > 1 || !w->nkeys) return SM_E_ARG;
     if (!w->next_pid) w->next_pid = w->np;
+    w->open = 0;
     for (i = 0; i < w->np; i++)                  /* ascending ids, below next_pid */
         if ((i && w->pl[i].pid <= w->pl[i - 1].pid) || w->pl[i].pid >= w->next_pid) return SM_E_ARG;
     w->seed = seed; w->profile = profile; w->season = 1;
@@ -478,10 +479,13 @@ static uint32_t find_pid(const SmWorld *w, uint32_t pid)    /* pl is in ascendin
     return lo;
 }
 
-uint32_t sm_compact(SmWorld *w)
+int sm_compact(SmWorld *w, uint32_t *dropped)
 {
     uint32_t i, j, n = 0, nlst = 0, r, gone;
-    int lists = w->lst && w->lst_np == w->np;
+    int lists;
+    if (!w) return SM_E_ARG;
+    if (w->open) return SM_E_OPEN;
+    lists = w->lst && w->lst_np == w->np;
     for (r = 0; r < SM_ROLES; r++) nlst += w->nl[r];
     for (i = 0; i < w->nc; i++) for (j = 0; j < w->cl[i].n; j++) w->cl[i].players[j] = w->pl[w->cl[i].players[j]].pid;
     if (lists) for (i = 0; i < nlst; i++) w->lst[i] = w->pl[w->lst[i]].pid;
@@ -491,7 +495,8 @@ uint32_t sm_compact(SmWorld *w)
     for (i = 0; i < w->nc; i++) for (j = 0; j < w->cl[i].n; j++) w->cl[i].players[j] = find_pid(w, w->cl[i].players[j]);
     if (lists) { for (i = 0; i < nlst; i++) w->lst[i] = find_pid(w, w->lst[i]); w->lst_np = w->np; }
     else w->lst_np = 0;
-    return gone;
+    if (dropped) *dropped = gone;
+    return SM_OK;
 }
 
 uint32_t sm_room(const SmWorld *w, int what)
@@ -678,6 +683,7 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
     SortCtx sc;
     int e = SM_OK;
     if (!w || !s || !a || kind < 0 || kind > 1 || !s->order || !s->cap) return SM_E_ARG;
+    if (w->open) return SM_E_OPEN;
     pf = &sm_profiles[w->profile];
     if (w->cap - w->np < sm_room(w, kind)) return SM_E_FULL;    /* (before any change: the state is kept) */
     mark = a->used;
@@ -724,6 +730,7 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
     hsort(order, nbuy, cmp_buyer, buy);
     for (i = 0; i < nbuy; i++) s->order[i] = (uint16_t)buy[order[i]].idx;
     s->phase = 1; s->kind = (uint8_t)kind; s->nbuy = (uint16_t)nbuy; s->next = 0; s->pad = 0; s->wno = wno;
+    w->open = 1;
 out:
     swc_reset(a, mark);
     return e;
@@ -736,7 +743,7 @@ int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *
     Floyd *fl;
     int e = SM_OK, kind;
     if (!w || !s || !o || !a || !s->order || !s->cap) return SM_E_ARG;
-    if (s->phase != 1 || s->kind > 1 || s->next > s->nbuy) return SM_E_STATE;
+    if (s->phase != 1 || s->kind > 1 || s->next > s->nbuy || w->open != 1) return SM_E_STATE;
     pf = &sm_profiles[w->profile];
     kind = s->kind;
     if ((!budget || s->nbuy - s->next < budget) && w->cap - w->np < sm_room(w, kind))
@@ -771,7 +778,7 @@ int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *
     np0 = w->np;
     e = fix_squads(w, o, &fills);
     if (!e && w->lst) e = lists_add(w, np0, a);  /* (the window's fillers: the next window's lists) */
-    if (!e) s->phase = 0;
+    if (!e) { s->phase = 0; w->open = 0; }
 out:
     swc_reset(a, mark);
     return e;
@@ -783,6 +790,7 @@ int sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *o, SwcArena *a)
     uint32_t mark;
     int e;
     if (!w || !o || !a || kind < 0 || kind > 1) return SM_E_ARG;
+    if (w->open) return SM_E_OPEN;
     if (w->cap - w->np < sm_room(w, kind)) return SM_E_FULL;
     mark = a->used;
     s.order = swc_alloc(a, 2u * (w->nc ? w->nc : 1u));
@@ -802,6 +810,7 @@ int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price)
     uint32_t x;
     SmPlayer *p;
     if (!w) return SM_E_ARG;
+    if (w->open == 2) return SM_E_OPEN;
     x = find_pid(w, pid);
     if (x >= w->np || w->pl[x].pid != pid) return SM_E_ARG;
     p = &w->pl[x];
@@ -968,6 +977,7 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
     uint16_t *pts, *gms;
     int e = SM_OK;
     if (!w || !s || !a || !s->smed || (nt && !t)) return SM_E_ARG;
+    if (w->open) return SM_E_OPEN;
     for (i = 0; i < nt; i++) if (t[i].country >= w->nco || t[i].local >= w->co[t[i].country].nd) return SM_E_ARG;
     if (w->cap - w->np < sm_room(w, 2)) return SM_E_FULL;       /* (before any change: the state is kept) */
     mark = a->used;
@@ -993,6 +1003,7 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
     if ((e = promote(w, t, tabi, pts, gms, a))) goto out;
     w->freed = 0;
     s->phase = SE_AGE; s->pad[0] = s->pad[1] = s->pad[2] = 0; s->next = 0;
+    w->open = 2;
 out:
     swc_reset(a, mark);
     return e;
@@ -1004,7 +1015,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
     uint32_t mark, i, j, k, done = 0, cost, need;
     int e = SM_OK;
     if (!w || !s || !o || !a || !s->smed) return SM_E_ARG;
-    if (s->phase < SE_AGE || s->phase > SE_LISTS) return SM_E_STATE;
+    if (s->phase < SE_AGE || s->phase > SE_LISTS || w->open != 2) return SM_E_STATE;
     pf = &sm_profiles[w->profile];
     need = s->phase < SE_MONEY ? sm_room(w, 2) : s->phase == SE_MONEY ? (SM_YOUTH_MIN + SM_YOUTH_N - 1u) * (w->nc - s->next) : 0;
     if (w->cap - w->np < need) return SM_E_FULL; /* (the youngsters still to come, before any change) */
@@ -1013,7 +1024,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
         if (s->phase == SE_AGE && s->next >= w->np) { s->phase = SE_CONTRACT; s->next = 0; }
         if (s->phase == SE_CONTRACT && s->next >= w->nc) { s->phase = SE_MEDIANS; s->next = 0; }
         if (s->phase == SE_MONEY && s->next >= w->nc) { s->phase = w->lst ? SE_LISTS : 0; s->next = 0; }
-        if (!s->phase) break;
+        if (!s->phase) { w->open = 0; break; }
         cost = s->phase == SE_AGE ? 1u : s->phase == SE_MEDIANS ? SM_SE_W_MEDIANS * w->nc : s->phase == SE_LISTS ?
                SM_SE_W_LISTS * w->np : SM_SE_W_CLUB;
         if (budget && done && done + cost > budget) { e = SM_MORE; goto out; }
@@ -1083,6 +1094,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             if ((e = lists_build(w, w->lst, w->nl, a))) goto out;
             w->lst_np = w->np;
             s->phase = 0;
+            w->open = 0;
         }
     }
 out:
@@ -1096,6 +1108,7 @@ int sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *o, SwcAren
     uint32_t mark;
     int e;
     if (!w || !o || !a || (nt && !t)) return SM_E_ARG;
+    if (w->open) return SM_E_OPEN;
     mark = a->used;
     s.smed = swc_alloc(a, 4u * (w->nkeys ? w->nkeys : 1u));
     if (!s.smed) return SM_E_NOMEM;
