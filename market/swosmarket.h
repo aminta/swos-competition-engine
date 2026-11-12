@@ -115,6 +115,20 @@ typedef struct {
                                           percentile at the window's start */
 } SmWin;
 
+/* a season end in slices (sm_season_end_begin / _step): its state between two slices, host-owned, saved with the
+   world (SM_SE_SAVE(nkeys) bytes). No sm_compact while one is open (the player cursor is an index). */
+typedef struct {
+    uint8_t  phase;                    /* 0: none open; 1 ageing, 2 contract ends, 3 money medians, 4 money, 5 lists */
+    uint8_t  pad[3];
+    uint32_t next;                     /* the next player (1) or club (2, 4) */
+    int32_t  *smed;                    /* host: nkeys entries - the squad-value medians (from phase 3 on) */
+} SmSeasonEnd;
+
+#define SM_SE_SAVE(nkeys)       (8u + 4u * (nkeys))
+#define SM_SE_W_CLUB            48     /* season-end units: a player's ageing 1, a club's contracts or money this */
+#define SM_SE_W_MEDIANS         24     /* (x clubs) */
+#define SM_SE_W_LISTS           1      /* (x players) */
+#define SM_SE_BUDGET            16384  /* units a slice (docs/market.md section 5: <= ~1 s at 13400 cycles) */
 #define SM_WIN_SAVE(nc, nkeys)  (28u + 2u * (nc) + 4u * (nkeys))
 #define SM_WIN_BUDGET           64     /* buyers a slice (docs/market.md section 5: <= ~3 s on a 486DX2-66) */
 
@@ -142,6 +156,11 @@ int  sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *out, SwcAren
 int  sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price);
 /* the season end: places, brands, promotions, ageing, retirements, contract ends, youngsters, money; season + 1 */
 int  sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *out, SwcArena *a);
+/* the same season end in slices: begin (everything that reads the tables: places, brands, promotions; SM_E_FULL as
+   sm_season_end), then step until SM_OK, each step about `budget` units (SM_SE_W_*; one item at least; 0: all).
+   Any budgets give the moves and hashes of sm_season_end; the tables are not needed after the begin. */
+int  sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t nt, SwcArena *a);
+int  sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *out, SwcArena *a);
 /* drops the retired records from pl (the host keeps them: sm_season_end's retire moves), keeping the pid order;
    remaps the clubs' player lists and the role lists. Returns the records dropped. */
 uint32_t sm_compact(SmWorld *w);

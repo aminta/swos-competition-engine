@@ -40,9 +40,10 @@ while read -r step moves hp hc; do
     got=$(awk -v s="$step" '$1 == s { print $2, $3, $4 }' result.txt)
     if [ "$got" != "$moves $hp $hc" ]; then echo "market dos: $step differs: want $moves $hp $hc, got ${got:-nothing}"; fail=1; fi
 done < EXPECT.TXT
-want=$(awk '$1 == "summer" { print $2, $3, $4 }' EXPECT.TXT)
-while read -r tag b moves hp hc rest; do        # the summer window in slices: the one call's moves and hashes
-    if [ "$tag" = slices ] && [ "$moves $hp $hc" != "$want" ]; then echo "market dos: slices of $b differ: want $want, got $moves $hp $hc"; fail=1; fi
+while read -r tag phase b moves hp hc rest; do  # every step in slices: the one call's moves and hashes
+    [ "$tag" = slices ] || continue
+    want=$(awk -v s="$phase" '$1 == s { print $2, $3, $4 }' EXPECT.TXT)
+    if [ "$moves $hp $hc" != "$want" ]; then echo "market dos: $phase in slices of $b differs: want $want, got $moves $hp $hc"; fail=1; fi
 done < result.txt
 grep -q '^slices ' result.txt || { echo "market dos: no slices line"; fail=1; }
 if [ "$fail" = 0 ]; then echo "market dos: exact (cycles=fixed $cycles)"; fi

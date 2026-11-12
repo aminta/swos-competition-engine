@@ -39,7 +39,6 @@ static void put_x(uint32_t x) { int i; for (i = 28; i >= 0; i -= 4) *out++ = "01
 static void fail(const char *m, int e) { put_s("error "); put_s(m); put_s(" "); put_u((uint32_t)-e); put_s("\n"); }
 
 static uint32_t at;
-static const SmPlayer *pl_src;
 static uint32_t rd(void) { uint32_t x = *(uint32_t *)(STATE + at); at += 4; return x; }
 static void *take(uint32_t n) { void *p = STATE + at; at += (n + 3) & ~3u; return p; }
 
@@ -64,25 +63,44 @@ static void step(const char *tag, int e, const SmWorld *w, const SmMoves *mv, ui
     put_s(" ms\n");
 }
 
-/* the summer window again from the same state, in slices of b buyers: the begin, the slowest slice, the total */
-static const uint32_t BUDGETS[] = {1, 16, 32, 64, 128};
+/* every step again from the same state, in slices of each budget: the begin, the slowest slice, the total; the
+   moves and hashes must be the one call's (run.sh) */
+static const uint32_t WBUD[] = {1, 16, 32, 64, 128};
+static const uint32_t SBUD[] = {256, 1024, 4096, 8192, 16384};
+static SmWorld snap_w;
+static SmPlayer *snap_pl;
+static SmClub *snap_cl;
+static uint32_t *snap_lst;
 
-static void sliced(SmWorld *w, const SmWorld *w0, SmPlayer *pl0, SmClub *cl0, uint32_t *lst0, SmWin *win, uint32_t b,
-                   uint32_t wno, SmMoves *mv, SwcArena *a)
+static void snap(const SmWorld *w)
+{
+    snap_w = *w;
+    memcpy(snap_pl, w->pl, w->np * sizeof(SmPlayer));
+    memcpy(snap_cl, w->cl, w->nc * sizeof(SmClub));
+    if (w->lst && w->lst_np == w->np) memcpy(snap_lst, w->lst, w->np * 4u);
+}
+
+static void restore(SmWorld *w)
+{
+    *w = snap_w;
+    memcpy(w->pl, snap_pl, w->np * sizeof(SmPlayer));
+    memcpy(w->cl, snap_cl, w->nc * sizeof(SmClub));
+    if (w->lst && w->lst_np == w->np) memcpy(w->lst, snap_lst, w->np * 4u);
+}
+
+static void sliced(const char *tag, SmWorld *w, int what, uint32_t b, uint32_t wno, const SmTable *t, uint32_t nt,
+                   SmWin *win, SmSeasonEnd *se, SmMoves *mv, SwcArena *a)
 {
     uint32_t hp, hc, t0, t1, tb, tmax = 0, n = 0, tall;
     int e;
-    *w = *w0;
-    memcpy(w->pl, pl0, w0->np * sizeof(SmPlayer));
-    memcpy(w->cl, cl0, w0->nc * sizeof(SmClub));
-    if (w0->lst_np == w0->np) memcpy(w->lst, lst0, w0->np * 4u);
+    restore(w);
     mv->n = 0;
     t0 = ticks;
-    e = sm_window_begin(w, win, 0, wno, a);
+    e = what == 2 ? sm_season_end_begin(w, se, t, nt, a) : sm_window_begin(w, win, what, wno, a);
     tb = ticks - t0;
     while (!e) {
         t1 = ticks;
-        e = sm_window_step(w, win, b, mv, a);
+        e = what == 2 ? sm_season_end_step(w, se, b, mv, a) : sm_window_step(w, win, b, mv, a);
         t1 = ticks - t1;
         if (t1 > tmax) tmax = t1;
         n++;
@@ -91,20 +109,20 @@ static void sliced(SmWorld *w, const SmWorld *w0, SmPlayer *pl0, SmClub *cl0, ui
     tall = ticks - t0;
     if (e) { fail("slices", e); return; }
     sm_hash(w, &hp, &hc);
-    put_s("slices "); put_u(b); put_s(" "); put_u(mv->n); put_s(" "); put_x(hp); put_s(" "); put_x(hc);
-    put_s(" begin "); put_u(tb); put_s(" ms, "); put_u(n); put_s(" slices, slowest "); put_u(tmax); put_s(" ms, total ");
-    put_u(tall); put_s(" ms\n");
+    put_s("slices "); put_s(tag); put_s(" "); put_u(b); put_s(" "); put_u(mv->n); put_s(" "); put_x(hp); put_s(" ");
+    put_x(hc); put_s(" begin "); put_u(tb); put_s(" ms, "); put_u(n); put_s(" slices, slowest "); put_u(tmax);
+    put_s(" ms, total "); put_u(tall); put_s(" ms\n");
 }
 
 void bench_main(void)
 {
-    static SmWorld w, w0;
+    static SmWorld w;
     static SwcArena a;
     static SmMoves mv;
     static SmWin win;
-    SmPlayer *pl0;
+    static SmSeasonEnd se;
     SmClub *cl0;
-    uint32_t *lst0;
+    const uint32_t *lst0;
     SmTable *t;
     uint8_t *heap = HEAP, mask_m, mask_s;
     uint32_t i, r, s, nt, sz[5], t0;
@@ -137,7 +155,6 @@ void bench_main(void)
         const SmPlayer *p = take(w.np * sizeof(SmPlayer));
         w.pl = (SmPlayer *)heap; heap += (w.cap * sizeof(SmPlayer) + 15) & ~15u;
         memcpy(w.pl, p, w.np * sizeof(SmPlayer));
-        pl_src = p;
     }
     cl0 = take(w.nc * sizeof(SmClub));
     w.cl = (SmClub *)heap; heap += (w.nc * sizeof(SmClub) + 15) & ~15u;
@@ -152,7 +169,6 @@ void bench_main(void)
         w.lst = (uint32_t *)heap; heap += (w.cap * 4u + 15) & ~15u;
         if (w.lst_np == w.np) memcpy(w.lst, lst0, w.np * 4u);
     }
-    pl0 = (SmPlayer *)pl_src;
     t = (SmTable *)heap; heap += (nt * sizeof(SmTable) + 15) & ~15u;
     for (i = 0; i < nt; i++) {
         const uint16_t *h = take(8);
@@ -162,20 +178,28 @@ void bench_main(void)
     mv.max = 65536; mv.m = (SmMove *)heap; heap += mv.max * sizeof(SmMove);
     win.order = (uint16_t *)heap; heap += (2u * w.nc + 15) & ~15u;
     win.cap = (int16_t *)heap; heap += (4u * w.nkeys + 15) & ~15u;
+    snap_pl = (SmPlayer *)heap; heap += (w.cap * sizeof(SmPlayer) + 15) & ~15u;
+    snap_cl = (SmClub *)heap; heap += (w.nc * sizeof(SmClub) + 15) & ~15u;
+    snap_lst = (uint32_t *)heap; heap += (w.cap * 4u + 15) & ~15u;
+    se.smed = (int32_t *)heap; heap += (4u * w.nkeys + 15) & ~15u;
     if (heap + (4u << 20) > HEAP_END || swc_init(&a, heap, 4u << 20) != 0) { put_s("error arena\n"); goto done; }   /* (4 MB: zeroed) */
     put_s("state season "); put_u(s); put_s(" np "); put_u(w.np); put_s(" clubs "); put_u(w.nc); put_s("\n");
 
-    w0 = w;
-    for (i = 0; i < sizeof BUDGETS / sizeof *BUDGETS; i++) sliced(&w, &w0, pl0, cl0, lst0, &win, BUDGETS[i], 2 * s, &mv, &a);
-    w = w0;                                      /* (and the one call, last: winter and the season end go on from it) */
-    memcpy(w.pl, pl0, w0.np * sizeof(SmPlayer));
-    memcpy(w.cl, cl0, w0.nc * sizeof(SmClub));
-    if (w0.lst_np == w0.np) memcpy(w.lst, lst0, w0.np * 4u);
-    mv.n = 0; t0 = ticks; e = sm_window(&w, 0, 2 * s, &mv, &a); step("summer", e, &w, &mv, t0);
-    if (e) goto done;
-    mv.n = 0; t0 = ticks; e = sm_window(&w, 1, 2 * s + 1, &mv, &a); step("winter", e, &w, &mv, t0);
-    if (e) goto done;
-    mv.n = 0; t0 = ticks; e = sm_season_end(&w, t, nt, &mv, &a); step("season-end", e, &w, &mv, t0);
+    {
+        static const char *const tag[3] = { "summer", "winter", "season-end" };
+        int what;
+        for (what = 0; what < 3; what++) {
+            uint32_t wno = 2 * s + (uint32_t)what;
+            snap(&w);
+            for (i = 0; i < 5; i++)
+                sliced(tag[what], &w, what, what == 2 ? SBUD[i] : WBUD[i], wno, t, nt, &win, &se, &mv, &a);
+            restore(&w);                         /* (and the one call, last: the next step goes on from it) */
+            mv.n = 0; t0 = ticks;
+            e = what == 2 ? sm_season_end(&w, t, nt, &mv, &a) : sm_window(&w, what, wno, &mv, &a);
+            step(tag[what], e, &w, &mv, t0);
+            if (e) goto done;
+        }
+    }
     put_s("arena peak "); put_u(a.peak); put_s("\n");
 done:
     __asm__ volatile("cli");

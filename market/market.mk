@@ -18,7 +18,7 @@ market: $(OUT)/sm_run $(MARKET_I486)
 market-check: market $(OUT)/swc_i486.o
 	SM_RUN_FULLTEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market
 	SM_RUN_PLAIN=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-plain | tail -1 | sed 's/^market:/market (plain: no kept lists, no compaction):/'
-	SM_RUN_FULLTEST=1 SM_RUN_BUDGET=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b1 | tail -1 | sed 's/^market:/market (windows in slices of 1):/'
+	SM_RUN_FULLTEST=1 SM_RUN_BUDGET=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b1 | tail -1 | sed 's/^market:/market (windows and season ends in slices of 1):/'
 	SM_RUN_BUDGET=7 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b7 | tail -1 | sed 's/^market:/market (slices of 7):/'
 	SM_RUN_PLAIN=1 SM_RUN_BUDGET=13 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-p13 | tail -1 | sed 's/^market:/market (plain, slices of 13):/'
 	@nm $(MARKET_I486) | awk '$$1 == "U" { print $$2 }' | sort -u > $(OUT)/market_u.txt

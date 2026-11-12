@@ -955,30 +955,28 @@ static int32_t transfer_share(const SmWorld *w, const SmClub *c, const int32_t *
     return SM_TRANSFER_SHARE256 * 256 / (256 + SM_WAGE_K * (over > 0 ? over : 0));
 }
 
-int sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *o, SwcArena *a)
+/* ---- the season end, in slices: begin (places, streaks, brands, promotions: the only part that reads the tables),
+   then steps through the phases - ageing and retirements (a unit a player), contract ends (SM_SE_W_CLUB a club),
+   the money medians (season + 1, the drift), youngsters and money (SM_SE_W_CLUB a club), the role lists. Each player's
+   and club's draws are their own substreams: any slices give the moves and hashes of the one call. */
+enum { SE_AGE = 1, SE_CONTRACT, SE_MEDIANS, SE_MONEY, SE_LISTS };
+
+int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t nt, SwcArena *a)
 {
-    const SmProfile *pf;
-    uint32_t mark, i, j, k, n = 0, year;
+    uint32_t mark, i, k;
     uint32_t *tabi;
-    uint16_t *pts, *gms, *key;
-    int32_t *v, *smed;
-    uint32_t sum = 0;
+    uint16_t *pts, *gms;
     int e = SM_OK;
-    if (!w || !o || !a || (nt && !t)) return SM_E_ARG;
-    pf = &sm_profiles[w->profile];
+    if (!w || !s || !a || !s->smed || (nt && !t)) return SM_E_ARG;
+    for (i = 0; i < nt; i++) if (t[i].country >= w->nco || t[i].local >= w->co[t[i].country].nd) return SM_E_ARG;
     if (w->cap - w->np < sm_room(w, 2)) return SM_E_FULL;       /* (before any change: the state is kept) */
     mark = a->used;
     tabi = swc_alloc(a, 4u * (w->ndv ? w->ndv : 1u));
     pts = swc_alloc(a, 2u * w->nc);
     gms = swc_alloc(a, 2u * w->nc);
-    key = swc_alloc(a, 2u * w->nc);
-    v = swc_alloc(a, 4u * w->nc);
-    smed = swc_alloc(a, 4u * w->nkeys);
-    if (!tabi || !pts || !gms || !key || !v || !smed) { e = SM_E_NOMEM; goto out; }
-    year = (uint32_t)w->start_year + w->season;
+    if (!tabi || !pts || !gms) { e = SM_E_NOMEM; goto out; }
     for (i = 0; i < nt; i++) {                   /* places, streaks, brands */
         uint32_t nn = t[i].n, d = nn > 1 ? nn - 1 : 1, g;
-        if (t[i].country >= w->nco || t[i].local >= w->co[t[i].country].nd) { e = SM_E_ARG; goto out; }
         g = w->co[t[i].country].d0 + t[i].local;
         tabi[g] = i + 1;
         for (k = 0; k < nn; k++) {
@@ -993,67 +991,116 @@ int sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *o, SwcAren
         }
     }
     if ((e = promote(w, t, tabi, pts, gms, a))) goto out;
-    for (i = 0; i < w->np; i++) {                /* ageing, retirements */
-        SmPlayer *p = &w->pl[i];
-        SwcRng r;
-        int32_t ag, ae, ar;
-        if (p->club == SM_RETIRED) continue;
-        ag = (int32_t)year - p->born;
-        ae = ag - (p->role == SM_G ? SM_GK_AGE_SHIFT : 0);
-        stream(&r, w, "age", p->pid);
-        p->q = (uint16_t)clampq((int32_t)p->q + curve_age(ae) + ih(&r, SM_AGE_K));
-        ar = ag - (p->role == SM_G ? SM_RETIRE_GK_SHIFT : 0);
-        if (chance(&r, curve_retire(ar)) ||
-            (p->club == SM_FA && (ag >= SM_FA_RETIRE_AGE || (int32_t)w->season - (int32_t)p->fa_since >= 1))) {
-            if ((e = moves_add(o, w, SM_K_RETIRE, SM_R_AGE, i, p->club, SM_RETIRED, 0))) goto out;
-            if (p->club >= 0) rem(w, &w->cl[p->club], i);
-            p->club = SM_RETIRED;
-        }
-    }
     w->freed = 0;
-    for (i = 0; i < w->nc; i++) {                /* contract ends: outside the XI, above the minima */
-        SmClub *c = &w->cl[i];
-        uint32_t x[11], nx = xi_ids(w, c, x), ids[SM_SQUAD_CAP], m = c->n;
-        for (j = 0; j < m; j++) ids[j] = c->players[j];
-        for (j = 0; j < m; j++) {
-            SmPlayer *p = &w->pl[ids[j]];
+    s->phase = SE_AGE; s->pad[0] = s->pad[1] = s->pad[2] = 0; s->next = 0;
+out:
+    swc_reset(a, mark);
+    return e;
+}
+
+int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, SwcArena *a)
+{
+    const SmProfile *pf;
+    uint32_t mark, i, j, k, done = 0, cost, need;
+    int e = SM_OK;
+    if (!w || !s || !o || !a || !s->smed) return SM_E_ARG;
+    if (s->phase < SE_AGE || s->phase > SE_LISTS) return SM_E_STATE;
+    pf = &sm_profiles[w->profile];
+    need = s->phase < SE_MONEY ? sm_room(w, 2) : s->phase == SE_MONEY ? (SM_YOUTH_MIN + SM_YOUTH_N - 1u) * (w->nc - s->next) : 0;
+    if (w->cap - w->np < need) return SM_E_FULL; /* (the youngsters still to come, before any change) */
+    mark = a->used;
+    for (;;) {
+        if (s->phase == SE_AGE && s->next >= w->np) { s->phase = SE_CONTRACT; s->next = 0; }
+        if (s->phase == SE_CONTRACT && s->next >= w->nc) { s->phase = SE_MEDIANS; s->next = 0; }
+        if (s->phase == SE_MONEY && s->next >= w->nc) { s->phase = w->lst ? SE_LISTS : 0; s->next = 0; }
+        if (!s->phase) break;
+        cost = s->phase == SE_AGE ? 1u : s->phase == SE_MEDIANS ? SM_SE_W_MEDIANS * w->nc : s->phase == SE_LISTS ?
+               SM_SE_W_LISTS * w->np : SM_SE_W_CLUB;
+        if (budget && done && done + cost > budget) { e = SM_MORE; goto out; }
+        done += cost;
+        if (s->phase == SE_AGE) {                /* ageing, retirements */
+            SmPlayer *p = &w->pl[s->next];
             SwcRng r;
-            if (in_list(x, nx, ids[j]) || c->n <= SM_SQUAD_MIN || c->rc[p->role] <= ROLE_MIN[p->role]) continue;
-            stream(&r, w, "cend", p->pid);
-            if (!chance(&r, pf->contract16)) continue;
-            rem(w, c, ids[j]);
-            p->club = SM_FA;
-            p->fa_since = (uint16_t)(w->season + 1);
-            if ((e = moves_add(o, w, SM_K_CONTRACT_END, SM_R_CONTRACT, ids[j], (int32_t)i, SM_FA, 0))) goto out;
-            w->freed++;
+            int32_t ag, ae, ar, year = (int32_t)w->start_year + (int32_t)w->season;
+            i = s->next++;
+            if (p->club == SM_RETIRED) continue;
+            ag = year - p->born;
+            ae = ag - (p->role == SM_G ? SM_GK_AGE_SHIFT : 0);
+            stream(&r, w, "age", p->pid);
+            p->q = (uint16_t)clampq((int32_t)p->q + curve_age(ae) + ih(&r, SM_AGE_K));
+            ar = ag - (p->role == SM_G ? SM_RETIRE_GK_SHIFT : 0);
+            if (chance(&r, curve_retire(ar)) ||
+                (p->club == SM_FA && (ag >= SM_FA_RETIRE_AGE || (int32_t)w->season - (int32_t)p->fa_since >= 1))) {
+                if ((e = moves_add(o, w, SM_K_RETIRE, SM_R_AGE, i, p->club, SM_RETIRED, 0))) goto out;
+                if (p->club >= 0) rem(w, &w->cl[p->club], i);
+                p->club = SM_RETIRED;
+            }
+        } else if (s->phase == SE_CONTRACT) {    /* contract ends: outside the XI, above the minima */
+            SmClub *c = &w->cl[s->next];
+            uint32_t x[11], nx = xi_ids(w, c, x), ids[SM_SQUAD_CAP], m = c->n;
+            i = s->next++;
+            for (j = 0; j < m; j++) ids[j] = c->players[j];
+            for (j = 0; j < m; j++) {
+                SmPlayer *p = &w->pl[ids[j]];
+                SwcRng r;
+                if (in_list(x, nx, ids[j]) || c->n <= SM_SQUAD_MIN || c->rc[p->role] <= ROLE_MIN[p->role]) continue;
+                stream(&r, w, "cend", p->pid);
+                if (!chance(&r, pf->contract16)) continue;
+                rem(w, c, ids[j]);
+                p->club = SM_FA;
+                p->fa_since = (uint16_t)(w->season + 1);
+                if ((e = moves_add(o, w, SM_K_CONTRACT_END, SM_R_CONTRACT, ids[j], (int32_t)i, SM_FA, 0))) goto out;
+                w->freed++;
+            }
+        } else if (s->phase == SE_MEDIANS) {     /* season + 1, the drift, the squad-value medians */
+            uint16_t *key = swc_alloc(a, 2u * w->nc);
+            int32_t *v = swc_alloc(a, 4u * w->nc);
+            uint32_t n = 0, sum = 0;
+            if (!key || !v) { e = SM_E_NOMEM; goto out; }
+            w->season++;
+            for (i = 0; i < w->nc; i++) for (j = 0; j < w->cl[i].n; j++) { sum += w->pl[w->cl[i].players[j]].q; n++; }
+            w->drift = (n ? (int32_t)(sum / n) : 0) - w->q0;
+            for (i = 0; i < w->nc; i++) { key[i] = w->cl[i].level; v[i] = squad_value(w, &w->cl[i]); }
+            if ((e = level_medians(w, key, v, w->nc, s->smed, a, 0, 0))) { w->season--; goto out; }
+            for (i = 0; i < w->nkeys; i++) if (s->smed[i] <= 0) s->smed[i] = 1;
+            swc_reset(a, mark);
+            s->phase = SE_MONEY; s->next = 0;
+        } else if (s->phase == SE_MONEY) {       /* youngsters, income, cash */
+            SmClub *c = &w->cl[s->next];
+            SwcRng r;
+            uint32_t ny;
+            int32_t cap, add_;
+            i = s->next++;
+            stream(&r, w, "ycnt", i);
+            ny = SM_YOUTH_MIN + swc_rng_below(&r, SM_YOUTH_N);
+            for (k = 0; k < ny; k++)
+                if (c->n < SM_SQUAD_MAX && (e = make_player(w, c, 1, -1, SM_R_YOUTH, o))) goto out;
+            c->income = income(w, c);
+            add_ = transfer_share(w, c, s->smed) * c->income >> 8;
+            cap = c->income * SM_CASH_CAP256 >> 8;
+            c->cash = c->cash + add_ < cap ? c->cash + add_ : cap;
+        } else {                                 /* (the new levels: the next windows' lists) */
+            if ((e = lists_build(w, w->lst, w->nl, a))) goto out;
+            w->lst_np = w->np;
+            s->phase = 0;
         }
-    }
-    w->season++;
-    n = 0;
-    for (i = 0; i < w->nc; i++) for (j = 0; j < w->cl[i].n; j++) { sum += w->pl[w->cl[i].players[j]].q; n++; }
-    w->drift = (n ? (int32_t)(sum / n) : 0) - w->q0;
-    for (i = 0; i < w->nc; i++) { key[i] = w->cl[i].level; v[i] = squad_value(w, &w->cl[i]); }
-    if ((e = level_medians(w, key, v, w->nc, smed, a, 0, 0))) goto out;
-    for (i = 0; i < w->nkeys; i++) if (smed[i] <= 0) smed[i] = 1;
-    for (i = 0; i < w->nc; i++) {                /* youngsters, income, cash */
-        SmClub *c = &w->cl[i];
-        SwcRng r;
-        uint32_t ny;
-        int32_t cap, add_;
-        stream(&r, w, "ycnt", i);
-        ny = SM_YOUTH_MIN + swc_rng_below(&r, SM_YOUTH_N);
-        for (k = 0; k < ny; k++)
-            if (c->n < SM_SQUAD_MAX && (e = make_player(w, c, 1, -1, SM_R_YOUTH, o))) goto out;
-        c->income = income(w, c);
-        add_ = transfer_share(w, c, smed) * c->income >> 8;
-        cap = c->income * SM_CASH_CAP256 >> 8;
-        c->cash = c->cash + add_ < cap ? c->cash + add_ : cap;
-    }
-    if (w->lst) {                                /* (the new levels: the next windows' lists) */
-        if ((e = lists_build(w, w->lst, w->nl, a))) goto out;
-        w->lst_np = w->np;
     }
 out:
+    swc_reset(a, mark);
+    return e;
+}
+
+int sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *o, SwcArena *a)
+{
+    SmSeasonEnd s;
+    uint32_t mark;
+    int e;
+    if (!w || !o || !a || (nt && !t)) return SM_E_ARG;
+    mark = a->used;
+    s.smed = swc_alloc(a, 4u * (w->nkeys ? w->nkeys : 1u));
+    if (!s.smed) return SM_E_NOMEM;
+    e = sm_season_end_begin(w, &s, t, nt, a);
+    if (!e) e = sm_season_end_step(w, &s, 0, o, a);
     swc_reset(a, mark);
     return e;
 }

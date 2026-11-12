@@ -167,6 +167,45 @@ static void full_window(SmWorld *w, SmMoves *mv, SwcArena *a, int begin, int wha
     w->cap = cap;
 }
 
+/* SM_RUN_SE_BUDGET=N (default: SM_RUN_BUDGET): every season end in slices of N units (sm_season_end_begin /
+   _step); SM_RUN_FULLTEST: the begin and the first step with one record short too */
+static uint32_t se_budget, se_slices;
+static SmSeasonEnd se;
+
+static void full_se(SmWorld *w, SmMoves *mv, SwcArena *a, int begin, const SmTable *t, uint32_t nt)
+{
+    uint32_t cap = w->cap, hp, hc, hp2, hc2, np = w->np, used = a->used, nx = w->next_pid, lnp = w->lst_np, nmv = mv->n;
+    uint32_t season = w->season;
+    SmSeasonEnd keep_ = se;
+    int e;
+    sm_hash(w, &hp, &hc);
+    w->cap = w->np + sm_room(w, 2) - 1;
+    e = begin ? sm_season_end_begin(w, &se, t, nt, a) : sm_season_end_step(w, &se, se_budget, mv, a);
+    sm_hash(w, &hp2, &hc2);
+    if (e != SM_E_FULL || hp2 != hp || hc2 != hc || w->np != np || mv->n != nmv || a->used != used || w->next_pid != nx ||
+        w->lst_np != lnp || w->season != season || memcmp(&keep_, &se, sizeof se)) {
+        fprintf(stderr, "sm_run: season end %u, %s, cap one short: %d (SM_E_FULL wanted), or the state changed\n",
+                season, begin ? "begin" : "first step", e);
+        exit(1);
+    }
+    w->cap = cap;
+}
+
+static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, SwcArena *a, int full)
+{
+    int e, first = 1;
+    mv->n = 0;
+    if (full) full_se(w, mv, a, 1, t, nt);
+    if ((e = sm_season_end_begin(w, &se, t, nt, a))) return e;
+    do {
+        if (full && first) full_se(w, mv, a, 0, t, nt);
+        first = 0;
+        se_slices++;
+        e = sm_season_end_step(w, &se, se_budget, mv, a);
+    } while (e == SM_MORE);
+    return e;
+}
+
 static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, int full)
 {
     uint32_t wno = 2 * s + (uint32_t)what;
@@ -206,6 +245,12 @@ static void step(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt
     double ms;
     uint32_t room = sm_room(w, what), np0 = w->np;
     if (room > roommax[what == 2]) roommax[what == 2] = room;
+    if (what == 2 && se_budget) {                /* in slices */
+        t0 = clock();
+        check(sliced_se(w, t, nt, mv, a, full_test), name[what]);
+        if (full_test) nfull++;
+        goto done;
+    }
     if (what < 2 && (budget || hum)) {           /* in slices */
         t0 = clock();
         check(sliced(w, what, s, mv, a, full_test), name[what]);
@@ -363,6 +408,8 @@ int main(int argc, char **argv)
         fclose(f);
         if (!hum) hum = malloc(sizeof *hum);
     }
+    se_budget = getenv("SM_RUN_SE_BUDGET") ? (uint32_t)atoi(getenv("SM_RUN_SE_BUDGET")) : budget;
+    se.smed = malloc(4u * (w.nkeys ? w.nkeys : 1u));
     win.order = malloc(2u * nc);
     win.cap = malloc(4u * (w.nkeys ? w.nkeys : 1u));
     if (!win.order || !win.cap) die("memory");
@@ -385,6 +432,7 @@ int main(int argc, char **argv)
     fprintf(stderr, "sm_run: %u seasons, %u ids, np max %u%s, arena peak %u B, summer window max %.1f ms", seasons,
             w.next_pid, npmax, plain ? " (plain)" : "", a.peak, tmax[0]);
     if (budget || hum) fprintf(stderr, ", %u slices (budget %u), %u human moves", nslices, budget, nhuman);
+    if (se_budget) fprintf(stderr, ", season ends in %u slices (budget %u)", se_slices, se_budget);
     if (hum && nhuman != nhum) { fprintf(stderr, "\nsm_run: %u of %u human moves applied\n", nhuman, nhum); return 1; }
     if (full_test) fprintf(stderr, ", %u SM_E_FULL calls kept the state (room max: window %u, season end %u)", nfull,
                            roommax[0], roommax[1]);

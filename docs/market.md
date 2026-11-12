@@ -7,7 +7,7 @@
 > mossa: stesso mondo, stesso seme e stesse classifiche danno le stesse mosse e gli stessi hash di
 > stato. `make market-check` lo verifica sul mondo sintetico CC0 di `tests/market/sample`.
 
-Status: milestone 5 (the window in slices, the human's moves), 2026-11-12. Not in
+Status: milestone 6 (windows and season end in slices), 2026-11-12. Not in
 `make test` yet.
 
 ## 1. What it is
@@ -188,8 +188,32 @@ The same state, the same moves and hashes as the one call, on the i486 (2,113 bu
 | 128 | 17 | 1.27 s | 1.63 s | 3.26 s | 24.1 s |
 
 13400 cycles is a first guess at the MiSTer's ao486 (half the DX2-66); the real MiSTer is checked at
-integration. At 13400 every step is ~2x: the begin 2.5 s, the winter window 8.7 s in one call (so it
-goes in slices too), the season end 7.0 s (one call: not in slices yet).
+integration.
+
+### Every step in slices
+
+The winter window takes the same calls (kind 1). The season end has its own pair:
+`sm_season_end_begin` (everything that reads the final tables: places, streaks, brands, promotions;
+the tables are not needed after it) and `sm_season_end_step(budget)` through ageing and retirements,
+contract ends, the money medians (season + 1), youngsters and money, and the role lists. Its budget
+counts units (`SM_SE_W_*`: a player's ageing 1, a club's contract ends or money 48, the medians 24
+a club, the lists 1 a player; a step runs one item at least). Every draw there is a player's or a
+club's own substream, so any slices give the same moves and hashes. Its state, `SmSeasonEnd`
+(phase, cursor, the squad-value medians), is one fixed save record `SM_SE_SAVE(nkeys)` = 8 +
+4·nkeys bytes (World 2026-27: 492 B). No `sm_compact` while a season end is open (its cursor is
+an index).
+
+All three on the i486, season 19, the same moves and hashes as the one call for every budget:
+
+| step | one call @26800 / @13400 | begin @26800 / @13400 | default budget | slices | slowest slice @26800 / @13400 |
+|---|---|---|---|---|---|
+| summer window | 24.1 s / 48.3 s | 1.27 s / 2.54 s | 64 buyers | 34 | 0.82 s / 1.64 s |
+| winter window | 4.4 s / 8.7 s | 1.28 s / 2.56 s | 64 buyers | 20 | 0.23 s / 0.46 s |
+| season end | 3.6 s / 7.2 s | 0.03 s / 0.06 s | 16384 units (`SM_SE_BUDGET`) | 20 | 0.49 s / 0.98 s |
+
+The season end's slowest single item (the lists rebuild or the medians) is 98 ms / 196 ms, so
+its slices can be made as small as the host likes. The windows' begin (the level caps, the transfer
+lists, the buyers' draw) is one block of 1.3 s / 2.6 s.
 
 A host that has fewer game days than slices takes `budget = ceil((nbuy - next) / days_left)`
 (~11.5 ms a buyer at 26800, ~23 ms at 13400).
@@ -213,8 +237,8 @@ goldens (`smw.py --human`: `tables-h-`, `golden-h-`). `sm_run SM_RUN_HUMAN=` rep
 same buyers, whatever the budget.
 
 `make market-check`: the 6 plain runs and the 3 human runs, each in one call (FULLTEST), plain,
-in slices of 1 (FULLTEST: the begin and the last slice with one record short), of 7, and plain in
-slices of 13: 5 x 9 runs, all exact.
+windows and season ends in slices of 1 (FULLTEST: the begins, the windows' last slice and the season
+end's first step with one record short), of 7, and plain in slices of 13: 5 x 9 runs, all exact.
 
 ## 6. What it does not do (yet)
 
