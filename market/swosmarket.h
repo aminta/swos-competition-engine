@@ -27,6 +27,8 @@ enum { SM_G = 0, SM_D = 1, SM_M = 2, SM_A = 3, SM_ROLES = 4 };
 #define SM_F_FILLER   2u
 #define SM_F_LISTED   4u              /* (a window's scratch: on its club's transfer list) */
 #define SM_F_MOVED    8u              /* (a window's scratch: moved in this window = v3i's moved_w == wno) */
+#define SM_F_NEW     16u              /* (a window's scratch: made by sm_note_new in it: not in its role lists, as
+                                         v3i's byrole is the window start's; the next window has him) */
 
 typedef struct {
     uint32_t pid;                     /* the player's id, never reused: moves, hashes and draws name it. pl[] is in
@@ -101,6 +103,10 @@ typedef struct {
                                           sm_season_end_step only. */
     uint8_t    lg_open;                /* 1: a league leg is open (sm_league_begin .. its last step; on load, from
                                           SmLeague's phase): the season end's begin returns SM_E_OPEN */
+    uint16_t   human2;                 /* the host fills it: the human's B team + 1 (bteam, clubs.csv second_of), 0:
+                                          none. The same skips as `human` (MC 12/11): the call-ups move players
+                                          between the two through sm_note_move (price 0), the replacements bteam
+                                          writes into the B record come in through sm_note_new. */
 } SmWorld;
 
 enum { SM_K_SUMMER, SM_K_WINTER, SM_K_SUMMER_FREE, SM_K_WINTER_FREE, SM_K_FREE, SM_K_YOUTH, SM_K_FILLER,
@@ -198,6 +204,11 @@ int  sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *out, SwcAren
    buyer's arrivals and (if he was not listed) the seller's sold_starters back - and their entries become SM_K_VOID
    (not to be shown). Not there and no such moves: SM_E_STATE, nothing changed. SM_E_OPEN in a season end. */
 int  sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t from_seen, SmMoves *block);
+/* a player the game made itself in a human club (`human` or `human2`): a trialist signed, bteam's replacement in the
+   B record (MC 12/11). He takes pid next_pid (*pid out), joins the club last in its arrival order, flags SM_F_GEN;
+   no draw, no SmMove (the host logs it), noted in the week order with sm_note_move. SM_E_ARG: not a human club or a
+   bad role / q; SM_E_FULL: no room in pl (cap); SM_E_STATE: the club is full; SM_E_OPEN in a season end. */
+int  sm_note_new(SmWorld *w, uint32_t club, uint16_t nat, uint16_t born, uint8_t role, uint16_t q, uint32_t *pid);
 /* the season end: places, brands, promotions, ageing, retirements, contract ends, youngsters, money; season + 1 */
 int  sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *out, SwcArena *a);
 /* the same season end in slices: begin (everything that reads the tables: places, brands, promotions; SM_E_FULL as

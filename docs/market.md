@@ -6,10 +6,12 @@
 > sono quelle dell'oracolo v3i della Mod (`tools/cpumarket/oracle_i.py`), riprodotte mossa per
 > mossa: stesso mondo, stesso seme e stesse classifiche danno le stesse mosse e gli stessi hash di
 > stato. Il driver di campionato (`sm_league_*`) gioca i campionati che il gioco non gioca (il
-> resto del mondo): risultati Poisson dalla forza degli undici, interi, a fette. `make market-check`
+> resto del mondo): risultati Poisson dalla forza degli undici, interi, a fette. Il club del giocatore
+> e la sua squadra B (`human`, `human2`) non sono mai attori del mercato; i giocatori creati dal gioco
+> in quei club (provini firmati, rimpiazzi della squadra B) entrano con `sm_note_new`. `make market-check`
 > lo verifica sul mondo sintetico CC0 di `tests/market/sample`.
 
-Status: milestone 8 (the league driver; the human's club, SM_CF_HUMAN; ageing on / off), 2026-11-12. Not in
+Status: milestone 8 (the league driver; the human's club, SM_CF_HUMAN, and its B team; ageing on / off; sm_note_new), 2026-11-12. Not in
 `make test` yet.
 
 ## 1. What it is
@@ -31,6 +33,7 @@ results from the clubs' XI strengths; the host hands all the final tables to the
 | `sm_hash` | any time | FNV-1a of the players and of the clubs (the trace's two columns) |
 | `sm_window_begin` + `sm_window_step(budget)` | the same window in slices | begin: the caps, the transfer lists, the buyers and their order; each step the next `budget` units (a buyer, or at the end the fills; 0: all). Any budgets give `sm_window`'s moves and hashes (section 5) |
 | `sm_note_move(pid, to, price, from_seen, block)` | between two steps (or outside a window) | the host's own move (the human's); the human always wins over CPU moves not shown yet: see "The human's moves" in section 5 |
+| `sm_note_new(club, nat, born, role, q, &pid)` | between two steps (or outside a window) | a player the game made in a human club (a trialist signed, bteam's replacement in the B record): the next pid, no draw; see "The human's club" in section 5 |
 | `sm_league_begin(leg)` + `sm_league_step(budget)` | leg 0 after the summer window, leg 1 after the winter one | the league driver: every division the host does not play, a double round robin with Poisson goals; `budget` matches a step (whole divisions) |
 | `sm_league_tables` | after leg 1, before the season end | the driven divisions' final tables (points, goal difference, goals for, a draw), in global division order |
 | `sm_room` | before a call | the most new player records that call may make (the cap rule, section 3) |
@@ -312,7 +315,16 @@ youngsters and no money (the game keeps the career's balance). Its players age a
 everyone's (with ageing on, below), except that a retirement that would take its squad below 16
 players or a role below its minimum waits (nothing fills that squad). Its squad changes only
 through `sm_note_move` and those retirements (moves the host applies and shows); offers for its players come later from the game's offers
-screen. The levels' statistics (the caps, the squad-value medians, the drift) still count its
+screen. **Its B team** (bteam, clubs.csv `second_of`; MC 12/11): `w->human2` = that club + 1 (0: none) gets
+the same skips. The call-ups move players between the two by `sm_note_move` (price 0); a one-match
+call-up is no move (the player stays in the B squad, which the CPU never touches). **Players the game
+makes itself** in either club (a trialist signed, the replacement bteam writes into the B record) come in
+through `sm_note_new`: pid `next_pid`, last in the club's arrival order, flag SM_F_GEN, no draw and no
+SmMove (the host logs it), in the week order with `sm_note_move`. Its record needs room in `pl` beyond
+`sm_room`'s (the host keeps a few spare records). Made inside a window, he is flagged SM_F_NEW and left out
+of that window's role lists (v3i's byrole is the window start's: a list one longer would change the
+candidates' draws); the window's end clears the flag and rebuilds the kept lists whole for the next one.
+The levels' statistics (the caps, the squad-value medians, the drift) still count its
 squad as it is, so the host keeps that squad current (MC 12/11): before `sm_season_end_begin` and
 before each `sm_window_begin` it copies the human squad from the game's records into `SmWorld`
 (club, q16, born, flags; `lst_np = 0` when a level changed). Whether the human's players also age
@@ -347,11 +359,13 @@ every step that every player is in exactly one squad or out.
 `SM_RUN_UNDO_TEST=1` checks the case the sample never has (a purchase and the release of the same
 player, both undone).
 
-`make market-check`: the 6 plain runs, the 3 human runs, the 3 week-rule runs, the 6 league-driver runs and
+`make market-check`: the 6 plain runs, the 3 human runs, the 3 week-rule runs, 2 B-team runs (`smw.py --humanb`:
+oracle_i.TestHumanB = TestHuman2 + call-ups, returns and `sm_note_new` replacements in `w->human2`, `humanb-`,
+`tables-hb-`, `golden-hb-`; the log's `new` lines carry the pid the oracle gave), the 6 league-driver runs and
 5 ageing-off runs (`smw.py --frozen`: `tables-f-`, `golden-f-`, and with TestHuman2 `humanf2-`,
 `tables-fh2-`, `golden-fh2-`), each in one call (FULLTEST), plain, windows, season ends and league legs in
 slices of 1 (FULLTEST: the begins, the windows' last slice and the season end's first step with one record
-short), of 7 (league legs of 50 matches), and plain in slices of 13: 5 x 23 runs, all exact; and the undo
+short), of 7 (league legs of 50 matches), and plain in slices of 13: 5 x 25 runs, all exact; and the undo
 self-test.
 
 ## 6. What it does not do (yet)

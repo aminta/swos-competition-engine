@@ -198,12 +198,15 @@ static int call(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt,
 
 /* SM_RUN_BUDGET=N: every window in slices of N units (sm_window_begin / sm_window_step), not one call.
    SM_RUN_HUMAN=FILE: the host's own moves (oracle_i's test humans, smw.py --human / --human2): a first line "human C"
-   (the human's club, SmWorld.human = C + 1: SM_CF_HUMAN), then lines "wno at pid to price [from_seen]" (from_seen: the club the human saw him at; the CPU moves of the window so far are the block),
+   (the human's club, SmWorld.human = C + 1: SM_CF_HUMAN), optionally "human2 B" (its B team, smw.py --humanb), then
+   "new wno at club nat born role q pid" lines (sm_note_new; pid = the id the oracle gave) among lines "wno at pid to price [from_seen]" (from_seen: the club the human saw him at; the CPU moves of the window so far are the block),
    sm_note_move'd when the window's next buyer is `at` (at = nbuy: after the last buyer, before the fills); the
    slices stop there whatever N is. */
-typedef struct { uint32_t wno, at, pid; int32_t to, price, from_seen; int has_from; } Human;
+typedef struct { uint32_t wno, at, pid; int32_t to, price, from_seen; int has_from;
+                 uint32_t isnew, club, nat, born, role, q; } Human;   /* isnew: a "new" line (sm_note_new, pid = the id
+                                                                         it must return) */
 static Human *hum;
-static uint32_t nhum, ihum, budget, nslices, nhuman;
+static uint32_t nhum, ihum, budget, nslices, nhuman, nnew;   /* nnew: sm_note_new's records (not in sm_room) */
 static SmWin win;
 static uint32_t win_room;
 
@@ -310,8 +313,24 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
                 for (k = 0; k < w->np && w->pl[k].pid != hum[ihum].pid; k++) {}
                 if (k < w->np) fs = w->pl[k].club;
             }
+            if (hum[ihum].isnew) {
+                uint32_t got = 0;
+                const Human *n = &hum[ihum];
+                if ((e = sm_note_new(w, n->club, (uint16_t)n->nat, (uint16_t)n->born, (uint8_t)n->role, (uint16_t)n->q,
+                                     &got)) || got != n->pid) {
+                    fprintf(stderr, "sm_run: window %u, new player %u: %d, pid %u (oracle %u)\n", wno, ihum, e, got,
+                            n->pid);
+                    exit(1);
+                }
+                ihum++; nhuman++; nnew++;
+                continue;
+            }
             if ((e = sm_note_move(w, hum[ihum].pid, hum[ihum].to, hum[ihum].price, fs, mv))) {
-                fprintf(stderr, "sm_run: window %u, human move %u: %d\n", wno, ihum, e);
+                uint32_t k;
+                for (k = 0; k < w->np && w->pl[k].pid != hum[ihum].pid; k++) {}
+                fprintf(stderr, "sm_run: window %u, human move %u: %d (pid %u at club %d, from_seen %d, to %d with %u)\n",
+                        wno, ihum, e, hum[ihum].pid, k < w->np ? w->pl[k].club : -9, fs, hum[ihum].to,
+                        hum[ihum].to >= 0 ? (unsigned)w->cl[hum[ihum].to].n : 0u);
                 exit(1);
             }
             ihum++; nhuman++;
@@ -338,6 +357,7 @@ static void step(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt
     clock_t t0;
     double ms;
     uint32_t room = sm_room(w, what), np0 = w->np;
+    nnew = 0;
     if (room > roommax[what == 2]) roommax[what == 2] = room;
     if (what == 2 && se_budget) {                /* in slices */
         t0 = clock();
@@ -375,8 +395,9 @@ done:
     ms = (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC;
     if (ms > tmax[what]) tmax[what] = ms;
     if (getenv("SM_RUN_TIMES")) fprintf(stderr, "time %s %u %.1f ms np %u moves %u\n", name[what], s, ms, w->np, mv->n);
-    if (w->np - np0 > room) {                    /* sm_room's promise: never more new records than it said */
-        fprintf(stderr, "sm_run: %s, season %u: %u new records, sm_room said %u\n", name[what], s, w->np - np0, room);
+    if (w->np - np0 - nnew > room) {             /* sm_room's promise: never more new records than it said (the
+                                                    host's own sm_note_new records apart) */
+        fprintf(stderr, "sm_run: %s, season %u: %u new records, sm_room said %u\n", name[what], s, w->np - np0 - nnew, room);
         exit(1);
     }
     if (expect && s == dump_s) {
@@ -574,6 +595,19 @@ int main(int argc, char **argv)
         while (fgets(line, sizeof line, f)) {
             unsigned hc;
             int k;
+            memset(&h, 0, sizeof h);
+            if (sscanf(line, "human2 %u", &hc) == 1) {   /* its B team (SmWorld.human2) */
+                if (hc >= nc) die("human2 club");
+                w.human2 = (uint16_t)(hc + 1u);
+                continue;
+            }
+            if (sscanf(line, "new %u %u %u %u %u %u %u %u", &h.wno, &h.at, &h.club, &h.nat, &h.born, &h.role, &h.q,
+                       &h.pid) == 8) {
+                h.isnew = 1;
+                if (nhum == mh) { mh = mh ? 2 * mh : 64; hum = realloc(hum, mh * sizeof *hum); if (!hum) die("memory"); }
+                hum[nhum++] = h;
+                continue;
+            }
             if (sscanf(line, "human %u", &hc) == 1) {    /* the human's club (SM_CF_HUMAN) */
                 if (hc >= nc) die("human club");
                 w.human = (uint16_t)(hc + 1u);

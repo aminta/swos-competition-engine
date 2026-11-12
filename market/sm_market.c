@@ -14,8 +14,11 @@ const char *const sm_reason_names[SM_R_N] = { "need", "upgrade", "role-min", "sq
                                               "squad-max", "contract" };
 
 /* ---- primitives ------------------------------------------------------------------------------------------------ */
-/* SM_CF_HUMAN: the human's club (w->human = its index + 1), skipped as an actor */
-static int is_human(const SmWorld *w, uint32_t club) { return w->human && club == w->human - 1u; }
+/* SM_CF_HUMAN: the human's club (w->human = its index + 1) and its B team (w->human2), skipped as actors */
+static int is_human(const SmWorld *w, uint32_t club)
+{
+    return (w->human && club == w->human - 1u) || (w->human2 && club == w->human2 - 1u);
+}
 
 static int32_t floor_shr8(int32_t x) { return x >= 0 ? x >> 8 : -((-x + 255) >> 8); }
 
@@ -430,20 +433,20 @@ static int cmp_byrole(const void *ctx, uint32_t a, uint32_t b)    /* (-q, id) */
     return a < b ? -1 : a > b;
 }
 
-/* ---- the role lists: every player but the retired, per role by (-q, id) (v3i's byrole) ------------------------ */
+/* ---- the role lists: every player but the retired (and SM_F_NEW), per role by (-q, id) (v3i's byrole) -------- */
 static int lists_build(SmWorld *w, uint32_t *lst, uint32_t nl[SM_ROLES], SwcArena *a)
 {   /* a counting sort by q, descending; records taken in index order, so ties stay by id: (-q, id) exactly */
     uint32_t i, r, q, off, mark = a->used, *at = swc_alloc(a, 4u * SM_ROLES * (SM_Q_MAX16 + 1));
     if (!at) return SM_E_NOMEM;
     for (r = 0; r < SM_ROLES; r++) nl[r] = 0;
-    for (i = 0; i < w->np; i++) if (w->pl[i].club != SM_RETIRED) { nl[w->pl[i].role]++; at[w->pl[i].role * (SM_Q_MAX16 + 1) + w->pl[i].q]++; }
+    for (i = 0; i < w->np; i++) if (w->pl[i].club != SM_RETIRED && !(w->pl[i].flags & SM_F_NEW)) { nl[w->pl[i].role]++; at[w->pl[i].role * (SM_Q_MAX16 + 1) + w->pl[i].q]++; }
     for (r = 0, off = 0; r < SM_ROLES; r++)
         for (q = SM_Q_MAX16 + 1; q-- > 0;) {
             uint32_t *x = &at[r * (SM_Q_MAX16 + 1) + q], c = *x;
             *x = off;
             off += c;
         }
-    for (i = 0; i < w->np; i++) if (w->pl[i].club != SM_RETIRED) lst[at[w->pl[i].role * (SM_Q_MAX16 + 1) + w->pl[i].q]++] = i;
+    for (i = 0; i < w->np; i++) if (w->pl[i].club != SM_RETIRED && !(w->pl[i].flags & SM_F_NEW)) lst[at[w->pl[i].role * (SM_Q_MAX16 + 1) + w->pl[i].q]++] = i;
     swc_reset(a, mark);
     return SM_OK;
 }
@@ -923,7 +926,13 @@ int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *
     np0 = w->np;
     e = fix_squads(w, o, &fills);
     if (!e && w->lst) e = lists_add(w, np0, a);  /* (the window's fillers: the next window's lists) */
-    if (!e) { s->phase = 0; w->open = 0; }
+    if (!e) {
+        uint32_t i, nnew = 0;
+        for (i = 0; i < w->np; i++) if (w->pl[i].flags & SM_F_NEW) { w->pl[i].flags &= (uint8_t)~SM_F_NEW; nnew++; }
+        if (nnew) w->lst_np = 0;                 /* (sm_note_new's players: the next window's lists, rebuilt whole) */
+        s->phase = 0;
+        w->open = 0;
+    }
 out:
     swc_reset(a, mark);
     return e;
@@ -1018,6 +1027,28 @@ int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t fr
     } else p->fa_since = (uint16_t)w->season;
     p->club = (int16_t)to;
     p->flags = (uint8_t)((p->flags & ~SM_F_LISTED) | SM_F_MOVED);
+    return SM_OK;
+}
+
+int sm_note_new(SmWorld *w, uint32_t club, uint16_t nat, uint16_t born, uint8_t role, uint16_t q, uint32_t *pid)
+{
+    SmPlayer *p;
+    if (!w || club >= w->nc || !is_human(w, club) || role >= SM_ROLES || q > SM_Q_MAX16) return SM_E_ARG;
+    if (w->open == 2) return SM_E_OPEN;
+    if (w->np >= w->cap) return SM_E_FULL;
+    if (w->cl[club].n >= SM_SQUAD_CAP) return SM_E_STATE;
+    p = &w->pl[w->np];
+    p->pid = w->next_pid++;
+    p->nat = nat;
+    p->born = born;
+    p->q = q;
+    p->club = (int16_t)club;
+    p->fa_since = 0;
+    p->role = role;
+    p->flags = (uint8_t)(SM_F_GEN | (w->open == 1 ? SM_F_NEW : 0u));
+    add(w, &w->cl[club], w->np);
+    w->np++;
+    if (pid) *pid = p->pid;
     return SM_OK;
 }
 

@@ -6,6 +6,8 @@
 # golden-h2-. tables-l-<tag>: the league driver (SM_RUN_LEAGUE = league-<tag>.txt, the host's countries) plays the
 # other leagues; its tables + the host's must equal the file (oracle_i.SeasonI), then golden-l-. tables-f-<tag>: the
 # career option ageing NO (SM_RUN_FROZEN=1), golden-f-; tables-fh2-: the same with TestHuman2 (humanf2-), golden-fh2-.
+# tables-hb-<tag>: TestHumanB (the human's B team, SmWorld.human2: call-ups by sm_note_move, replacements by
+# sm_note_new; humanb-), golden-hb-.
 # SM_RUN_BUDGET (sm_run) applies to every run.
 # sh tests/market/check.sh SM_RUN SAMPLE_DIR OUT_DIR
 set -eu
@@ -26,6 +28,7 @@ for t in "$dir"/tables-*.smt; do
     case "$tag" in
         h-*) g=h-; base=${tag#h-}; hum=$dir/human-$base.tsv ;;
         h2-*) g=h2-; base=${tag#h2-}; hum=$dir/human2-$base.tsv ;;
+        hb-*) g=hb-; base=${tag#hb-}; hum=$dir/humanb-$base.tsv ;;
         l-*) g=l-; base=${tag#l-}; lg=$(cat "$dir/league-$base.txt") ;;
         f-*) g=f-; base=${tag#f-}; frz=1 ;;
         fh2-*) g=fh2-; base=${tag#fh2-}; hum=$dir/humanf2-$base.tsv; frz=1 ;;
@@ -68,5 +71,5 @@ for t in "$dir"/tables-*.smt; do
         echo "market $tag: $(wc -l < "$out/moves-$tag.tsv" | tr -d ' ') moves, $(wc -l < "$out/trace-$tag.tsv" | tr -d ' ') hashes${lg:+, tables}: exact ($(sed 's/^sm_run: //' "$out/log-$tag.txt" | paste -sd ';' - | sed 's/;/; /'))"
     fi
 done
-if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-: with its test humans' moves between the buyers; l-: the league driver; f-, fh2-: ageing off)"; fi
+if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-, hb-: with its test humans' moves between the buyers (hb-: + the B team); l-: the league driver; f-, fh2-: ageing off)"; fi
 exit $fail
