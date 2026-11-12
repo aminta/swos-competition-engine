@@ -45,9 +45,11 @@ fi
 # knockouts (tests/rules/specs: the Mod's compile_spec bytes of each World 2026-27 league, no
 # names) over random tables of that league's shape, its stage tables given.
 $MC -DDPLAY_C="\"$MOD/tools/dplay.c\"" -c -o "$OUT/kmod_dp.o" $T/knockouts_mod_dp.c
-$MC -DGPLAY_C="\"$MOD/tools/gplay.c\"" -c -o "$OUT/kmod_gp.o" $T/knockouts_mod_gp.c
+# (4.2: a decider's follow-up played - gplay.c then_dec = sr_club_then - when the Mod has it)
+KTH=$(grep -q 'then_dec(' "$MOD/tools/gplay.c" && echo -DKO_THEN=1 || echo -DKO_THEN=0)
+$MC $KTH -DGPLAY_C="\"$MOD/tools/gplay.c\"" -c -o "$OUT/kmod_gp.o" $T/knockouts_mod_gp.c
 $C -o "$OUT/kmod" $T/knockouts_mod.c "$OUT/kmod_dp.o" "$OUT/kmod_gp.o"
-$C -Irules -o "$OUT/kours" $T/knockouts_ours.c rules/sr_dplay.c rules/sr_gplay.c rules/sr_check.c
+$C $KTH -Irules -o "$OUT/kours" $T/knockouts_ours.c rules/sr_dplay.c rules/sr_gplay.c rules/sr_check.c
 "$OUT/kmod" $T/specs/ita.spec "$N" > "$OUT/k_mod.txt"
 "$OUT/kours" $T/specs/ita.spec "$N" > "$OUT/k_ours.txt"
 if cmp -s "$OUT/k_mod.txt" "$OUT/k_ours.txt"; then

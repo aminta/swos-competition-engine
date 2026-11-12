@@ -1141,6 +1141,40 @@ int32_t sr_club_playoff(sr_state *st, const sr_league *lg, const sr_season *se, 
     return found;
 }
 
+int32_t sr_club_then(sr_state *st, const sr_league *lg, const sr_season *se, int32_t d, const sr_row *table,
+                     int32_t n, uint16_t club, int32_t pidx, int32_t then, uint16_t winner)
+{
+    const sr_row *tables[1] = { table };
+    const int32_t divs[1] = { d }, ns[1] = { n };
+    const u8 *s = sr_spec_at(lg, pidx), *f = then >= 0 ? sr_spec_at(lg, then) : 0;
+    if (!s || !f || !(s[5] & PO_DECIDER) || s[1] != 2 || !gp_playable(f) || f[0] == K_STAGE)
+        return -1;
+    if (sr_league_check(lg, 0) || sr_season_check(se, 0) || !ce_tables(st, se, 1, divs, tables, ns))
+        return -1;
+    const u8 fresh = st->gp.ssb->fresh;
+    const u8 *e = ents_of(s), *fe = ents_of(f);
+    const int a = ent_code(st, lg, e, -1, s[0] & 0x3F), b = ent_code(st, lg, e + 4, -1, s[0] & 0x3F);
+    int32_t found = -1;
+    if (a >= 0 && b >= 0 && (gp_row(st, a)->team == winner || gp_row(st, b)->team == winner)) {
+        const int w = gp_row(st, a)->team == winner ? a : b, l = w == a ? b : a;
+        int ok = 1, in = 0;
+        for (int i = 0; i < f[1]; i++)
+            if (fe[4 * i] != 0 || fe[4 * i + 1] != d) ok = 0;
+        if (ok) {
+            if (DV(w) == DV(l) && PL(w) > PL(l))
+                dswap(st, w, l);                /* (the winner up to the loser's place, as gp_season) */
+            for (int i = 0; i < f[1]; i++) {
+                const int c = ent_code(st, lg, fe + 4 * i, -1, f[0] & 0x3F);
+                if (c >= 0 && gp_row(st, c)->team == club) in = 1;
+            }
+            if (in && !gap_done(st, lg, f))
+                found = then;
+        }
+    }
+    st->gp.ssb->fresh = fresh;                  /* (read only) */
+    return found;
+}
+
 /* The contest's round-1 ties simulated at its build, the career club waiting in round 1 (the
  * Mod's ko_build 'presim', build_game): its draw seeded as hseed (the play-off index, the
  * entrants' team words), entrants a, b of the last sr_contest_entrants; the winner (a or b). */

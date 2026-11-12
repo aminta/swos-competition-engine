@@ -82,6 +82,18 @@ static void ours_ko(const sr_league *lg, sr_season *se, struct trow (*t)[32], co
             if (pi == -1) continue;
             printf(" N%d.%d:%d", d, k, pi < -1 ? -2 - pi : pi);
             for (int j = 0; pi >= 0 && j < no; j++) printf("/%d", other[j]);
+#if KO_THEN
+            {                                   /* (4.2: its decider won by each club, each play-off as its */
+                const uint8_t *s = pi >= 0 ? sr_spec_at(lg, pi) : 0;   /*  'then_build': sr_club_then) */
+                if (s && (s[5] & 1) && s[1] == 2)
+                    for (int th = 0; sr_spec_at(lg, th); th++)
+                        for (int j = 0; th != pi && j < n[d]; j++) {
+                            const uint16_t w = tab[d][j].team;
+                            if (sr_club_then(&st, lg, se, d, tab[d], n[d], tab[d][k].team, pi, th, w) >= 0)
+                                printf(" X%d.%d:%d>%d/%04X", d, k, pi, th, w);
+                        }
+            }
+#endif
         }
 }
 int main(int argc, char **argv)
