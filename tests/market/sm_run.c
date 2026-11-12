@@ -137,6 +137,68 @@ static int call(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt,
     return what == 2 ? sm_season_end(w, t, nt, mv, a) : sm_window(w, what, 2 * s + (uint32_t)what, mv, a);
 }
 
+/* SM_RUN_BUDGET=N: every window in slices of N units (sm_window_begin / sm_window_step), not one call.
+   SM_RUN_HUMAN=FILE: the host's own moves (oracle_i's test human, smw.py --human): lines "wno at pid to price",
+   sm_note_move'd when the window's next buyer is `at` (at = nbuy: after the last buyer, before the fills); the
+   slices stop there whatever N is. */
+typedef struct { uint32_t wno, at, pid; int32_t to, price; } Human;
+static Human *hum;
+static uint32_t nhum, ihum, budget, nslices, nhuman;
+static SmWin win;
+static uint32_t win_room;
+
+static void full_window(SmWorld *w, SmMoves *mv, SwcArena *a, int begin, int what, uint32_t wno, uint32_t b)
+{   /* SM_RUN_FULLTEST for a slice that needs room: one record short -> SM_E_FULL and nothing changed */
+    uint32_t cap = w->cap, hp, hc, hp2, hc2, np = w->np, used = a->used, nx = w->next_pid, lnp = w->lst_np;
+    uint32_t room = sm_room(w, what), nmv = mv->n;
+    SmWin keep_ = win;
+    int e;
+    if (!room) return;
+    sm_hash(w, &hp, &hc);
+    w->cap = w->np + room - 1;
+    e = begin ? sm_window_begin(w, &win, what, wno, a) : sm_window_step(w, &win, b, mv, a);
+    sm_hash(w, &hp2, &hc2);
+    if (e != SM_E_FULL || hp2 != hp || hc2 != hc || w->np != np || mv->n != nmv || a->used != used || w->next_pid != nx ||
+        w->lst_np != lnp || memcmp(&keep_, &win, sizeof win)) {
+        fprintf(stderr, "sm_run: window %u, %s, cap one short: %d (SM_E_FULL wanted), or the state changed\n", wno,
+                begin ? "begin" : "last slice", e);
+        exit(1);
+    }
+    w->cap = cap;
+}
+
+static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, int full)
+{
+    uint32_t wno = 2 * s + (uint32_t)what;
+    int e;
+    mv->n = 0;
+    if (full) full_window(w, mv, a, 1, what, wno, 0);
+    if ((e = sm_window_begin(w, &win, what, wno, a))) return e;
+    while (ihum < nhum && hum[ihum].wno < wno) ihum++;
+    for (;;) {
+        uint32_t b = budget, stop;
+        while (ihum < nhum && hum[ihum].wno == wno && hum[ihum].at == win.next) {
+            if ((e = sm_note_move(w, hum[ihum].pid, hum[ihum].to, hum[ihum].price))) {
+                fprintf(stderr, "sm_run: window %u, human move %u: %d\n", wno, ihum, e);
+                exit(1);
+            }
+            ihum++; nhuman++;
+        }
+        if (ihum < nhum && hum[ihum].wno == wno) {   /* (stop at the next human move) */
+            if (hum[ihum].at < win.next || hum[ihum].at > win.nbuy) die("human move out of order");
+            stop = hum[ihum].at - win.next;
+            if (!b || stop < b) b = stop;
+        }
+        if (!b || win.nbuy - win.next < b) {     /* the slice that ends the window: its room */
+            if (full) full_window(w, mv, a, 0, what, wno, b);
+            win_room = sm_room(w, what);
+        }
+        nslices++;
+        e = sm_window_step(w, &win, b, mv, a);
+        if (e != SM_MORE) return e;
+    }
+}
+
 static void step(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt, SmMoves *mv, SwcArena *a)
 {
     static const char *const name[3] = { "summer window", "winter window", "season end" };
@@ -144,6 +206,13 @@ static void step(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt
     double ms;
     uint32_t room = sm_room(w, what), np0 = w->np;
     if (room > roommax[what == 2]) roommax[what == 2] = room;
+    if (what < 2 && (budget || hum)) {           /* in slices */
+        t0 = clock();
+        check(sliced(w, what, s, mv, a, full_test), name[what]);
+        room = win_room;
+        if (full_test) nfull++;
+        goto done;
+    }
     if (full_test && room) {
         uint32_t cap = w->cap, hp, hc, hp2, hc2, np = w->np, season = w->season, used = a->used, nx = w->next_pid;
         uint32_t lnp = w->lst_np;
@@ -163,6 +232,7 @@ static void step(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt
     }
     t0 = clock();
     check(call(w, what, s, t, nt, mv, a), name[what]);
+done:
     ms = (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC;
     if (ms > tmax[what]) tmax[what] = ms;
     if (getenv("SM_RUN_TIMES")) fprintf(stderr, "time %s %u %.1f ms np %u moves %u\n", name[what], s, ms, w->np, mv->n);
@@ -280,6 +350,22 @@ int main(int argc, char **argv)
         dump_s = (uint32_t)atoi(getenv("SM_RUN_DUMP"));
         if (!strchr(getenv("SM_RUN_DUMP"), ':') || dump_s < 2) die("SM_RUN_DUMP=S:DIR (S >= 2)");
     }
+    if (getenv("SM_RUN_BUDGET")) budget = (uint32_t)atoi(getenv("SM_RUN_BUDGET"));
+    if (getenv("SM_RUN_HUMAN") && *getenv("SM_RUN_HUMAN")) {
+        FILE *f = fopen(getenv("SM_RUN_HUMAN"), "r");
+        Human h;
+        uint32_t mh = 0;
+        if (!f) die(getenv("SM_RUN_HUMAN"));
+        while (fscanf(f, "%u %u %u %d %d", &h.wno, &h.at, &h.pid, &h.to, &h.price) == 5) {
+            if (nhum == mh) { mh = mh ? 2 * mh : 64; hum = realloc(hum, mh * sizeof *hum); if (!hum) die("memory"); }
+            hum[nhum++] = h;
+        }
+        fclose(f);
+        if (!hum) hum = malloc(sizeof *hum);
+    }
+    win.order = malloc(2u * nc);
+    win.cap = malloc(4u * (w.nkeys ? w.nkeys : 1u));
+    if (!win.order || !win.cap) die("memory");
     w.next_pid = w.np;
     if (!plain && !(w.lst = calloc(w.cap, sizeof *w.lst))) die("memory");
     check(sm_init(&w, seed, (uint8_t)profile, &a), "sm_init");
@@ -298,6 +384,8 @@ int main(int argc, char **argv)
     fclose(fm); fclose(ft);
     fprintf(stderr, "sm_run: %u seasons, %u ids, np max %u%s, arena peak %u B, summer window max %.1f ms", seasons,
             w.next_pid, npmax, plain ? " (plain)" : "", a.peak, tmax[0]);
+    if (budget || hum) fprintf(stderr, ", %u slices (budget %u), %u human moves", nslices, budget, nhuman);
+    if (hum && nhuman != nhum) { fprintf(stderr, "\nsm_run: %u of %u human moves applied\n", nhuman, nhum); return 1; }
     if (full_test) fprintf(stderr, ", %u SM_E_FULL calls kept the state (room max: window %u, season end %u)", nfull,
                            roommax[0], roommax[1]);
     fprintf(stderr, "\n");

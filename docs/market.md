@@ -7,7 +7,7 @@
 > mossa: stesso mondo, stesso seme e stesse classifiche danno le stesse mosse e gli stessi hash di
 > stato. `make market-check` lo verifica sul mondo sintetico CC0 di `tests/market/sample`.
 
-Status: milestone 3 + MC's follow-ups (retired records out, kept role lists, a 486 run), 2026-11-12. Not in
+Status: milestone 5 (the window in slices, the human's moves), 2026-11-12. Not in
 `make test` yet.
 
 ## 1. What it is
@@ -26,6 +26,8 @@ to the market:
 | `sm_window(kind 1, 2s+1)` | winter | the same with the winter profile |
 | `sm_season_end` | after the last match day | places, streaks, brands, promotions and relegations, ageing, retirements, contract ends, youngsters, income and cash; `season + 1` |
 | `sm_hash` | any time | FNV-1a of the players and of the clubs (the trace's two columns) |
+| `sm_window_begin` + `sm_window_step(budget)` | the same window in slices | begin: the caps, the transfer lists, the buyers and their order; each step the next `budget` units (a buyer, or at the end the fills; 0: all). Any budgets give `sm_window`'s moves and hashes (section 5) |
+| `sm_note_move` | between two steps (or outside a window) | the host's own move (the human's): see "The human's moves" in section 5 |
 | `sm_room` | before a call | the most new player records that call may make (the cap rule, section 3) |
 | `sm_compact` | between calls (after a season end) | drops the retired records, keeps the pid order, remaps the lists |
 
@@ -161,6 +163,58 @@ World 2026-27, realistic, season 19 (np 65,094), DOSBox-X core normal, cputype 4
 DOSBox cycles count instructions, not a real 486's clocks, so these are estimates. The summer
 window is dominated by v3i's own work: 27,292 `find`s, 26,335 of them drawing Floyd's 160
 candidates (4.2M draws) and checking up to 6.2M candidates.
+
+### The window in slices
+
+So that no screen waits 24 s, the host runs a window as `sm_window_begin` and then
+`sm_window_step(budget)` once (or more) per game day. The budget counts buyers (the fills at the
+end are one more unit), never time, so the result does not depend on the machine. Everything a
+later step needs is in `SmWin` (the window's draws, the buyers' order, the level caps) and in the
+world's own records (the players' LISTED / MOVED flags, the clubs' arrivals and sold_starters):
+nothing in statics, nothing in the arena between two calls.
+
+`SmWin` is saved with the world as one fixed record, `SM_WIN_SAVE(nc, nkeys)` = 28 + 2·nc +
+4·nkeys bytes (World 2026-27: 2,226 clubs, 121 level keys -> 4,964 B). The kept role lists need
+not be saved: a world loaded with `lst_np = 0` rebuilds them in the next step, with the same result.
+
+The same state, the same moves and hashes as the one call, on the i486 (2,113 buyers, season 19):
+
+| budget | slices | begin | slowest slice @26800 | @13400 | whole window @26800 |
+|---|---|---|---|---|---|
+| 1 | 2,114 | 1.27 s | 19 ms | 38 ms | 25.4 s |
+| 16 | 133 | 1.27 s | 0.22 s | 0.44 s | 24.2 s |
+| 32 | 67 | 1.27 s | 0.42 s | 0.84 s | 24.2 s |
+| **64** (`SM_WIN_BUDGET`) | 34 | 1.27 s | 0.82 s | 1.64 s | 24.2 s |
+| 128 | 17 | 1.27 s | 1.63 s | 3.26 s | 24.1 s |
+
+13400 cycles is a first guess at the MiSTer's ao486 (half the DX2-66); the real MiSTer is checked at
+integration. At 13400 every step is ~2x: the begin 2.5 s, the winter window 8.7 s in one call (so it
+goes in slices too), the season end 7.0 s (one call: not in slices yet).
+
+A host that has fewer game days than slices takes `budget = ceil((nbuy - next) / days_left)`
+(~11.5 ms a buyer at 26800, ~23 ms at 13400).
+
+### The human's moves
+
+In the game the human can buy or sell between two steps, so the window takes them as they come:
+`sm_note_move(w, pid, to, price)` moves the player (to a club or to the free agents; `price` from
+`to` to the seller) and applies one fixed rule: he counts as moved in this window, so no CPU
+club buys him again in it; the seller's sold_starters (if he was not listed and goes to a club) and
+the buyer's arrivals count as for a CPU move; every buyer still to come sees the squads as they are
+when its turn comes (its needs are computed then, as in v3i). The buyers' order drawn at the begin
+does not change. The step that ends the window checks `sm_room` again (the human may have opened
+a shortfall) before any change.
+
+v3i has the same hook (`World.note_move`, `World.human`). Its `TestHuman` makes 1-3 moves a
+window by fixed rules (club H = wno·37 mod clubs buys the best player of another club, sells its
+worst, releases its worst or signs the best free agent; before the first buyer or after the last,
+then at a third and two thirds of the buyers), logs them (`human-<tag>.tsv`) and writes its own
+goldens (`smw.py --human`: `tables-h-`, `golden-h-`). `sm_run SM_RUN_HUMAN=` replays the log at the
+same buyers, whatever the budget.
+
+`make market-check`: the 6 plain runs and the 3 human runs, each in one call (FULLTEST), plain,
+in slices of 1 (FULLTEST: the begin and the last slice with one record short), of 7, and plain in
+slices of 13: 5 x 9 runs, all exact.
 
 ## 6. What it does not do (yet)
 

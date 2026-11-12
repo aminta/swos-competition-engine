@@ -100,7 +100,25 @@ typedef struct {
 
 typedef struct { SmMove *m; uint32_t n, max; } SmMoves;
 
-enum { SM_OK = 0, SM_E_ARG = -1, SM_E_NOMEM = -2, SM_E_FULL = -3, SM_E_MOVES = -4, SM_E_STATE = -5 };
+/* a window in slices (sm_window_begin / sm_window_step): its whole state between two slices. The host owns it and
+   its two arrays and saves it with the world (a fixed record: SM_WIN_SAVE(nc, nkeys) bytes), with the players' flags
+   and the clubs' arrivals / sold_starters as they are (they are the window's too). */
+typedef struct {
+    uint8_t  phase;                    /* 0: no window open, 1: open (the buyers from next on, then the fills) */
+    uint8_t  kind;                     /* 0 summer, 1 winter */
+    uint16_t nbuy, next;               /* the active buyers, the next one */
+    uint16_t pad;
+    uint32_t wno;
+    SwcRng   rng;                      /* the window's draws, where the last slice left them */
+    uint16_t *order;                   /* host: nc entries - the buyers' clubs in their order */
+    int16_t  *cap;                     /* host: 2 x nkeys - per level key, the starters' lower quartile and 95th
+                                          percentile at the window's start */
+} SmWin;
+
+#define SM_WIN_SAVE(nc, nkeys)  (28u + 2u * (nc) + 4u * (nkeys))
+#define SM_WIN_BUDGET           64     /* buyers a slice (docs/market.md section 5: <= ~3 s on a 486DX2-66) */
+
+enum { SM_MORE = 1, SM_OK = 0, SM_E_ARG = -1, SM_E_NOMEM = -2, SM_E_FULL = -3, SM_E_MOVES = -4, SM_E_STATE = -5 };
 
 /* season-1 money, brands and youngsters' nationalities; season = 1 */
 int  sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a);
@@ -111,6 +129,17 @@ int  sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a);
 uint32_t sm_room(const SmWorld *w, int what);
 /* a transfer window: kind 0 summer / 1 winter, wno its number (v3i: 2 x season, 2 x season + 1) */
 int  sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);
+/* the same window in slices: begin (no buyer yet; SM_E_FULL as sm_window), then step until it returns SM_OK, each
+   step running the next `budget` units - a buyer, or at the end the fills (0: all) - SM_MORE: call again. Any
+   budgets give the moves and hashes of sm_window. A step that ends the window checks sm_room first (SM_E_FULL: the
+   state as it was, call again with more room). */
+int  sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a);
+int  sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *out, SwcArena *a);
+/* the host's own move (the human's), between two steps or outside a window: player pid to club `to` (or SM_FA) for
+   `price` (paid by `to`, to its club; 0 for a release or a free agent). The rule: he counts as moved in the window
+   (no CPU club buys him again in it), the seller's sold_starters and the buyer's arrivals count as for a CPU move,
+   and every buyer still to come sees the squads as they are at its turn. No SmMove (the host has its own). */
+int  sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price);
 /* the season end: places, brands, promotions, ageing, retirements, contract ends, youngsters, money; season + 1 */
 int  sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *out, SwcArena *a);
 /* drops the retired records from pl (the host keeps them: sm_season_end's retire moves), keeping the pid order;
