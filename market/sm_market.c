@@ -1221,14 +1221,27 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             SmPlayer *p = &w->pl[s->next];
             SwcRng r;
             int32_t ag, ae, ar, year = (int32_t)w->start_year + (int32_t)w->season;
+            int ret;
             i = s->next++;
-            if (p->club == SM_RETIRED || (p->club >= 0 && is_human(w, (uint32_t)p->club))) continue;
+            if (p->club == SM_RETIRED) continue;
             ag = year - p->born;
+            if (w->frozen) {                     /* ageing off: only the unsigned free agents leave */
+                if (p->club == SM_FA && (ag >= SM_FA_RETIRE_AGE || (int32_t)w->season - (int32_t)p->fa_since >= 1)) {
+                    if ((e = moves_add(o, w, SM_K_RETIRE, SM_R_AGE, i, p->club, SM_RETIRED, 0))) goto out;
+                    p->club = SM_RETIRED;
+                }
+                continue;
+            }
             ae = ag - (p->role == SM_G ? SM_GK_AGE_SHIFT : 0);
             stream(&r, w, "age", p->pid);
             p->q = (uint16_t)clampq((int32_t)p->q + curve_age(ae) + ih(&r, SM_AGE_K));
             ar = ag - (p->role == SM_G ? SM_RETIRE_GK_SHIFT : 0);
-            if (chance(&r, curve_retire(ar)) ||
+            ret = chance(&r, curve_retire(ar));
+            if (ret && p->club >= 0 && is_human(w, (uint32_t)p->club)) {   /* nothing fills it: never below its minima */
+                const SmClub *h = &w->cl[p->club];
+                ret = h->n > SM_SQUAD_MIN && h->rc[p->role] > ROLE_MIN[p->role];
+            }
+            if (ret ||
                 (p->club == SM_FA && (ag >= SM_FA_RETIRE_AGE || (int32_t)w->season - (int32_t)p->fa_since >= 1))) {
                 if ((e = moves_add(o, w, SM_K_RETIRE, SM_R_AGE, i, p->club, SM_RETIRED, 0))) goto out;
                 if (p->club >= 0) rem(w, &w->cl[p->club], i);
@@ -1238,7 +1251,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             SmClub *c = &w->cl[s->next];
             uint32_t x[11], nx, ids[SM_SQUAD_CAP], m = c->n;
             i = s->next++;
-            if (is_human(w, i)) continue;
+            if (is_human(w, i) || w->frozen) continue;
             nx = xi_ids(w, c, x);
             for (j = 0; j < m; j++) ids[j] = c->players[j];
             for (j = 0; j < m; j++) {
@@ -1274,7 +1287,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             i = s->next++;
             if (is_human(w, i)) continue;
             stream(&r, w, "ycnt", i);
-            ny = SM_YOUTH_MIN + swc_rng_below(&r, SM_YOUTH_N);
+            ny = w->frozen ? 0 : SM_YOUTH_MIN + swc_rng_below(&r, SM_YOUTH_N);
             for (k = 0; k < ny; k++)
                 if (c->n < SM_SQUAD_MAX && (e = make_player(w, c, 1, -1, SM_R_YOUTH, o))) goto out;
             c->income = income(w, c);

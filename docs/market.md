@@ -9,7 +9,7 @@
 > resto del mondo): risultati Poisson dalla forza degli undici, interi, a fette. `make market-check`
 > lo verifica sul mondo sintetico CC0 di `tests/market/sample`.
 
-Status: milestone 8 (the league driver; the human's club, SM_CF_HUMAN), 2026-11-12. Not in
+Status: milestone 8 (the league driver; the human's club, SM_CF_HUMAN; ageing on / off), 2026-11-12. Not in
 `make test` yet.
 
 ## 1. What it is
@@ -307,14 +307,23 @@ changed (the game: market off until the season end, as the sidecar fallback).
 **The human's club (SM_CF_HUMAN, Davide 12/11).** The host sets `w->human` = the human's club + 1
 (0: none). The market skips that club as an actor: it is never a buyer, its players are never a
 CPU buyer's candidates and are never listed, the window's squad fixes leave it alone (no release
-over 30, no fillers), and at the season end its players do not age, retire or reach a contract
-end, and it gets no youngsters and no money (the game keeps the career's balance). Its squad
-changes only through `sm_note_move`; offers for its players come later from the game's offers
+over 30, no fillers), and at the season end its players reach no contract end, and it gets no
+youngsters and no money (the game keeps the career's balance). Its players age and retire like
+everyone's (with ageing on, below), except that a retirement that would take its squad below 16
+players or a role below its minimum waits (nothing fills that squad). Its squad changes only
+through `sm_note_move` and those retirements (moves the host applies and shows); offers for its players come later from the game's offers
 screen. The levels' statistics (the caps, the squad-value medians, the drift) still count its
 squad as it is, so the host keeps that squad current (MC 12/11): before `sm_season_end_begin` and
 before each `sm_window_begin` it copies the human squad from the game's records into `SmWorld`
 (club, q16, born, flags; `lst_np = 0` when a level changed). Whether the human's players also age
-and retire in the engine is Davide's open question (the exe itself has no player ages).
+and retire is the career option below.
+
+**Ageing on / off (the career option "Invecchiamento SI / NO", Davide 12/11).** `w->frozen` = 1 is
+NO, for every club alike: at the season end nobody ages, retires or reaches a contract end and no
+youngsters come; only the unsigned free agents still leave the pool (the same rule as with ageing,
+no draws), so the pool does not grow. The windows trade as always, and the squad fixes still fill a
+squad below its minima. 0 (the default of a zeroed SmWorld) is SI. The flag is read by the season
+end's steps only, so the host may change it between seasons, never while a season end is open.
 
 Money bounds (i32): a price is at most 41,699 (value 24,207 x unlisted 1.5 x foreign 1.15); a
 cash goes below 0 only by such refunds, one per human move, so the i32 range holds by orders of
@@ -329,17 +338,20 @@ players; before the first buyer or after the last, then at a third and two third
 logs them (`human-<tag>.tsv`) and writes its own goldens (`smw.py --human`: `tables-h-`,
 `golden-h-`). `TestHuman2` (`--human2`: `human2-`, `tables-h2-`, `golden-h2-`) plays the week rule
 (W = 8 summer, 4 winter) and at every week's end buys a player the CPU took in that week
-(preferring one whose seller has spent the money: 53-102 negative cashes a run), plus plain buys,
-releasing its worst when full: 222-227 contested buys and as many void moves a run, and no CPU move
-from or to H in any human run. `sm_run SM_RUN_HUMAN=` replays either log at the same buyers,
-whatever the budget, and checks after every step that every player is in exactly one squad or out.
+(preferring one whose seller has spent the money: 35-116 negative cashes a run), plus plain buys,
+releasing its worst when full: 223-226 contested buys and as many void moves a run (191-193 with ageing
+off). No CPU move goes from or to H in any human run; only its players' retirements do (10-24 a run).
+`sm_run SM_RUN_HUMAN=` replays either log at the same buyers, whatever the budget, and checks after
+every step that every player is in exactly one squad or out.
 `SM_RUN_UNDO_TEST=1` checks the case the sample never has (a purchase and the release of the same
 player, both undone).
 
-`make market-check`: the 6 plain runs, the 3 human runs, the 3 week-rule runs and the 6 league-driver
-runs, each in one call (FULLTEST), plain, windows, season ends and league legs in slices of 1 (FULLTEST:
-the begins, the windows' last slice and the season end's first step with one record short), of 7 (league
-legs of 50 matches), and plain in slices of 13: 5 x 18 runs, all exact; and the undo self-test.
+`make market-check`: the 6 plain runs, the 3 human runs, the 3 week-rule runs, the 6 league-driver runs and
+5 ageing-off runs (`smw.py --frozen`: `tables-f-`, `golden-f-`, and with TestHuman2 `humanf2-`,
+`tables-fh2-`, `golden-fh2-`), each in one call (FULLTEST), plain, windows, season ends and league legs in
+slices of 1 (FULLTEST: the begins, the windows' last slice and the season end's first step with one record
+short), of 7 (league legs of 50 matches), and plain in slices of 13: 5 x 23 runs, all exact; and the undo
+self-test.
 
 ## 6. What it does not do (yet)
 

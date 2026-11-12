@@ -89,9 +89,15 @@ typedef struct {
                                           sets it again from SmWin / SmSeasonEnd's phase) */
     uint16_t   human;                  /* the host fills it: the human's club + 1 (SM_CF_HUMAN), 0: none. The market
                                           skips that club as an actor: no buyer, no seller, no transfer list, no
-                                          squad fixes, and at the season end no ageing, retirement or contract end
-                                          of its players, no youngsters, no money; its squad changes only through
-                                          sm_note_move (Davide 12/11). The levels' statistics still count it. */
+                                          squad fixes, and at the season end no contract end of its players, no
+                                          youngsters, no money; its squad changes only through sm_note_move and
+                                          (unless frozen) its players' ageing and retirements (Davide 12/11). The
+                                          levels' statistics count it. */
+    uint8_t    frozen;                 /* the host fills it: 1 = the career option "Invecchiamento NO" (Davide
+                                          12/11, every club alike): no ageing, no retirement, no contract end, no
+                                          youngsters at the season end (unsigned free agents still leave the pool,
+                                          no draws); 0 = ageing on. Read by sm_season_end_step only: change it
+                                          between seasons, never while a season end is open. */
     uint8_t    lg_open;                /* 1: a league leg is open (sm_league_begin .. its last step; on load, from
                                           SmLeague's phase): the season end's begin returns SM_E_OPEN */
 } SmWorld;
