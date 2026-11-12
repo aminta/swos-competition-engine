@@ -116,7 +116,9 @@ typedef struct {
     void *ctx;
     /* the career club's play-off pidx, played: 1 and its winner when it holds the tie a v b */
     int32_t (*played_tie)(void *ctx, int32_t pidx, uint16_t a, uint16_t b, uint16_t *winner);
-    /* a title play-off pidx played as a group contest: 1 and its champion, runner-up */
+    /* a title play-off pidx played: 1 and its champion, runner-up -- a group contest's, or (4.2, the Mod's
+     * GP_IN.pl_fw / pl_fl) a knockout contest's final winner and loser, whatever the season end's re-run would
+     * seed (Malta's decider: a Finalissima at the league end, the Final Four at the season end) */
     int32_t (*played_title)(void *ctx, int32_t pidx, uint16_t *champion, uint16_t *runner_up);
     /* the career club's division's stage title k (0..2) decided mid-season: 1 and its champion,
      * runner-up (team words, global numbers) */

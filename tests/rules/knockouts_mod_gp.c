@@ -258,3 +258,29 @@ void mod_ko_all(FILE *out)
     GP_ST = ko_st; GP_IN = ko_in; SSB = ssb;
     for (unsigned i = 0; i < sizeof GP_SSB; i++) ((unsigned char *)GP_SSB)[i] = ko_ssb[i];
 }
+
+/* tests/rules/title_played.c: the career club's title play-off played (gp_played_c's GP_IN.pl_*): its index + 1 (0 =
+   none), the tie winners, the final's winner and loser (-DKO_PLF: a gplay.c with GP_IN.pl_fw / pl_fl, 4.2) */
+int mod_title_pi(void)
+{
+    const u8 *s;
+    for (int pi = 0; (s = po_at(pi)); pi++) if ((s[0] & 0x3F) == K_TITLE) return pi;
+    return -1;
+}
+void mod_played(int pi1, const unsigned short *w, int nw, unsigned short fw, unsigned short fl)
+{
+    GP_IN.pl_pi = (u8)pi1;
+    GP_IN.pl_t2 = 0;
+    for (int t = 0; t < KT; t++) GP_IN.pl_w[t] = t < nw ? w[t] : 0;
+#ifdef KO_PLF
+    GP_IN.pl_fw = fw; GP_IN.pl_fl = fl;
+#else
+    (void)fw; (void)fl;
+#endif
+}
+int mod_title(unsigned short glob[2])          /* gp_season's title result: 1 and its champion, runner-up */
+{
+    for (int i = 0; i < GP_OUT.nres; i++)
+        if (GP_OUT.res[i].kind == K_TITLE) { glob[0] = GP_OUT.res[i].glob[0]; glob[1] = GP_OUT.res[i].glob[1]; return 1; }
+    return 0;
+}
