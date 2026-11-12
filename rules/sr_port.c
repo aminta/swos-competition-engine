@@ -33,12 +33,20 @@ static int32_t inst(const sr_port_host *h, uint16_t u)
     return h && h->prev_unit ? h->prev_unit(h->ctx, u) : (int32_t)u - 1;
 }
 
-/* rule 6's L for a fixture: the earlier of its clubs' season-end windows */
-static uint16_t lim(const sr_port_host *h, uint16_t s4first, const sr_port_fixture *x)
+/* rule 6: does the fixture meet a slot-4 window reserved for either club's division? Outside one = done before its
+   build unit B (unit2 < B), or installed after its last match E (the advance before unit1 > E): no slot clear */
+static int reserved(const sr_port_host *h, uint16_t s4first, const sr_port_fixture *x)
 {
-    if (!h || !h->season_end) return s4first;
-    const uint16_t a = h->season_end(h->ctx, x->home), b = h->season_end(h->ctx, x->away);
-    return a < b ? a : b;
+    uint16_t w[SR_PORT_WINDOWS][2];
+    for (int32_t s = 0; s < 2; s++) {
+        int32_t n = 1;
+        w[0][0] = s4first; w[0][1] = SR_PORT_NONE;
+        if (h && h->slot4_windows) n = h->slot4_windows(h->ctx, s ? x->away : x->home, w, SR_PORT_WINDOWS);
+        if (n > SR_PORT_WINDOWS) n = SR_PORT_WINDOWS;
+        for (int32_t k = 0; k < n; k++)
+            if (!(x->unit2 < w[k][0] || inst(h, x->unit1) > (int32_t)w[k][1])) return 1;
+    }
+    return 0;
 }
 
 /* the rules over f[0 .. n), rule 2 only for f[from ..) (the fixtures not yet played) */
@@ -57,7 +65,7 @@ static int32_t check(const sr_port_fixture *f, int32_t n, int32_t from, uint16_t
         else if (x->home == SR_PORT_NONE || x->away == SR_PORT_NONE || x->home == x->away) e = SR_PORT_E_R4;
         else if (i >= from && x->unit1 <= unit) e = SR_PORT_E_R2;
         else if (x->legs == 2 ? x->unit2 <= x->unit1 : x->unit2 != x->unit1) e = SR_PORT_E_R3;
-        else if (x->unit2 >= lim(h, s4first, x)) e = SR_PORT_E_SEASON_END;
+        else if (reserved(h, s4first, x)) e = SR_PORT_E_SLOT4_RESERVED;
         for (int32_t j = 0; !e && j < i; j++) {
             const sr_port_fixture *y = &f[j];
             if (y->match_id == x->match_id) e = SR_PORT_E_ID;
@@ -170,21 +178,21 @@ int32_t sr_port_poll(sr_port *p, const sr_port_host *h, uint16_t unit, uint16_t 
         if (p->state[i] == SR_PORT_QUEUED && career_in(p, i) && (best < 0 || p->f[i].unit1 < p->f[best].unit1)) best = i;
     if (best < 0 || p->f[best].unit1 > next_unit) return 0;
     if (p->f[best].unit1 <= unit) return SR_PORT_E_MISSED;
-    if (p->f[best].unit2 >= lim(h, p->s4first, &p->f[best])) return SR_PORT_E_SEASON_END;  /* (probe Q6: a tie left
-                                                                    in slot 4 past L drops the play-off silently) */
+    if (reserved(h, p->s4first, &p->f[best])) return SR_PORT_E_SLOT4_RESERVED;   /* (probe Q6: a tie left in slot 4
+                                                                    into a window drops the play-off silently) */
     p->state[best] = SR_PORT_INSTALLED;
     p->pending = p->f[best].match_id;
     *f = p->f[best];
     return 1;
 }
 
-int32_t sr_port_missed(sr_port *p, const sr_port_host *h, uint16_t unit)
+int32_t sr_port_missed(sr_port *p, const sr_port_host *h, uint16_t unit, uint16_t next_unit)
 {
     int32_t played = 0;
     if (!p) return SR_PORT_E_ARGS;
     for (int32_t i = 0; i < p->n; i++) {
-        if (p->state[i] != SR_PORT_QUEUED || !career_in(p, i) ||
-            (p->f[i].unit1 > unit && p->f[i].unit2 < lim(h, p->s4first, &p->f[i]))) continue;
+        if (p->state[i] != SR_PORT_QUEUED || !career_in(p, i) || p->f[i].unit1 > next_unit ||
+            (p->f[i].unit1 > unit && !reserved(h, p->s4first, &p->f[i]))) continue;
         const int32_t e = simulate(p, h, i);
         if (e) return e;
         played++;

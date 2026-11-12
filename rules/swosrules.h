@@ -988,14 +988,16 @@ typedef struct {
                                        56 57 58 59 61 63 ...), -1 none; NULL: every unit (unit - 1). Rule 5: a club's
                                        next fixture is installed there, so the one before must end strictly earlier
                                        (no slot clear: the next install overwrites slot 4, probe Q2 / Q3) */
-    uint16_t (*season_end)(void *ctx, uint16_t team);   /* rule 6: L, the last league unit of team's division when
-                                       its season end has slot-4 users (dplay's play-offs, gplay's stages /
-                                       gp_s3busy, a supercup after the league), else SR_PORT_NONE; NULL: s4first.
-                                       Read live, so a club change or a late play-off is seen at poll (probe Q6) */
+    int32_t  (*slot4_windows)(void *ctx, uint16_t team, uint16_t (*out)[2], int32_t max);   /* rule 6: the slot-4
+                                       windows [B, E] the exe's own users reserve for team's division (B: the unit whose
+                                       advance builds the contest, E: its last match; dplay / gp_lend at the season
+                                       end, split finals, gplay stages, Coppa D, supercups), up to max; the count.
+                                       NULL: one window [s4first, SR_PORT_NONE]. Read live: a club change or a window
+                                       known late is seen at poll (probe Q6) */
     void     *ctx;
 } sr_port_host;
 typedef struct {
-    uint16_t n, unit, career, s4first;      /* s4first: rule 6's L when the host has no season_end */
+    uint16_t n, unit, career, s4first;      /* s4first: rule 6's one window [s4first, NONE] without slot4_windows */
     uint32_t pending, pack_hash;
     uint8_t  state[SR_PORT_MAX];
     sr_port_fixture f[SR_PORT_MAX];
@@ -1004,10 +1006,12 @@ typedef struct {
 typedef char sr_port_size_is[sizeof(sr_port) == SR_PORT_SIZE ? 1 : -1];
 /* errors: one code per rule, so a test can tell them apart */
 enum { SR_PORT_E_ARGS = -1, SR_PORT_E_FULL = -2, SR_PORT_E_R1 = -11, SR_PORT_E_R2 = -12, SR_PORT_E_R3 = -13,
-       SR_PORT_E_R4 = -14, SR_PORT_E_R5 = -15, SR_PORT_E_SEASON_END = -16, SR_PORT_E_LEVEL = -17, SR_PORT_E_ID = -18,
+       SR_PORT_E_R4 = -14, SR_PORT_E_R5 = -15, SR_PORT_E_SLOT4_RESERVED = -16, SR_PORT_E_LEVEL = -17, SR_PORT_E_ID = -18,
        SR_PORT_E_PENDING = -19, SR_PORT_E_RESULT = -20, SR_PORT_E_WINNER = -21, SR_PORT_E_MISSED = -22,
        SR_PORT_E_SIM = -23, SR_PORT_E_SAVE = -24 };
-#define SR_PORT_E_R6 SR_PORT_E_SEASON_END   /* rule 6: unit2 >= L, the season-end window closed to the port */
+#define SR_PORT_WINDOWS 8           /* slot-4 windows a division, at most */
+#define SR_PORT_E_R6 SR_PORT_E_SLOT4_RESERVED          /* rule 6: a slot-4 reserved window met (swcc SWC_E_SLOT4_RESERVED) */
+#define SR_PORT_E_SEASON_END SR_PORT_E_SLOT4_RESERVED  /* (its season-end case, B = L) */
 void    sr_port_init(sr_port *p, uint16_t career, uint16_t unit, uint16_t s4first, uint32_t pack_hash);
 /* The static rules 2-6 + the fields (legs, level, neutral, ids) of f[0 .. n) against each other, rule 1 through
  * league_plays (NULL: skipped) -- the one implementation, sr_port_add's and (milestone C) swcc's. 0; the first
@@ -1020,12 +1024,14 @@ int32_t sr_port_add(sr_port *p, const sr_port_host *h, const sr_port_fixture *f)
 int32_t sr_port_advance(sr_port *p, const sr_port_host *h, uint16_t unit);
 /* At the advance to unit, the game's next advance being next_unit (its calendar skips units): the career club's next
  * fixture if due (unit1 <= next_unit): 1 and *f (installed, pending; asked again: the same one until its result);
- * 0 none; SR_PORT_E_MISSED a career fixture with unit1 <= unit, never installed; SR_PORT_E_SEASON_END its unit2 >=
- * L (rule 6, read live through h): never installed, slot 4 left to the season end. */
+ * 0 none; SR_PORT_E_MISSED a career fixture with unit1 <= unit, never installed; SR_PORT_E_SLOT4_RESERVED a due one
+ * meeting a reserved window (rule 6, read live through h): never installed, slot 4 left to the exe's user. */
 int32_t sr_port_poll(sr_port *p, const sr_port_host *h, uint16_t unit, uint16_t next_unit, sr_port_fixture *f);
-/* After SR_PORT_E_MISSED / _SEASON_END: every queued career fixture with unit1 <= unit or unit2 >= L is simulated
- * (sim) and done, never installed; the exe logs `[port] refused ...` and polls again. The number simulated; SR_PORT_E_SIM / _RESULT / _WINNER. */
-int32_t sr_port_missed(sr_port *p, const sr_port_host *h, uint16_t unit);
+/* After SR_PORT_E_MISSED / _SLOT4_RESERVED: every queued career fixture that is due (unit1 <= next_unit) and either
+ * missed (unit1 <= unit) or in a reserved window is simulated (sim) and done, never installed; one not yet due stays
+ * queued (no result before its date). The exe logs `[port] refused ...` and polls again. The number simulated;
+ * SR_PORT_E_SIM / _RESULT / _WINNER. */
+int32_t sr_port_missed(sr_port *p, const sr_port_host *h, uint16_t unit, uint16_t next_unit);
 /* After a load (which has no host, so no rule 1): the loaded queue against the league WITH the host, at the first
  * advance. 0; the broken rule's code, *bad = the fixture -- a refusal and a message then, never a double booking. */
 int32_t sr_port_revalidate(const sr_port *p, const sr_port_host *h, int32_t *bad);

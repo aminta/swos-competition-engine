@@ -56,19 +56,26 @@ fixture starting in this unit?*
    `CareerGameListCommon` `[ptr+5]`). The next fixture is installed at the game's advance before its `unit1`, so the
    one before must end strictly earlier: `unit2` < that install unit (the host's `prev_unit`; the calendar skips
    units).
-6. **The season-end window is closed to the port** (probe Q6: a port fixture still in slot 4 after the last league
-   unit silently drops the Serie B play-off; remote/fprobe-send3, control fprobe-send-ctl). Let L be a club's
-   division's last league unit. If that division's season end has slot-4 users (dplay's play-offs, gplay's stages /
-   `gp_s3busy`, a supercup due after the league), every port fixture of that club must have `unit2` < L. L is per
-   club (the host's `season_end(team)`; a fixture takes the earlier of its two clubs').
-   - swcc refuses a stage that cannot meet this (through the same `sr_port_check`), with
-     `port: fixture <stage> unit2 <u> >= last league unit <L> of <division> (season-end slot-4 users: <list>)`.
-   - At run time `sr_port_poll` reads L live (a club change, a play-off known late) and returns
-     `SR_PORT_E_SEASON_END` (< 0, = `SR_PORT_E_R6`; swcc's `SWC_E_SEASON_END`): the fixture is never handed to the
-     adapter. The adapter logs `[port] refused ...`, leaves slot 4 to the season end and calls `sr_port_missed`, which
-     plays the fixture with the engine's simulation.
-   - The adapter keeps its own guard as well: no install when GP_WK + lead >= L with a season-end user still
-     pending (old or corrupt saves).
+6. **No port fixture inside a slot-4 reserved window** (MC's review, fixport-r6 b287364). The exe's own slot-4 users
+   each reserve a window for a club's division: [B, E], where B is the unit whose calendar advance builds that
+   contest and E is the unit of its last match. The users are dplay's play-offs and gp_lend at the season end, the
+   Apertura / Clausura finals (gp_s3 / gp_lend on split leagues), gplay's mid-season stages, the Coppa D, and the
+   supercups at the season start. A fixture is outside a window when it is done before B (`unit2` < B) or installed
+   after E (its install unit, the advance before `unit1`, > E: there is no slot clear, rule 5). Both clubs'
+   divisions' windows count (the host's `slot4_windows(team)`). So at the season end, with L = the unit whose advance
+   builds the play-offs (for dplay and gp_lend, the division's last league unit), every fixture has `unit2` < L.
+   Probe Q6 (12/11, remote/fprobe-send3 vs fprobe-send-ctl) shows that a fixture left pending into such a window
+   makes the game skip the play-off silently.
+   - **swcc** computes every window from the stage / pack tables (never by hand) and refuses a stage that meets one,
+     through the same `sr_port_check`: `port: fixture <stage> [<u1>, <u2>] meets slot-4 window [<B>, <E>] of <user>
+     (<division>)`.
+   - **At run time**, `sr_port_poll` reads the windows live (a club change, a window known late) and returns
+     `SR_PORT_E_SLOT4_RESERVED` (swcc's `SWC_E_SLOT4_RESERVED`, < 0; `SR_PORT_E_SEASON_END` / `_R6` are aliases) for a
+     due fixture that meets one. It is never handed to the adapter. The adapter logs the refusal (harness line
+     `[port] refused <stage> <u1>/<u2>: <user> [<B>, <E>]`), leaves slot 4 to the exe's user and calls
+     `sr_port_missed`, which plays the fixture with the engine's simulation. A fixture not yet due stays queued, so
+     no result appears before its date (views, draws); it is refused and simulated when its turn comes. A fixture is
+     never installed into a window, nor deferred into one, and a refusal is never silent.
 
 ## 3. The result record: `SwcPortResult` (16 B)
 
@@ -117,6 +124,10 @@ SwcStatus swc_port_result(SwcSeason *s, const SwcPortResult *r); /* = swc_submit
   `D6C64` / `66` / `68`; gplay.py:1309, 2307), so it never sees a port title. At a port competition's final, the
   adapter itself credits WINNERS ('WN'), the management record and the season review. A friendly (flag bit 2) is
   credited nowhere.
+- **The adapter's own guard (rule 6)**, independent of the engine, uses the same windows: no install when
+  [GP_WK + lead, unit2] meets a reserved window of the career division that is still pending. It covers an old or
+  corrupt save, and a table rebuilt mid-season. A refused install is logged with `SWC_E_SLOT4_RESERVED`'s line, and
+  slot 4 stays with the exe's user (Motore + MC, gplay.c gate).
 - Season end is unchanged: `swc_season_end` gives the next entrants. The league's own season end still runs in the
   exe, so the port adds no hook to `cseg_91428`.
 
@@ -196,7 +207,7 @@ backed by a memory read and a screenshot.
 If answer 1 or 4 is no, B needs a second virtual slot, and Fable's estimate rises by about 20 h. That decision
 comes before any code.
 
-**Answered by Motore's probe (42-fprobe 7ccf020):** Q1, Q3, Q4, Q9 yes. Q6: a port fixture in slot 4 past the last league unit drops the play-off (rule 6). Q2: slot 4 is never cleared (the fixtures
+**Answered by Motore's probe (42-fprobe 7ccf020):** Q1, Q3, Q4, Q9 yes. Q6: a port fixture pending into a slot-4 user's window drops the play-off silently (rule 6, reserved windows). Q2: slot 4 is never cleared (the fixtures
 list dereferences the pointer), the next install overwrites it (rule 5). Q10: no neutral venue in slot 4, the game
 hosts `team[0]`. The calendar skips units, hence `poll(unit, next_unit)` and rule 5 on the install unit. Q5-Q8:
 running; the FP save stays version 0, a draft.

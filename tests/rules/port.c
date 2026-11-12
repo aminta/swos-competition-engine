@@ -278,7 +278,7 @@ static void run(void)
     EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
     EQ(sr_port_poll(&P, &H, REC.unit1, REC.unit1 + 1, &f), SR_PORT_E_MISSED, "the Recopa's first unit passed uninstalled");
     nsim = ndone = 0;
-    EQ(sr_port_missed(&P, &H, REC.unit1), 1, "the missed Recopa simulated");
+    EQ(sr_port_missed(&P, &H, REC.unit1, REC.unit1 + 1), 1, "the missed Recopa simulated");
     EQ(nsim, 1, "one sim call"); EQ(P.state[0], SR_PORT_PLAYED, "played"); EQ(P.pending, 0, "never installed");
     EQ(sr_port_poll(&P, &H, REC.unit1, REC.unit1 + 1, &f), 0, "poll again: nothing");
     cases++;
@@ -359,46 +359,70 @@ static void gaps(void)
     EQ(sr_port_add(&P, &G, &b), 0, "the tie at 63");
     EQ(sr_port_poll(&P, &G, 59, 61, &f), 0, "advance 59, next 61");
     EQ(sr_port_poll(&P, &G, 63, 65, &f), SR_PORT_E_MISSED, "advance 63 with the tie never installed: MISSED (no poll at 61)");
-    EQ(sr_port_missed(&P, &G, 63), 1, "the missed tie simulated");
+    EQ(sr_port_missed(&P, &G, 63, 65), 1, "the missed tie simulated");
     cases += 3;
 }
 
-/* rule 6 (probe Q6): the season-end window closed to the port -- L per club through season_end, statically at add /
-   check and live at poll (a club change, a play-off decided late); the refused tie simulated, slot 4 left alone */
-static uint16_t Ljuv = 30, Lnap = SR_PORT_NONE;
-static uint16_t send(void *c, uint16_t team)
+/* rule 6 (probe Q6, MC's review fixport-r6): no port fixture in a slot-4 reserved window [B, E] of either club's
+   division -- statically at add / check and live at poll (a club change, a window known late); a refused due tie
+   simulated, one not yet due left queued (no result before its date), slot 4 left to the exe's user */
+static uint16_t WJ[2][2] = { { 20, 22 }, { 30, SR_PORT_NONE } }, WN[1][2];  /* Juventus: Coppa D 20-22, season end L 30 */
+static int nwn;
+static int32_t wins(void *c, uint16_t team, uint16_t (*out)[2], int32_t max)
 {
     (void)c;
-    return team == JUV ? Ljuv : team == NAP ? Lnap : SR_PORT_NONE;
+    int32_t n = 0;
+    if (team == JUV) for (; n < 2 && n < max; n++) out[n][0] = WJ[n][0], out[n][1] = WJ[n][1];
+    if (team == NAP) for (; n < nwn && n < max; n++) out[n][0] = WN[n][0], out[n][1] = WN[n][1];
+    return n;
 }
-static void season_end(void)
+static void windows(void)
 {
-    const sr_port_host E = { plays, sim, done, 0, send, 0 };
+    const sr_port_host E = { plays, sim, done, 0, wins, 0 };
     sr_port P;
-    sr_port_fixture f, late = fx(0x901, 28, 30, JUV, BOC, 2, SR_PORT_LV_AWAY_PENS, 0);
+    sr_port_fixture f, x = fx(0x901, 28, 30, JUV, BOC, 2, SR_PORT_LV_AWAY_PENS, 0);
     int32_t bad = -1;
-    nlg = nsim = ndone = 0;
-    Ljuv = 30; Lnap = SR_PORT_NONE;
+    nlg = nsim = ndone = 0; nwn = 0;
+    struct { uint16_t u1, u2; int code; const char *what; } k[] = {
+        { 28, 30, SR_PORT_E_SLOT4_RESERVED, "leg 2 at L = 30: the season end's window" },
+        { 28, 29, 0, "leg 2 at L - 1" },
+        { 19, 21, SR_PORT_E_SLOT4_RESERVED, "mid-season: leg 2 inside the Coppa D window 20-22" },
+        { 21, 23, SR_PORT_E_SLOT4_RESERVED, "mid-season: leg 1 inside it" },
+        { 17, 19, 0, "all before B = 20" },
+        { 24, 26, 0, "all after E = 22 (installed at 23)" },
+        { 23, 25, SR_PORT_E_SLOT4_RESERVED, "control: installed at 22, the window's last match" },
+        { 10, 35, SR_PORT_E_SLOT4_RESERVED, "a span over a whole window" } };
+    for (int c = 0; c < (int)(sizeof k / sizeof k[0]); c++) {
+        x.unit1 = k[c].u1; x.unit2 = k[c].u2;
+        EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &E, &bad), k[c].code, k[c].what);
+        cases++;
+    }
+    sr_port_fixture nap = fx(0x902, 33, 33, NAP, PRO, 1, SR_PORT_LV_PENS, 0), n2 = fx(0x905, 38, 38, NAP, PRO, 1, SR_PORT_LV_PENS, 0);
+    x.unit1 = 33; x.unit2 = 33; x.away = PRO; x.home = BOC; x.legs = 1; x.level = SR_PORT_LV_PENS;
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &E, &bad), 0, "two clubs with no windows: past Juventus' L");
+    x.home = JUV;
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &E, &bad), SR_PORT_E_SLOT4_RESERVED, "either club's windows: Juventus' L");
+    x.home = BOC; x.away = JUV;
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &E, &bad), SR_PORT_E_SLOT4_RESERVED, "the away club's windows too");
     sr_port_init(&P, JUV, 0, SR_PORT_NONE, 1);
-    EQ(sr_port_add(&P, &E, &late), SR_PORT_E_SEASON_END, "Juventus' leg 2 at L = 30: the play-offs' window");
-    EQ(sr_port_check(&late, 1, 0, SR_PORT_NONE, &E, &bad), SR_PORT_E_SEASON_END, "sr_port_check, the same (swcc)");
-    late.unit2 = 29;
-    EQ(sr_port_add(&P, &E, &late), 0, "leg 2 at 29 < L");
-    sr_port_fixture nap = fx(0x902, 33, 33, NAP, PRO, 1, SR_PORT_LV_PENS, 0);
-    EQ(sr_port_add(&P, &E, &nap), 0, "Napoli's tie at 33: no season-end slot-4 users in its division");
-    nap.home = JUV; nap.match_id = 0x903; nap.unit1 = nap.unit2 = 40;
-    EQ(sr_port_check(&nap, 1, 0, SR_PORT_NONE, &E, &bad), SR_PORT_E_SEASON_END, "L per club: Juventus' L for any tie of theirs");
+    EQ(sr_port_add(&P, &E, &nap), 0, "Napoli's tie at 33: no window in its division");
+    EQ(sr_port_add(&P, &E, &n2), 0, "Napoli's tie at 38");
     EQ(sr_port_club_change(&P, &E, NAP), 0, "the manager goes to Napoli");
-    Lnap = 33;                                                      /* Napoli's division: a play-off after all */
-    EQ(sr_port_poll(&P, &E, 32, 33, &f), SR_PORT_E_SEASON_END, "poll: Napoli's tie at 33 >= L, refused live");
-    EQ(P.pending, 0, "never installed: slot 4 left to the season end"); EQ(P.state[1], SR_PORT_QUEUED, "still queued");
-    EQ(sr_port_missed(&P, &E, 32), 1, "the refused tie simulated"); EQ(P.state[1], SR_PORT_PLAYED, "played by the sim");
-    EQ(sr_port_poll(&P, &E, 32, 33, &f), 0, "poll again: nothing");
-    sr_port_init(&P, JUV, 0, 30, 1);                                /* no season_end callback: s4first is L */
-    EQ(sr_port_add(&P, &H, &late), 0, "s4first 30, leg 2 at 29");
-    late.match_id = 0x904; late.home = NAP; late.unit1 = 31; late.unit2 = 31; late.legs = 1; late.level = SR_PORT_LV_PENS;
-    EQ(sr_port_add(&P, &H, &late), SR_PORT_E_SEASON_END, "s4first 30, a tie at 31");
-    cases += 3;
+    nwn = 1; WN[0][0] = 33; WN[0][1] = SR_PORT_NONE;                /* Napoli's division: a play-off after all */
+    EQ(sr_port_poll(&P, &E, 32, 33, &f), SR_PORT_E_SLOT4_RESERVED, "poll: the tie at 33 meets the window, refused live");
+    EQ(P.pending, 0, "never installed: slot 4 left to the play-off"); EQ(P.state[0], SR_PORT_QUEUED, "still queued");
+    EQ(sr_port_missed(&P, &E, 32, 33), 1, "the due tie simulated");
+    EQ(P.state[0], SR_PORT_PLAYED, "played by the sim"); EQ(P.state[1], SR_PORT_QUEUED, "the tie at 38 not yet due: queued");
+    EQ(sr_port_poll(&P, &E, 32, 33, &f), 0, "poll again: nothing due");
+    EQ(sr_port_poll(&P, &E, 37, 38, &f), SR_PORT_E_SLOT4_RESERVED, "the tie at 38, due now: refused");
+    EQ(sr_port_missed(&P, &E, 37, 38), 1, "then simulated on its date"); EQ(P.pending, 0, "slot 4 untouched");
+    sr_port_init(&P, JUV, 0, 30, 1);                                /* no slot4_windows: one window [s4first, NONE] */
+    x = fx(0x904, 28, 29, JUV, BOC, 2, SR_PORT_LV_AWAY_PENS, 0);
+    EQ(sr_port_add(&P, &H, &x), 0, "s4first 30, leg 2 at 29");
+    x = fx(0x906, 31, 31, NAP, PRO, 1, SR_PORT_LV_PENS, 0);
+    EQ(sr_port_add(&P, &H, &x), SR_PORT_E_SLOT4_RESERVED, "s4first 30, a tie at 31");
+    EQ(SR_PORT_E_SEASON_END, SR_PORT_E_SLOT4_RESERVED, "the season-end alias"); EQ(SR_PORT_E_R6, SR_PORT_E_SLOT4_RESERVED, "R6");
+    cases += 4;
 }
 
 int main(void)
@@ -410,9 +434,9 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change(); gaps(); season_end();
+    q_b(); rules(); winners(); run(); club_change(); gaps(); windows();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
-           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 live, "
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }
