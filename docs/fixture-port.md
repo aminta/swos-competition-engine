@@ -108,10 +108,10 @@ SwcStatus swc_port_result(SwcSeason *s, const SwcPortResult *r); /* = swc_submit
 
 ## 5. The save block (option E)
 
-**Size (the exe budgets it):** `SR_PORT_MAX` = 32 fixtures a season (the real consumers need ~25: supercups,
-Coppa D, deciders, 4 friendlies, Recopa / IC); `sizeof(sr_port)` = `SR_PORT_SIZE` = **1584 B**, asserted at compile
+**Size (the exe budgets it):** `SR_PORT_MAX` = 48 fixtures a season (headroom: the real consumers need ~25: supercups,
+Coppa D, deciders, 4 friendlies, Recopa / IC); `sizeof(sr_port)` = `SR_PORT_SIZE` = **2368 B**, asserted at compile
 time in swosrules.h. It does not fit gplay's .bss (the 1-bank case has 0x126 B of headroom, backlog-42): it goes in
-an obj4 data block or a page of its own. The FP section is at most 20 + 32 x 49 = 1588 B (sr_port_save_size).
+an obj4 data block or a page of its own. The FP section is at most 20 + 48 x 49 = 2372 B (sr_port_save_size).
 
 There is one SWC1 block, the existing grow-able `'EN'` item (swe.c). Its 20-B header already has the version, world,
 spec hash, season, flags and seed. The port adds:

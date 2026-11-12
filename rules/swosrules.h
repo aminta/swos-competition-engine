@@ -954,9 +954,9 @@ int32_t sr_kns_dpre(const uint8_t *blk, int32_t len, uint8_t stamp, const uint16
  * calendar advance whether the career club plays one, installs it in slot 4 (ko_one), plays it and submits the
  * result; every other fixture is simulated through the host. No allocation, no globals (the caller's sr_port). ----
  * A team word is the game's: file | ordinal << 8 (gplay.c GP_MGR / ko_one). Units: the career calendar's (GP_WK). */
-#define SR_PORT_MAX    32           /* fixtures a season, all port competitions (~25 real: supercups, Coppa D,
-                                       deciders, 4 friendlies, Recopa / IC) */
-#define SR_PORT_SIZE   1584         /* sizeof(sr_port), asserted below: the exe budgets it (obj4 block / own page,
+#define SR_PORT_MAX    48           /* fixtures a season, all port competitions (~25 real: supercups, Coppa D,
+                                       deciders, 4 friendlies, Recopa / IC; the rest headroom, MC 12/11) */
+#define SR_PORT_SIZE   2368         /* sizeof(sr_port), asserted below: the exe budgets it (obj4 block / own page,
                                        never gplay's .bss) */
 #define SR_PORT_NONE   0xFFFF       /* no club, no unit */
 #define SR_PORT_CLEAR  1            /* units a club's fixtures keep apart (rule 5: slot 4 cleared in between) */
