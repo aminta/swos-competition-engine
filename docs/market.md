@@ -271,6 +271,13 @@ On the i486, World 2026-27 season 19, every division driven (30,444 matches, 134
 A leg in one call is ~0.27 s / ~0.54 s, so the driver needs no place in the season end's slices: the
 host runs each leg on the first game day after its window (in steps of 4096 matches, or whole).
 
+The host contract for `played` (MC 12/11): it is not in the save, so on load the host recomputes it
+from the career with the same rule as when the season started: `played[g] = 1` exactly for the
+divisions the game plays itself this season (the career country's), 0 for every other. The sidecar
+stores the FNV-1a of the `played` bytes next to `SmLeague`; when a loaded `SmLeague` has a leg open
+or played (phase 1, or `done` != 0) and the recomputed `played` hashes differently, the host takes
+the fallback (the market off until the season end), never a mixed season.
+
 ### The human's moves
 
 In the game the human can buy or sell between two steps, so the window takes them as they come:
@@ -304,7 +311,10 @@ over 30, no fillers), and at the season end its players do not age, retire or re
 end, and it gets no youngsters and no money (the game keeps the career's balance). Its squad
 changes only through `sm_note_move`; offers for its players come later from the game's offers
 screen. The levels' statistics (the caps, the squad-value medians, the drift) still count its
-squad as it is.
+squad as it is, so the host keeps that squad current (MC 12/11): before `sm_season_end_begin` and
+before each `sm_window_begin` it copies the human squad from the game's records into `SmWorld`
+(club, q16, born, flags; `lst_np = 0` when a level changed). Whether the human's players also age
+and retire in the engine is Davide's open question (the exe itself has no player ages).
 
 Money bounds (i32): a price is at most 41,699 (value 24,207 x unlisted 1.5 x foreign 1.15); a
 cash goes below 0 only by such refunds, one per human move, so the i32 range holds by orders of
