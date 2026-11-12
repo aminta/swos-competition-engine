@@ -959,7 +959,6 @@ int32_t sr_kns_dpre(const uint8_t *blk, int32_t len, uint8_t stamp, const uint16
 #define SR_PORT_SIZE   2368         /* sizeof(sr_port), asserted below: the exe budgets it (obj4 block / own page,
                                        never gplay's .bss) */
 #define SR_PORT_NONE   0xFFFF       /* no club, no unit */
-#define SR_PORT_CLEAR  1            /* units a club's fixtures keep apart (rule 5: slot 4 cleared in between) */
 #define SR_PORT_VERSION 0           /* the FP section: 0 = draft (a release build must not read it) */
 #define SR_PORT_TEAM(file, ord) ((uint16_t)((file) | (ord) << 8))   /* a team word: the registry file | ordinal << 8 */
 /* level: what settles a tie still level -- only the slot-4 contest byte's (the Mod's gplay.c LV_* values, checked by
@@ -985,6 +984,10 @@ typedef struct {
     int32_t  (*league_plays)(void *ctx, uint16_t team, uint16_t unit);  /* rule 1: 1 = a league match that unit */
     int32_t  (*sim)(void *ctx, const sr_port_fixture *f, sr_port_result *r);   /* a non-career fixture: 0 ok */
     void     (*done)(void *ctx, const sr_port_fixture *f, const sr_port_result *r);  /* the producer's outcome */
+    int32_t  (*prev_unit)(void *ctx, uint16_t unit);    /* the game's advance before unit (its calendar skips units:
+                                       56 57 58 59 61 63 ...), -1 none; NULL: every unit (unit - 1). Rule 5: a club's
+                                       next fixture is installed there, so the one before must end strictly earlier
+                                       (no slot clear: the next install overwrites slot 4, probe Q2 / Q3) */
     void     *ctx;
 } sr_port_host;
 typedef struct {
@@ -1010,9 +1013,10 @@ int32_t sr_port_add(sr_port *p, const sr_port_host *h, const sr_port_fixture *f)
 /* The calendar advance to unit: every queued fixture without the career club whose unit2 <= unit simulated (sim),
  * checked as a result and passed to done. The number played; SR_PORT_E_SIM / _RESULT / _WINNER. */
 int32_t sr_port_advance(sr_port *p, const sr_port_host *h, uint16_t unit);
-/* The career club's next fixture (unit1 <= unit + 1, the lookahead): 1 and *f (installed, pending; asked again: the
- * same one until its result); 0 none; SR_PORT_E_MISSED a career fixture whose first unit has passed uninstalled. */
-int32_t sr_port_poll(sr_port *p, uint16_t unit, sr_port_fixture *f);
+/* At the advance to unit, the game's next advance being next_unit (its calendar skips units): the career club's next
+ * fixture if due (unit1 <= next_unit): 1 and *f (installed, pending; asked again: the same one until its result);
+ * 0 none; SR_PORT_E_MISSED a career fixture with unit1 <= unit, never installed. */
+int32_t sr_port_poll(sr_port *p, uint16_t unit, uint16_t next_unit, sr_port_fixture *f);
 /* After SR_PORT_E_MISSED: every queued career fixture whose unit1 <= unit is simulated (sim) and done, never
  * installed into the past; the exe logs it and polls again. The number simulated; SR_PORT_E_SIM / _RESULT / _WINNER. */
 int32_t sr_port_missed(sr_port *p, const sr_port_host *h, uint16_t unit);

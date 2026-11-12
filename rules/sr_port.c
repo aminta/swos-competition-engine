@@ -27,6 +27,12 @@ static int shares(const sr_port_fixture *a, const sr_port_fixture *b)
     return a->home == b->home || a->home == b->away || a->away == b->home || a->away == b->away;
 }
 
+/* the unit a fixture starting at u is installed in: the game's advance before u */
+static int32_t inst(const sr_port_host *h, uint16_t u)
+{
+    return h && h->prev_unit ? h->prev_unit(h->ctx, u) : (int32_t)u - 1;
+}
+
 /* the rules over f[0 .. n), rule 2 only for f[from ..) (the fixtures not yet played) */
 static int32_t check(const sr_port_fixture *f, int32_t n, int32_t from, uint16_t unit, uint16_t s4first,
                      const sr_port_host *h, int32_t *bad)
@@ -47,8 +53,9 @@ static int32_t check(const sr_port_fixture *f, int32_t n, int32_t from, uint16_t
         for (int32_t j = 0; !e && j < i; j++) {
             const sr_port_fixture *y = &f[j];
             if (y->match_id == x->match_id) e = SR_PORT_E_ID;
-            else if (shares(x, y) && !(x->unit1 > y->unit2 + SR_PORT_CLEAR || y->unit1 > x->unit2 + SR_PORT_CLEAR))
-                e = SR_PORT_E_R5;           /* (any club's, not only the career club's: a job change keeps it true) */
+            else if (shares(x, y) && !(y->unit2 < inst(h, x->unit1) || x->unit2 < inst(h, y->unit1)))
+                e = SR_PORT_E_R5;           /* (the later one is installed over slot 4 at the advance before it: the
+                                               earlier ends strictly before that; any club's, a job change keeps it) */
         }
         if (!e && h && h->league_plays)
             for (int32_t s = 0; s < 2 && !e; s++)
@@ -145,7 +152,7 @@ int32_t sr_port_advance(sr_port *p, const sr_port_host *h, uint16_t unit)
     return played;
 }
 
-int32_t sr_port_poll(sr_port *p, uint16_t unit, sr_port_fixture *f)
+int32_t sr_port_poll(sr_port *p, uint16_t unit, uint16_t next_unit, sr_port_fixture *f)
 {
     int32_t best = -1;
     if (!p || !f) return SR_PORT_E_ARGS;
@@ -153,7 +160,7 @@ int32_t sr_port_poll(sr_port *p, uint16_t unit, sr_port_fixture *f)
         if (p->pending && p->f[i].match_id == p->pending && p->state[i] == SR_PORT_INSTALLED) { *f = p->f[i]; return 1; }
     for (int32_t i = 0; i < p->n; i++)
         if (p->state[i] == SR_PORT_QUEUED && career_in(p, i) && (best < 0 || p->f[i].unit1 < p->f[best].unit1)) best = i;
-    if (best < 0 || p->f[best].unit1 > unit + 1) return 0;
+    if (best < 0 || p->f[best].unit1 > next_unit) return 0;
     if (p->f[best].unit1 <= unit) return SR_PORT_E_MISSED;
     p->state[best] = SR_PORT_INSTALLED;
     p->pending = p->f[best].match_id;

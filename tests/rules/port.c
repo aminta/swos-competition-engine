@@ -43,7 +43,7 @@ static void done(void *c, const sr_port_fixture *f, const sr_port_result *r)
     if (ndone < SR_PORT_MAX) done_id[ndone] = f->match_id;
     ndone++;
 }
-static const sr_port_host H = { plays, sim, done, 0 };
+static const sr_port_host H = { plays, sim, done, 0, 0 };   /* (prev_unit NULL: every unit an advance) */
 
 static sr_port_fixture fx(uint32_t id, uint16_t u1, uint16_t u2, uint16_t h, uint16_t a, int legs, int lv, int neutral)
 {
@@ -88,13 +88,14 @@ static void q_b(void)
     sr_port_fixture all[3] = { SUP, REC, CPD };
     EQ(sr_port_check(all, 3, 0, S4, &H, &bad), SR_PORT_E_R5, "sr_port_check, the same table");
     EQ(bad, 2, "rule 5's fixture");
-    /* the controls: rule 5's boundary -- unit2 + CLEAR is still too close, unit2 + CLEAR + 1 is not */
-    all[2].unit1 = all[2].unit2 = (uint16_t)(REC.unit2 + SR_PORT_CLEAR);
+    /* the controls: rule 5's boundary on a calendar of every unit -- installed at unit2 + 1 (the tie at unit2 + 1,
+       its install unit unit2 itself) refused, at unit2 + 2 accepted */
+    all[2].unit1 = all[2].unit2 = (uint16_t)(REC.unit2 + 1);
     EQ(sr_port_check(all, 3, 0, S4, &H, &bad), SR_PORT_E_R5, "control: the tie one unit after the Recopa");
-    all[2].unit1 = all[2].unit2 = (uint16_t)(REC.unit2 + SR_PORT_CLEAR + 1);
-    EQ(sr_port_check(all, 3, 0, S4, &H, &bad), 0, "control: the tie past the clear unit accepted");
-    all[2].unit1 = all[2].unit2 = (uint16_t)(REC.unit1 - SR_PORT_CLEAR - 1);
-    EQ(sr_port_check(all, 3, 0, S4, &H, &bad), 0, "control: the tie before the Recopa, clear unit kept");
+    all[2].unit1 = all[2].unit2 = (uint16_t)(REC.unit2 + 2);
+    EQ(sr_port_check(all, 3, 0, S4, &H, &bad), 0, "control: the tie installed after the Recopa ends");
+    all[2].unit1 = all[2].unit2 = (uint16_t)(REC.unit1 - 2);
+    EQ(sr_port_check(all, 3, 0, S4, &H, &bad), 0, "control: the tie ends before the Recopa's install unit");
     all[2].home = INT;      /* another club's tie inside the span: no shared club, no rule 5 -- but Inter's */
     all[2].unit1 = all[2].unit2 = SUP.unit1 + 1;                    /* Supercoppa is one unit before it */
     EQ(sr_port_check(all, 3, 0, S4, &H, &bad), SR_PORT_E_R5, "rule 5 holds for every club, not only the career's");
@@ -240,16 +241,16 @@ static void run(void)
     EQ(sr_port_add(&P, &H, &SUP), 0, "Supercoppa");
     EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
     round_trip(&P, "save: all queued");
-    EQ(sr_port_poll(&P, 1, &f), 0, "unit 1: nothing for the career club");
+    EQ(sr_port_poll(&P, 1, 1 + 1, &f), 0, "unit 1: nothing for the career club");
     EQ(sr_port_advance(&P, &H, 1), 0, "unit 1: the Supercoppa not yet");
     EQ(sr_port_advance(&P, &H, 2), 1, "unit 2: the Supercoppa simulated");
     EQ(nsim, 1, "one sim call"); EQ(ndone, 1, "its outcome to the producer");
     EQ(P.state[0], SR_PORT_PLAYED, "the Supercoppa played"); EQ(P.r[0].winner, 0, "Inter (2-1)");
     EQ(sr_port_advance(&P, &H, 3), 0, "the career club's tie never simulated by advance");
-    EQ(sr_port_poll(&P, 4, &f), 0, "unit 4: the Recopa two units off");
-    EQ(sr_port_poll(&P, 5, &f), 1, "unit 5: the Recopa, one unit ahead");
+    EQ(sr_port_poll(&P, 4, 4 + 1, &f), 0, "unit 4: the Recopa two units off");
+    EQ(sr_port_poll(&P, 5, 5 + 1, &f), 1, "unit 5: the Recopa, one unit ahead");
     EQ(f.match_id, REC.match_id, "the Recopa installed"); EQ(P.pending, REC.match_id, "pending");
-    EQ(sr_port_poll(&P, 6, &f), 1, "asked again: the same"); EQ(f.match_id, REC.match_id, "the same fixture");
+    EQ(sr_port_poll(&P, 6, 6 + 1, &f), 1, "asked again: the same"); EQ(f.match_id, REC.match_id, "the same fixture");
     round_trip(&P, "save: the Recopa installed");
     r = res(0x9999, 1, 0, 1, 1, NG, NG, NG, NG, 0);
     EQ(sr_port_result_in(&P, &H, &r), SR_PORT_E_PENDING, "another match's result");
@@ -262,7 +263,7 @@ static void run(void)
     EQ(sr_port_result_in(&P, &H, &r), 0, "the Recopa's result in");
     EQ(P.pending, 0, "nothing pending"); EQ(ndone, 2, "its outcome to the producer");
     EQ(sr_port_result_in(&P, &H, &r), SR_PORT_E_PENDING, "the same result twice");
-    EQ(sr_port_poll(&P, 10, &f), 0, "the career club's season done");
+    EQ(sr_port_poll(&P, 10, 10 + 1, &f), 0, "the career club's season done");
     round_trip(&P, "save: all played");
     /* the control: a stored winner flipped in the saved section */
     static uint8_t buf[4096];
@@ -275,11 +276,11 @@ static void run(void)
     /* MISSED: the exe never polled before the Recopa's first unit */
     sr_port_init(&P, JUV, 0, S4, 1);
     EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
-    EQ(sr_port_poll(&P, REC.unit1, &f), SR_PORT_E_MISSED, "the Recopa's first unit passed uninstalled");
+    EQ(sr_port_poll(&P, REC.unit1, REC.unit1 + 1, &f), SR_PORT_E_MISSED, "the Recopa's first unit passed uninstalled");
     nsim = ndone = 0;
     EQ(sr_port_missed(&P, &H, REC.unit1), 1, "the missed Recopa simulated");
     EQ(nsim, 1, "one sim call"); EQ(P.state[0], SR_PORT_PLAYED, "played"); EQ(P.pending, 0, "never installed");
-    EQ(sr_port_poll(&P, REC.unit1, &f), 0, "poll again: nothing");
+    EQ(sr_port_poll(&P, REC.unit1, REC.unit1 + 1, &f), 0, "poll again: nothing");
     cases++;
 
     /* a load has no rule 1: revalidate with the host at the first advance */
@@ -302,24 +303,64 @@ static void club_change(void)
     sr_port P;
     sr_port_fixture f, g = fx(0x401, 12, 12, NAP, BOC, 1, SR_PORT_LV_ET_PENS, 0);
     nlg = nsim = ndone = 0;
-    g.unit1 = g.unit2 = REC.unit2 + SR_PORT_CLEAR + 1;              /* Napoli's next tie, after Boca's Recopa */
+    g.unit1 = g.unit2 = REC.unit2 + 2;              /* Napoli's next tie, after Boca's Recopa */
     sr_port_init(&P, JUV, 0, S4, 1);
     EQ(sr_port_add(&P, &H, &REC), 0, "Recopa");
     EQ(sr_port_add(&P, &H, &g), 0, "Napoli - Boca");
-    EQ(sr_port_poll(&P, 5, &f), 1, "the Recopa installed");
+    EQ(sr_port_poll(&P, 5, 5 + 1, &f), 1, "the Recopa installed");
     EQ(sr_port_advance(&P, &H, 7), 0, "leg 1 played in slot 4, unit 7: nothing else due");
     EQ(sr_port_club_change(&P, &H, NAP), 0, "between the legs Juventus' manager goes to Napoli");
     EQ(nsim, 1, "the pending Recopa simulated"); EQ(ndone, 1, "and its outcome given");
     EQ(P.state[0], SR_PORT_PLAYED, "the Recopa played"); EQ(P.pending, 0, "slot 4 free");
     EQ(P.career, NAP, "the new career club");
     EQ(sr_port_advance(&P, &H, 11), 0, "Napoli's tie is the career club's now: not simulated");
-    EQ(sr_port_poll(&P, 10, &f), 1, "Napoli's tie next"); EQ(f.match_id, g.match_id, "Napoli - Boca");
+    EQ(sr_port_poll(&P, 10, 10 + 1, &f), 1, "Napoli's tie next"); EQ(f.match_id, g.match_id, "Napoli - Boca");
     EQ(sr_port_club_change(&P, &H, JUV), 0, "back to Juventus with Napoli's tie pending");
     EQ(sr_port_advance(&P, &H, 12), 0, "the pending tie simulated by the change, not again");
     EQ(nsim, 2, "two sim calls in all"); EQ(ndone, 2, "two outcomes");
     EQ(sr_port_club_change(&P, &H, NAP), 0, "a change with nothing pending");
     EQ(nsim, 2, "no sim call");
     cases++;
+}
+
+/* the game's calendar skips units (probe 42-fprobe): poll(unit, next_unit), MISSED only at unit1 <= unit, rule 5 on
+   the install unit = the advance before unit1 */
+static const uint16_t CAL[] = { 56, 57, 58, 59, 61, 63, 65, 68, 70, 72 };
+#define NCAL ((int)(sizeof CAL / sizeof CAL[0]))
+static int32_t prevu(void *c, uint16_t u)
+{
+    (void)c;
+    for (int i = 1; i < NCAL; i++) if (CAL[i] == u) return CAL[i - 1];
+    return -1;
+}
+static void gaps(void)
+{
+    const sr_port_host G = { plays, sim, done, prevu, 0 };
+    sr_port P;
+    sr_port_fixture f, a = fx(0x801, 57, 59, JUV, BOC, 2, SR_PORT_LV_AWAY_PENS, 0), b = fx(0x802, 61, 61, JUV, PRO, 1, SR_PORT_LV_PENS, 0);
+    int32_t bad = -1;
+    nlg = nsim = ndone = 0;
+    sr_port_fixture t[2] = { a, b };
+    EQ(sr_port_check(t, 2, 56, S4 + 100, &G, &bad), SR_PORT_E_R5, "gaps: a tie at 61 installed at 59, the Recopa's leg 2");
+    EQ(sr_port_check(t, 2, 56, S4 + 100, &H, &bad), 0, "control: the same table on a calendar of every unit (install 60)");
+    t[1].unit1 = t[1].unit2 = 63;
+    EQ(sr_port_check(t, 2, 56, S4 + 100, &G, &bad), 0, "gaps: the tie at 63, installed at 61 > 59");
+    t[1].unit1 = t[1].unit2 = 56;
+    EQ(sr_port_check(t, 2, 55, S4 + 100, &G, &bad), SR_PORT_E_R5, "gaps: the first calendar unit has no advance before it");
+    sr_port_init(&P, JUV, 56, S4 + 100, 1);
+    b.unit1 = b.unit2 = 63;
+    EQ(sr_port_add(&P, &G, &a), 0, "Recopa 57 / 59"); EQ(sr_port_add(&P, &G, &b), 0, "the tie at 63");
+    EQ(sr_port_poll(&P, 56, 57, &f), 1, "advance 56, next 57: the Recopa due"); EQ(f.match_id, a.match_id, "Recopa");
+    sr_port_result r = res(a.match_id, 1, 0, 0, 0, NG, NG, NG, NG, 0);
+    EQ(sr_port_result_in(&P, &G, &r), 0, "the Recopa played");
+    EQ(sr_port_poll(&P, 59, 61, &f), 0, "advance 59, next 61: the tie at 63 not yet");
+    EQ(sr_port_poll(&P, 61, 63, &f), 1, "advance 61, next 63 (62 skipped): the tie installed"); EQ(f.match_id, b.match_id, "the tie");
+    sr_port_init(&P, JUV, 56, S4 + 100, 1);
+    EQ(sr_port_add(&P, &G, &b), 0, "the tie at 63");
+    EQ(sr_port_poll(&P, 59, 61, &f), 0, "advance 59, next 61");
+    EQ(sr_port_poll(&P, 63, 65, &f), SR_PORT_E_MISSED, "advance 63 with the tie never installed: MISSED (no poll at 61)");
+    EQ(sr_port_missed(&P, &G, 63), 1, "the missed tie simulated");
+    cases += 3;
 }
 
 int main(void)
@@ -331,9 +372,9 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change();
+    q_b(); rules(); winners(); run(); club_change(); gaps();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
-           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, FP "
-           "save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, "
+           "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }
