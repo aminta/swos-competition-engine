@@ -399,17 +399,31 @@ extern const SmAbi sm_abi;             /* (sm_abi.c, i486 blob builds only) */
    (60,680 players shipped, np max 69,498 over 20 seasons + the youth room; 2,226 clubs); sm_init refuses a world
    past them with SM_E_NOMEM (the exe's "market off" path), so no career ever runs past the budget. */
 #define SM_MEM_BUDGET   2516582u            /* 2.4 MiB */
-#define SM_BLOB_MAX     (48u * 1024u)       /* image + .bss (mkmarketbin.py refuses more; 41 KB measured 13/11) */
+#define SM_BLOB_MAX     (48u * 1024u)       /* image + .bss (mkmarketbin.py refuses more; 47,748 B at ABI 4). The most
+                                               the table allows: SM_MEM_BUDGET - (SM_MEM_SUM - SM_BLOB_MAX) - the
+                                               host's need (MC 13/11: raised when C6 lands, not before) */
 #define SM_CAP_MAX      76800u              /* player records, generated ones included (16 B + 4 B kept lists) */
 #define SM_NP_INIT_MAX  (SM_CAP_MAX - 8192u) /* sm_init: shipped records at most (the rest: youth / fillers) */
 #define SM_NC_MAX       2304u               /* clubs (160 B) */
-#define SM_ARENA_MAX    (320u * 1024u)      /* the arena (peak 287 KB measured) */
+#define SM_NKEYS_MAX    256u                /* level keys (World 2026-27: 121) */
+#define SM_ARENA_MAX    (296u * 1024u)      /* the arena: the worst case measured 288,320 B (World 2026-27, 20 seasons,
+                                               either profile, one-call windows: season 1; in slices 283,384; the
+                                               league driver adds nothing) - KEPT role lists only: plain (no w->lst)
+                                               rebuilds them here, ~590 KB, never in the exe (MC 13/11: 320 -> 296) */
 #define SM_MOVES_MAX    13440u              /* the moves buffer, entries (the largest step: ~13k moves) */
-#define SM_SIDE_MAX     (6u * 1024u)        /* SmWin / SmSeasonEnd / SmLeague arrays */
-#define SM_MEM_SUM      (SM_BLOB_MAX + 20u * SM_CAP_MAX + 160u * SM_NC_MAX + SM_ARENA_MAX + 16u * SM_MOVES_MAX \
-                         + SM_SIDE_MAX)
-#define SM_MEM_HOST     (SM_MEM_BUDGET - SM_MEM_SUM)   /* the rest: the host's own (its context, read window, the
-                                                          snapshot's country / division / level arrays) */
-typedef char sm_assert_budget[SM_MEM_SUM <= SM_MEM_BUDGET ? 1 : -1];
+#define SM_SIDE_MAX     (12u * SM_NC_MAX + 8u * SM_NKEYS_MAX)   /* the host's SmWin order (2 nc) + cap (4 nkeys),
+                                               SmSeasonEnd smed (4 nkeys), SmLeague row (8 nc) + str (2 nc): 29,696 B
+                                               (MC 13/11: it was 6 KB, 21.5 KB short for World 2026-27) */
+#define SM_PLAYERS_MEM  (20u * SM_CAP_MAX)  /* SmPlayer 16 B + the kept role lists 4 B */
+#define SM_CLUBS_MEM    (160u * SM_NC_MAX)
+#define SM_MOVES_MEM    (16u * SM_MOVES_MAX)
+#define SM_MEM_SUM      (SM_BLOB_MAX + SM_PLAYERS_MEM + SM_CLUBS_MEM + SM_ARENA_MAX + SM_MOVES_MEM + SM_SIDE_MAX)
+#define SM_HOST_MIN     12288u              /* the host's own part at least (the Mod's mkthook.c: its context, the read
+                                               window, the snapshot's country / division / level arrays; it asserts
+                                               its measured need <= SM_MEM_HOST) */
+#define SM_MEM_HOST     (SM_MEM_BUDGET - SM_MEM_SUM)   /* the rest: the host's own */
+/* the table holds together (MC 13/11): no entry grows without another shrinking or the budget rising */
+typedef char sm_assert_budget[SM_MEM_SUM + SM_HOST_MIN <= SM_MEM_BUDGET ? 1 : -1];
+typedef char sm_assert_parts[SM_MEM_SUM == 49152u + 1536000u + 368640u + 303104u + 215040u + 29696u ? 1 : -1];
 
 #endif

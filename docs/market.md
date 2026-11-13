@@ -97,8 +97,8 @@ over 20 seasons, seed 1, with the role lists kept and the host compacting after 
 
 | profile | moves | ids made | np, max | arena peak | summer window, max (Apple M1, -O2) | 20 seasons |
 |---|---|---|---|---|---|---|
-| calm | 299,286 | 140,942 | 68,748 | 287 KB | 54-61 ms | 1.5 s |
-| realistic | 512,427 | 146,431 | 69,498 | 287 KB | 96-131 ms | 2.5 s |
+| calm | 299,286 | 140,942 | 68,748 | 288,320 B | 54-61 ms | 1.5 s |
+| realistic | 512,427 | 146,431 | 69,498 | 288,320 B | 96-131 ms | 2.5 s |
 
 **The host's cap rule.** `sm_room(w, call)` is the most free records (`cap - np`) the next call
 may need: a window, the squads' shortfalls at its start (role minima, then 16 players; trades never
@@ -113,6 +113,35 @@ lists), instead of 2.9 MB without it.
 (`SM_RUN_FULLTEST=1`) and must return `SM_E_FULL` with both hashes, `np`, `next_pid`, the lists,
 the season, the moves and the arena unchanged; and no call may make more records than `sm_room`
 said.
+
+**The exe's memory table** (`swosmarket.h`, MC 13/11). The market lives in one DPMI block of
+`SM_MEM_BUDGET` = 2,516,582 B, split into named parts that static asserts hold together (no part
+grows without another shrinking or the budget rising):
+
+| part | bytes | what |
+|---|---|---|
+| `SM_BLOB_MAX` | 49,152 | MARKET.BIN's image + .bss (47,840 B at ABI 4) |
+| `SM_PLAYERS_MEM` | 1,536,000 | `SmPlayer` 16 B + its kept role list entry 4 B, `SM_CAP_MAX` records |
+| `SM_CLUBS_MEM` | 368,640 | `SmClub` 160 B x `SM_NC_MAX` |
+| `SM_ARENA_MAX` | 303,104 (296 KB) | the arena: the worst case 288,320 B, see below |
+| `SM_MOVES_MEM` | 215,040 | `SmMove` 16 B x `SM_MOVES_MAX` |
+| `SM_SIDE_MAX` | 29,696 | 12 nc + 8 K: the window's order + caps, the season end's medians, the league driver's rows |
+| `SM_MEM_HOST` | 14,950 | the rest, the host's own (at least `SM_HOST_MIN` = 12,288; the Mod's need today 10,512) |
+
+`sm_init` refuses (`SM_E_NOMEM`, nothing taken from the arena) a world past the table:
+`np > SM_NP_INIT_MAX`, `nc > SM_NC_MAX`, `nkeys > SM_NKEYS_MAX` (256; World 2026-27 has 121); every
+sm_run checks the three refusals before its own `sm_init`. The arena's worst case: World 2026-27, seed 1,
+20 seasons, either profile, one-call windows, **288,320 B in season 1's winter window** (later
+seasons stay below: the run is exact in 20 seasons with exactly that arena); in slices 283,384 B; the
+league driver adds nothing; 14,784 B to spare. Only with the role lists kept: without them
+(`SM_RUN_PLAIN`) every window rebuilds them in the arena, ~590 KB, never the exe's mode.
+
+**Out of arena.** Every allocation is checked: a call that runs out returns `SM_E_NOMEM` and the
+host turns the market off for the season and restarts it after (the same path as a refused
+NAME.MKT). `tests/market/arena.sh` (in `make market-check`) runs sm_run with an arena
+(`SM_RUN_ARENA=N`) of 16, 64, 4096 B, 1/4, 1/2, 3/4 of the run's own peak and the peak - 1, one call,
+in slices and with the league driver, under ASan / UBSan: each stops with `SM_E_NOMEM` (exit 3), no
+sanitizer report; with the peak itself the trace and the moves are a free arena's.
 
 The stack: `find` holds 160 candidates and two sets of ties (about 4.5 KB); everything else stays
 under 1 KB.

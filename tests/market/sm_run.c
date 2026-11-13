@@ -69,8 +69,14 @@ static void moves(FILE *f, const SmMoves *m)
     }
 }
 
+static uint32_t arena_cap;                    /* SM_RUN_ARENA=N: an arena of N bytes (the arena-exhaustion test) */
+
 static void check(int e, const char *what)
 {
+    if (e == SM_E_NOMEM && arena_cap) {         /* the exe's path: the market off for the season, restarted after */
+        fprintf(stderr, "sm_run: %s: SM_E_NOMEM, the arena (%u B) full: the market off\n", what, arena_cap);
+        exit(3);
+    }
     if (e) { fprintf(stderr, "sm_run: %s failed: %d\n", what, e); exit(1); }
 }
 
@@ -882,8 +888,9 @@ int main(int argc, char **argv)
         }
     }
 
-    a.size = 64u << 20;
-    a.base = malloc(a.size);
+    arena_cap = getenv("SM_RUN_ARENA") ? (uint32_t)strtoul(getenv("SM_RUN_ARENA"), 0, 10) : 0;
+    a.size = arena_cap ? arena_cap : 64u << 20;
+    a.base = malloc(a.size ? a.size : 1);
     if (!a.base || swc_init(&a, a.base, a.size)) die("arena");
     mv.max = 1u << 20;
     mv.m = malloc(mv.max * sizeof *mv.m);
@@ -947,6 +954,17 @@ int main(int argc, char **argv)
     if ((mkt_test || getenv("SM_RUN_MKT_OUT")) && !lg.row && (!(lg.row = calloc(4u * nc + 1, 2)) || !(lg.str = calloc(nc + 1u, 2)))) die("memory");
     w.ageing = !(getenv("SM_RUN_FROZEN") && *getenv("SM_RUN_FROZEN") == '1');   /* SI; SM_RUN_FROZEN=1: NO (--frozen) */
     if (getenv("SM_RUN_PIDMAP") && *getenv("SM_RUN_PIDMAP")) pidmap_test(&w, getenv("SM_RUN_PIDMAP"));
+    {                                           /* the budget table's limits: refused before anything changes */
+        SmWorld t = w;
+        uint32_t used = a.used;
+        t.nkeys = SM_NKEYS_MAX + 1;
+        if (sm_init(&t, seed, (uint8_t)profile, &a) != SM_E_NOMEM) die("sm_init: nkeys past SM_NKEYS_MAX accepted");
+        t = w; t.nc = SM_NC_MAX + 1;
+        if (sm_init(&t, seed, (uint8_t)profile, &a) != SM_E_NOMEM) die("sm_init: nc past SM_NC_MAX accepted");
+        t = w; t.np = SM_NP_INIT_MAX + 1;
+        if (sm_init(&t, seed, (uint8_t)profile, &a) != SM_E_NOMEM) die("sm_init: np past SM_NP_INIT_MAX accepted");
+        if (a.used != used) die("sm_init: a refusal took arena");
+    }
     check(sm_init(&w, seed, (uint8_t)profile, &a), "sm_init");
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {

@@ -247,7 +247,7 @@ int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a)
     uint16_t *key;
     int32_t *v, *med;
     if (!w || !a || profile > 1 || !w->nkeys) return SM_E_ARG;
-    if (w->np > SM_NP_INIT_MAX || w->nc > SM_NC_MAX) return SM_E_NOMEM;   /* past the market alloc's budget */
+    if (w->np > SM_NP_INIT_MAX || w->nc > SM_NC_MAX || w->nkeys > SM_NKEYS_MAX) return SM_E_NOMEM;   /* past the market alloc's budget */
     if (!w->next_pid) w->next_pid = w->np;
     w->open = 0;
     w->lg_open = 0;
