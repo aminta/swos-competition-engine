@@ -1,10 +1,10 @@
 # The CPU clubs' transfer market (market/, docs/market.md): oracle v3i (the Mod's tools/cpumarket/oracle_i.py) in
 # freestanding C. `make market-check`: the host runner against the synthetic world's goldens (tests/market/sample)
 # and the i486 objects with nothing from outside but the format reference. Not in `test` yet (milestone 2 review).
-MARKET      = market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c
+MARKET      = market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c
 MARKET_H    = market/swosmarket.h market/sm_rules.h format/swc_format.h
 MARKET_I486 = $(OUT)/market_i486/sm_market.o $(OUT)/market_i486/sm_rules.o $(OUT)/market_i486/sm_pidmap.o \
-              $(OUT)/market_i486/sm_smw.o
+              $(OUT)/market_i486/sm_smw.o $(OUT)/market_i486/sm_skills.o
 
 $(OUT)/sm_run: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
 	$(CC) -std=c99 -O1 -g -Wall -Wextra -Wno-missing-field-initializers $(SANITIZE) -Imarket -Iformat -o $@ \
@@ -65,7 +65,7 @@ market-dos: $(MARKET_DOS)/BENCH.BIN $(MARKET_DOS)/BENCH.COM
 # MARKET.BIN's objects (MC 13/11, option B): the i486 market + the format reference, a section per function / item
 # so mkmarketbin.py's link (--gc-sections from sm_abi) keeps only what the table reaches. The blob itself is the
 # Mod's: tools/cpumarket/mkmarketbin.py SCE_DIR OUT (it runs this target).
-BLOB_SRC  = market/sm_abi.c market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c format/swc_format.c
+BLOB_SRC  = market/sm_abi.c market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c format/swc_format.c
 BLOB_I486 = $(patsubst %.c,$(OUT)/market_blob/%.o,$(notdir $(BLOB_SRC)))
 
 $(OUT)/market_blob/%.o: market/%.c $(MARKET_H) | $(OUT)

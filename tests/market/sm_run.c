@@ -603,6 +603,47 @@ static uint32_t lg_tables(SmWorld *w, const SmTable *ft, uint32_t fn, SwcArena *
     return na;
 }
 
+/* SM_RUN_SKILLS=TMPL (SM_TMPL_SIZE B, the exe's tables) [SM_RUN_SKILLS_OLD=RECS: n x 6 B = pos, skills[4], value]:
+   SM_RUN_SKILLS_OUT=FILE:
+   writes sm_q_skills' 5 B to FILE for every q 0..SM_Q_MAX16 x pos 0..7 (old = 0), then for every old record x every
+   price 0..49 (q = price x 16); then sm_gen_pos for every role x pid 0..63 x cnt (the role's positions 0..2 each,
+   the others 0) as 1 B. The Mod compares it with its oracle_i.q_skills / gen_pos (MC 13/11). */
+static void skills_dump(const char *tp, const char *op, const char *outp)
+{
+    FILE *f = outp ? fopen(outp, "wb") : 0;
+    unsigned char gb;
+    size_t tn, on = 0, i;
+    unsigned char *t = slurp(tp, &tn), *o = op && *op ? slurp(op, &on) : 0, r[5];
+    uint8_t cnt[8];
+    uint32_t q, p, role, pid, c;
+    int g;
+    if (!f || tn != SM_TMPL_SIZE || on % 6) die("skills: sizes / out");
+    for (q = 0; q <= 784; q++)
+        for (p = 0; p < 8; p++) {
+            if (sm_q_skills((uint16_t)q, (uint8_t)p, t, 0, r)) die("skills: refused");
+            fwrite(r, 1, 5, f);
+        }
+    for (i = 0; i < on; i += 6)
+        for (q = 0; q < 50; q++) {
+            if (sm_q_skills((uint16_t)(q * 16), o[i], t, o + i + 1, r)) die("skills: refused (old)");
+            fwrite(r, 1, 5, f);
+        }
+    for (role = 0; role < 4; role++)
+        for (c = 0; c < 27; c++)
+            for (pid = 0; pid < 64; pid++) {
+                memset(cnt, 0, sizeof cnt);
+                cnt[role == 0 ? 0 : role == 1 ? 1 : role == 2 ? 4 : 7] = (uint8_t)(c % 3);
+                if (role == 1 || role == 2) cnt[role == 1 ? 2 : 5] = (uint8_t)(c / 3 % 3), cnt[role == 1 ? 3 : 6] = (uint8_t)(c / 9);
+                if ((g = sm_gen_pos((uint8_t)role, pid * 2654435761u, cnt)) < 0) die("gen_pos: refused");
+                gb = (unsigned char)g;
+                fwrite(&gb, 1, 1, f);
+            }
+    if (sm_q_skills(785, 1, t, 0, r) != SM_E_ARG || sm_q_skills(0, 8, t, 0, r) != SM_E_ARG
+        || sm_q_skills(0, 1, 0, 0, r) != SM_E_ARG || sm_gen_pos(4, 0, cnt) != SM_E_ARG) die("skills: a bad call accepted");
+    fclose(f);
+    exit(0);
+}
+
 int main(int argc, char **argv)
 {
     SmWorld w;
@@ -617,6 +658,7 @@ int main(int argc, char **argv)
     unsigned char *tb;
     int profile;
     uint64_t seed;
+    if (getenv("SM_RUN_SKILLS")) skills_dump(getenv("SM_RUN_SKILLS"), getenv("SM_RUN_SKILLS_OLD"), getenv("SM_RUN_SKILLS_OUT"));
     if (argc < 7) die("usage: sm_run WORLD.smw TABLES.smt realistic|calm SEED MOVES.tsv TRACE.tsv [SEASONS]");
     profile = !strcmp(argv[3], "realistic") ? 0 : !strcmp(argv[3], "calm") ? 1 : -1;
     if (profile < 0) die("profile");
