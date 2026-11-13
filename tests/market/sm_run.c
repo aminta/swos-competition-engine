@@ -185,7 +185,7 @@ static void smw_test(const unsigned char *b0, size_t n, uint32_t cap, uint64_t s
         if (smw_parse(&w, b0, n, chunks[k] ? chunks[k] : n, cap, msize, al)) die("smw test: a good stream refused");
         w.next_pid = w.np;
         w.ageing = 1;
-        if (swc_init(&a, a.base, a.size) || sm_init(&w, seed, (uint8_t)profile, &a)) die("smw test: sm_init");
+        if (swc_init(&a, a.base, a.size) || sm_init(&w, seed, (uint8_t)profile, 1, &a)) die("smw test: sm_init");
         sm_hash(&w, &h[0], &h[1]);
         if (!k) h0[0] = h[0], h0[1] = h[1];
         else if (h[0] != h0[0] || h[1] != h0[1]) die("smw test: a chunk size changed the world");
@@ -823,6 +823,8 @@ int main(int argc, char **argv)
     SmMoves mv;
     FILE *fm, *ft;
     uint32_t np, nc, nco, ndv, i, j, s, seasons, nseas;
+    /* SM_RUN_START=S: a fresh market from season S (sm_init's season, ABI 5; the tables file's seasons are S, S + 1..) */
+    uint32_t start = getenv("SM_RUN_START") && *getenv("SM_RUN_START") ? (uint32_t)atoi(getenv("SM_RUN_START")) : 1u;
     SmTable **tabs;
     uint32_t *ntab;
     uint16_t *rows;
@@ -958,14 +960,16 @@ int main(int argc, char **argv)
         SmWorld t = w;
         uint32_t used = a.used;
         t.nkeys = SM_NKEYS_MAX + 1;
-        if (sm_init(&t, seed, (uint8_t)profile, &a) != SM_E_NOMEM) die("sm_init: nkeys past SM_NKEYS_MAX accepted");
+        if (sm_init(&t, seed, (uint8_t)profile, start, &a) != SM_E_NOMEM) die("sm_init: nkeys past SM_NKEYS_MAX accepted");
         t = w; t.nc = SM_NC_MAX + 1;
-        if (sm_init(&t, seed, (uint8_t)profile, &a) != SM_E_NOMEM) die("sm_init: nc past SM_NC_MAX accepted");
+        if (sm_init(&t, seed, (uint8_t)profile, start, &a) != SM_E_NOMEM) die("sm_init: nc past SM_NC_MAX accepted");
         t = w; t.np = SM_NP_INIT_MAX + 1;
-        if (sm_init(&t, seed, (uint8_t)profile, &a) != SM_E_NOMEM) die("sm_init: np past SM_NP_INIT_MAX accepted");
+        if (sm_init(&t, seed, (uint8_t)profile, start, &a) != SM_E_NOMEM) die("sm_init: np past SM_NP_INIT_MAX accepted");
+        t = w;
+        if (sm_init(&t, seed, (uint8_t)profile, 0, &a) != SM_E_ARG) die("sm_init: season 0 accepted");
         if (a.used != used) die("sm_init: a refusal took arena");
     }
-    check(sm_init(&w, seed, (uint8_t)profile, &a), "sm_init");
+    check(sm_init(&w, seed, (uint8_t)profile, start, &a), "sm_init");
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {
         const char *q = getenv("SM_RUN_LEAGUE");
@@ -990,11 +994,11 @@ int main(int argc, char **argv)
             fwrite("SMT1", 1, 4, lg_out); fwrite(&x, 2, 1, lg_out);
         }
     }
-    trace(ft, "init", 1, 0, &w);
-    for (s = 1; s <= seasons; s++) {
-        const SmTable *st = tabs[s - 1];
-        uint32_t snt = ntab[s - 1];
-        if (s == dump_s) dump(&w, strchr(getenv("SM_RUN_DUMP"), ':') + 1, s, tabs[s - 1], ntab[s - 1]);
+    trace(ft, "init", start, 0, &w);
+    for (s = start; s < start + seasons; s++) {
+        const SmTable *st = tabs[s - start];
+        uint32_t snt = ntab[s - start];
+        if (s == dump_s) dump(&w, strchr(getenv("SM_RUN_DUMP"), ':') + 1, s, tabs[s - start], ntab[s - start]);
         if (job_s && s == job_s) { w.human = (uint16_t)(job_c + 1u); w.human2 = 0; }   /* (the host: CT synced before) */
         if (s > 1) {
             step(&w, 0, s, 0, 0, &mv, &a);

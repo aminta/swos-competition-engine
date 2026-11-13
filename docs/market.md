@@ -26,7 +26,7 @@ results from the clubs' XI strengths; the host hands all the final tables to the
 
 | call | when | what it does |
 |---|---|---|
-| `sm_init` | once, at the start of a career | season-1 money (income, cash), brands, the youngsters' nationality per club; `season = 1` |
+| `sm_init(season)` | once, at the start of a career (season 1), or the host's restart at season S | the money (income, cash), brands, the youngsters' nationality per club; `season = S`. **A fresh market starting at season S = the shipped world, ages advanced to S, no history** (born years kept, so every age is start_year + S - 1 - born; the values read those ages). The host's restart after a missing or refused NAME.MKT, at the career's next season end (MC 13/11 S2, ABI 5). `make market-check`'s st3- runs: from season 3 for 2 seasons = oracle_i's `run(start=3)` |
 | `sm_window(kind 0, 2s)` | summer, from season 2 | lists the surplus players, picks the active buyers, fills their needs and upgrades, then fixes every squad (minima per role, 16..30 players) |
 | `sm_window(kind 1, 2s+1)` | winter | the same with the winter profile |
 | `sm_season_end` | after the last match day | places, streaks, brands, promotions and relegations, ageing, retirements, contract ends, youngsters, income and cash; `season + 1` |

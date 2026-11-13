@@ -10,6 +10,7 @@
 # sm_note_new; humanb-), golden-hb-.
 # tables-hj-<tag>: TestHumanB with a job change (humanj-'s "job S C" line: the human takes club C at season S, no B
 # team: the old clubs become CPU), golden-hj-.
+# tables-st<S>-<tag>: a fresh market from season S (sm_init's season, ABI 5, SM_RUN_START=S), golden-st<S>-.
 # SM_RUN_BUDGET (sm_run) applies to every run.
 # sh tests/market/check.sh SM_RUN SAMPLE_DIR OUT_DIR
 set -eu
@@ -26,6 +27,7 @@ for t in "$dir"/tables-*.smt; do
     hum=""
     lg=""
     frz=""
+    start=""
     base=$tag
     case "$tag" in
         h-*) g=h-; base=${tag#h-}; hum=$dir/human-$base.tsv ;;
@@ -35,11 +37,12 @@ for t in "$dir"/tables-*.smt; do
         l-*) g=l-; base=${tag#l-}; lg=$(cat "$dir/league-$base.txt") ;;
         f-*) g=f-; base=${tag#f-}; frz=1 ;;
         fh2-*) g=fh2-; base=${tag#fh2-}; hum=$dir/humanf2-$base.tsv; frz=1 ;;
+        st[0-9]*-*) g=${tag%%-*}-; start=${g#st}; start=${start%-}; base=${tag#$g} ;;
     esac
     prof=${base%-s*}
     seed=${base##*-s}
     rm -f "$out/tables-$tag.smt"
-    if ! SM_RUN_FROZEN=$frz SM_RUN_HUMAN=$hum SM_RUN_LEAGUE=$lg SM_RUN_TABLES_OUT=$out/tables-$tag.smt "$run" "$dir/world.smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
+    if ! SM_RUN_START=$start SM_RUN_FROZEN=$frz SM_RUN_HUMAN=$hum SM_RUN_LEAGUE=$lg SM_RUN_TABLES_OUT=$out/tables-$tag.smt "$run" "$dir/world.smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
         echo "market $tag: sm_run failed"
         cat "$out/log-$tag.txt"
         fail=1
@@ -74,5 +77,5 @@ for t in "$dir"/tables-*.smt; do
         echo "market $tag: $(wc -l < "$out/moves-$tag.tsv" | tr -d ' ') moves, $(wc -l < "$out/trace-$tag.tsv" | tr -d ' ') hashes${lg:+, tables}: exact ($(sed 's/^sm_run: //' "$out/log-$tag.txt" | paste -sd ';' - | sed 's/;/; /'))"
     fi
 done
-if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-, hb-: with its test humans' moves between the buyers (hb-: + the B team; hj-: + a job change); l-: the league driver; f-, fh2-: ageing off)"; fi
+if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-, hb-: with its test humans' moves between the buyers (hb-: + the B team; hj-: + a job change); l-: the league driver; f-, fh2-: ageing off; st3-: from season 3)"; fi
 exit $fail

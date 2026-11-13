@@ -241,19 +241,19 @@ static int level_medians(const SmWorld *w, const uint16_t *key, const int32_t *v
     return SM_OK;
 }
 
-int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a)
+int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, uint32_t season, SwcArena *a)
 {
     uint32_t i, j, mark, n = 0, sum = 0;           /* (q16 sums: <= 784 per player, no 64-bit division) */
     uint16_t *key;
     int32_t *v, *med;
-    if (!w || !a || profile > 1 || !w->nkeys) return SM_E_ARG;
+    if (!w || !a || profile > 1 || !w->nkeys || !season || season > 0xFFFFu) return SM_E_ARG;
     if (w->np > SM_NP_INIT_MAX || w->nc > SM_NC_MAX || w->nkeys > SM_NKEYS_MAX) return SM_E_NOMEM;   /* past the market alloc's budget */
     if (!w->next_pid) w->next_pid = w->np;
     w->open = 0;
     w->lg_open = 0;
     for (i = 0; i < w->np; i++)                  /* ascending ids, below next_pid */
         if ((i && w->pl[i].pid <= w->pl[i - 1].pid) || w->pl[i].pid >= w->next_pid) return SM_E_ARG;
-    w->seed = seed; w->profile = profile; w->season = 1;
+    w->seed = seed; w->profile = profile; w->season = season;   /* (before the values: they read the ages) */
     w->level_base = swc_alloc(a, 4u * w->nkeys);
     w->level_youth = swc_alloc(a, 4u * w->nkeys);
     if (!w->level_base || !w->level_youth) return SM_E_NOMEM;
