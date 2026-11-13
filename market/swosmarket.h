@@ -340,7 +340,10 @@ extern const SmAbi sm_abi;             /* (sm_abi.c, i486 blob builds only) */
 #define SM_ARENA_MAX    (320u * 1024u)      /* the arena (peak 287 KB measured) */
 #define SM_MOVES_MAX    13440u              /* the moves buffer, entries (the largest step: ~13k moves) */
 #define SM_SIDE_MAX     (6u * 1024u)        /* SmWin / SmSeasonEnd / SmLeague arrays */
-typedef char sm_assert_budget[SM_BLOB_MAX + 20u * SM_CAP_MAX + 160u * SM_NC_MAX + SM_ARENA_MAX
-                              + 16u * SM_MOVES_MAX + SM_SIDE_MAX <= SM_MEM_BUDGET ? 1 : -1];
+#define SM_MEM_SUM      (SM_BLOB_MAX + 20u * SM_CAP_MAX + 160u * SM_NC_MAX + SM_ARENA_MAX + 16u * SM_MOVES_MAX \
+                         + SM_SIDE_MAX)
+#define SM_MEM_HOST     (SM_MEM_BUDGET - SM_MEM_SUM)   /* the rest: the host's own (its context, read window, the
+                                                          snapshot's country / division / level arrays) */
+typedef char sm_assert_budget[SM_MEM_SUM <= SM_MEM_BUDGET ? 1 : -1];
 
 #endif
