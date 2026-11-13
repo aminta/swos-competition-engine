@@ -33,8 +33,6 @@ static unsigned char *slurp(const char *fn, size_t *n)
 }
 static uint32_t u8(void) { if (bpos + 1 > blen) die("short file"); return buf[bpos++]; }
 static uint32_t u16(void) { uint32_t x = u8(); return x | u8() << 8; }
-static uint32_t u32(void) { uint32_t x = u16(); return x | u16() << 16; }
-static int32_t i16(void) { return (int16_t)u16(); }
 
 static SmPlayer *all;
 static uint32_t nall, capall;
@@ -148,6 +146,59 @@ static void squads_check(const SmWorld *w, const char *what, uint32_t s)
     for (i = 0; i < w->np; i++) if (w->pl[i].club < 0) out++;
     if (inl + out != w->np) { fprintf(stderr, "sm_run: %s, season %u: %u listed + %u out != %u\n", what, s, inl, out, w->np); exit(1); }
     free(seen);
+}
+
+/* SM_RUN_SMW_TEST=1: the SMW1 stream (sm_smw.c) fed in chunks of 1, 7, 8192 bytes and whole gives the same world
+   (sm_init's hashes), and a bad stream is refused - a wrong tag / version, a bad role, bytes after the snapshot, a
+   truncated one, np past cap, mem too small - with the error kept for every later call. */
+static int smw_parse(SmWorld *w, const unsigned char *b, size_t n, size_t chunk, uint32_t cap, uint32_t msize,
+                     unsigned char *mem)
+{
+    SmSmw sw;
+    size_t at;
+    int e;
+    if ((e = sm_smw_begin(&sw, w, mem, msize, cap))) return e;
+    for (at = 0; at < n; at += chunk)
+        if ((e = sm_smw_feed(&sw, b + at, (uint32_t)(n - at < chunk ? n - at : chunk)))) {
+            if (sm_smw_feed(&sw, b, 1) != e || sm_smw_end(&sw, 0) != e) die("smw test: the error not kept");
+            return e;
+        }
+    return sm_smw_end(&sw, 0);
+}
+
+static void smw_test(const unsigned char *b0, size_t n, uint32_t cap, uint64_t seed, int profile)
+{
+    static const size_t chunks[4] = { 1, 7, 8192, 0 };
+    uint32_t msize = 64u << 20, h[2], h0[2] = { 0, 0 }, np = (uint32_t)(b0[8] | b0[9] << 8 | b0[10] << 16), k, bad = 0;
+    unsigned char *mem = malloc(msize + 15u), *al, *b = malloc(n + 1);
+    SmWorld w;
+    SwcArena a;
+    if (!mem || !b || !(a.base = malloc(a.size = 64u << 20))) die("memory");
+    al = mem + ((16u - ((uintptr_t)mem & 15u)) & 15u);
+    for (k = 0; k < 4; k++) {
+        if (smw_parse(&w, b0, n, chunks[k] ? chunks[k] : n, cap, msize, al)) die("smw test: a good stream refused");
+        w.next_pid = w.np;
+        w.ageing = 1;
+        if (swc_init(&a, a.base, a.size) || sm_init(&w, seed, (uint8_t)profile, &a)) die("smw test: sm_init");
+        sm_hash(&w, &h[0], &h[1]);
+        if (!k) h0[0] = h[0], h0[1] = h[1];
+        else if (h[0] != h0[0] || h[1] != h0[1]) die("smw test: a chunk size changed the world");
+    }
+#define SMW_BAD(what, len, cp, ms, edit, want) do { memcpy(b, b0, n); edit; \
+        if (smw_parse(&w, b, len, 7, cp, ms, al) != (want)) die("smw test: not refused: " what); bad++; } while (0)
+    SMW_BAD("tag", n, cap, msize, b[0] ^= 1, SM_E_ARG);
+    SMW_BAD("version", n, cap, msize, b[4] = 2, SM_E_ARG);
+    SMW_BAD("role", n, cap, msize, b[n - 9] = SM_ROLES, SM_E_ARG);         /* (the last player's role) */
+    SMW_BAD("a byte after", n + 1, cap, msize, b[n] = 0, SM_E_ARG);
+    SMW_BAD("truncated", n - 1, cap, msize, (void)0, SM_E_ARG);
+    SMW_BAD("header only", 20, cap, msize, (void)0, SM_E_ARG);
+    SMW_BAD("np past cap", n, np - 1, msize, (void)0, SM_E_NOMEM);
+    SMW_BAD("mem too small", n, cap, 16u * cap, (void)0, SM_E_NOMEM);
+#undef SMW_BAD
+    printf("market smw stream: chunks of 1, 7, 8192 and whole: the same init hashes %08x %08x; %u bad streams refused\n",
+           h0[0], h0[1], bad);
+    free(mem), free(b), free(a.base);
+    exit(0);
 }
 
 /* SM_RUN_UNDO_TEST=1: the undo of a purchase AND a later release of the same player (the sample never has one):
@@ -573,49 +624,30 @@ int main(int argc, char **argv)
     memset(&w, 0, sizeof w);
 
     buf = slurp(argv[1], &blen); bpos = 0;
-    if (blen < 4 || memcmp(buf, "SMW1", 4)) die("not SMW1");
-    bpos = 4;
-    if (u32() != 1) die("SMW version");
-    np = u32(); nc = u32(); nco = u16(); ndv = u16(); w.nkeys = (uint16_t)u16(); (void)u16(); w.start_year = (uint16_t)u16();
-    nseas = argc > 7 ? (uint32_t)atoi(argv[7]) : 0;
-    w.cap = np + 4096u + 8u * nc * (nseas ? nseas : 40u);     /* (youngsters <= 3 a club a season + fillers) */
-    w.pl = calloc(w.cap, sizeof *w.pl);
-    w.cl = calloc(nc, sizeof *w.cl);
-    w.co = calloc(nco ? nco : 1, sizeof *w.co);
-    w.dv = calloc(ndv ? ndv : 1, sizeof *w.dv);
-    w.lv = calloc(ndv ? ndv : 1, sizeof *w.lv);
-    if (!w.pl || !w.cl || !w.co || !w.dv || !w.lv) die("memory");
-    w.np = np; w.nc = (uint16_t)nc; w.nco = (uint16_t)nco; w.ndv = (uint16_t)ndv;
-    for (i = 0; i < nco; i++) {
-        SmCountry *co = &w.co[i];
-        co->d0 = (uint16_t)u16(); co->nd = (uint16_t)u16(); co->nl = (uint16_t)u16(); co->l0 = w.nlv;
-        for (j = 0; j < co->nl; j++) {
-            SmLevel *lv = &w.lv[w.nlv++];
-            lv->d0 = (uint16_t)u16(); lv->nd = (uint16_t)u16(); lv->key = (uint16_t)u16();
-        }
+    if (blen < 20 || memcmp(buf, "SMW1", 4)) die("not SMW1");
+    if (getenv("SM_RUN_SMW_TEST") && *getenv("SM_RUN_SMW_TEST") == '1')
+        smw_test(buf, blen, (uint32_t)(buf[8] | buf[9] << 8 | buf[10] << 16) + 4096u, seed, profile);
+    {   /* the stream reader (sm_smw.c, the exe's too), in chunks of SM_RUN_SMW_CHUNK bytes (default: the whole file) */
+        SmSmw sw;
+        size_t chunk = getenv("SM_RUN_SMW_CHUNK") && *getenv("SM_RUN_SMW_CHUNK") ? (size_t)atoi(getenv("SM_RUN_SMW_CHUNK")) : blen, at, msize;
+        uint32_t used;
+        unsigned char *mem;
+        np = (uint32_t)(buf[8] | buf[9] << 8 | buf[10] << 16 | (uint32_t)buf[11] << 24);
+        nc = (uint32_t)(buf[12] | buf[13] << 8 | buf[14] << 16 | (uint32_t)buf[15] << 24);
+        nco = (uint32_t)(buf[16] | buf[17] << 8), ndv = (uint32_t)(buf[18] | buf[19] << 8);
+        nseas = argc > 7 ? (uint32_t)atoi(argv[7]) : 0;
+        w.cap = np + 4096u + 8u * nc * (nseas ? nseas : 40u);     /* (youngsters <= 3 a club a season + fillers) */
+        msize = (size_t)w.cap * sizeof(SmPlayer) + nc * sizeof(SmClub) + nco * sizeof(SmCountry)
+              + ndv * (sizeof(SmDiv) + sizeof(SmLevel)) + 5u * 16u;              /* (sm_smw's 5 arrays, 16-aligned) */
+        if (!chunk) die("SM_RUN_SMW_CHUNK");
+        if (!(mem = malloc(msize + 15))) die("memory");
+        mem += (16u - ((uintptr_t)mem & 15u)) & 15u;
+        if (sm_smw_begin(&sw, &w, mem, (uint32_t)msize, w.cap)) die("smw begin");
+        for (at = 0; at < blen; at += chunk)
+            if (sm_smw_feed(&sw, buf + at, (uint32_t)(blen - at < chunk ? blen - at : chunk))) die("not a valid SMW1");
+        if (sm_smw_end(&sw, &used)) die("a truncated SMW1");
+        if (w.nco != nco || w.ndv != ndv || w.np != np || w.nc != nc) die("SMW1 header");
     }
-    for (i = 0; i < ndv; i++) {
-        SmDiv *d = &w.dv[i];
-        d->country = (uint16_t)u16(); d->local = (uint16_t)u16(); d->promoted = (uint8_t)u8(); d->relegated = (uint8_t)u8();
-        d->size = (uint16_t)u16();
-    }
-    for (i = 0; i < nc; i++) {
-        SmClub *c = &w.cl[i];
-        uint32_t n;
-        c->home = (uint16_t)u16(); c->lcountry = (uint16_t)u16(); c->div = (int16_t)i16(); c->level = (uint16_t)u16();
-        n = u16();
-        if (n > SM_SQUAD_MAX) die("squad over SM_SQUAD_MAX");
-        c->n = (uint8_t)n;
-        for (j = 0; j < n; j++) c->players[j] = u32();
-        if (c->lcountry != SM_NONE16 && c->div >= 0) w.dv[w.co[c->lcountry].d0 + c->div].count++;
-    }
-    for (i = 0; i < np; i++) {
-        SmPlayer *p = &w.pl[i];
-        p->role = (uint8_t)u8(); p->nat = (uint16_t)u16(); p->born = (uint16_t)u16(); p->q = (uint16_t)u16();
-        p->club = (int16_t)i16(); p->pid = i;
-    }
-    for (i = 0; i < nc; i++) for (j = 0; j < w.cl[i].n; j++) w.cl[i].rc[w.pl[w.cl[i].players[j]].role]++;
-    if (bpos != blen) die("trailing bytes in the world");
 
     tb = slurp(argv[2], &tlen); buf = tb; blen = tlen; bpos = 0;
     if (blen < 4 || memcmp(buf, "SMT1", 4)) die("not SMT1");

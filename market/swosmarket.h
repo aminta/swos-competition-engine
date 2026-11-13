@@ -266,17 +266,35 @@ int  sm_pidmap_open(SmPidMap *m, const uint8_t *buf, uint32_t n);
 uint32_t sm_pidmap_loc(const SmPidMap *m, uint32_t pid);                  /* SM_PID_NONE past npid or retired */
 const uint8_t *sm_pidmap_retired(const SmPidMap *m, uint32_t pid);        /* his last 38-B record, or 0 */
 
+/* ---- SMW1, the world snapshot (the Mod's tools/cpumarket/smw.py), read as a stream (sm_smw.c; MC 13/11 option b):
+   the one reader for the host runner and the exe. begin places nothing yet; feed takes chunks of any size (1 byte
+   .. the whole snapshot) and, once the header is in, places pl[cap], cl[nc], co[nco], dv[ndv], lv[ndv] in mem (16-
+   aligned, zeroed); end checks the snapshot is complete, fills the clubs' role counts and gives the bytes of mem
+   used. The world is zeroed by begin (the host sets human / human2 after end). Errors: SM_E_ARG (not SMW1 v1, a bad
+   field, bytes after the snapshot, a truncated one), SM_E_NOMEM (np > cap, or mem too small); after one, every call
+   returns it. The parse state is the caller's SmSmw (opaque). */
+typedef struct {
+    SmWorld *w;
+    uint8_t *mem;
+    uint32_t size, at, cap, np, nc, nco, ndv, i, j, acc;
+    uint8_t ph, f, k;
+    int8_t err;
+} SmSmw;
+int sm_smw_begin(SmSmw *s, SmWorld *w, void *mem, uint32_t size, uint32_t cap);
+int sm_smw_feed(SmSmw *s, const uint8_t *p, uint32_t n);
+int sm_smw_end(SmSmw *s, uint32_t *used);
+
 /* ---- MARKET.BIN (MC 13/11, option B): the market as a blob the exe loads at career load into its market alloc.
    The Mod's tools/cpumarket/mkmarketbin.py links `make market-blob`'s objects (sm_abi first) into one image at 0
    and writes it with its R_386_32 sites; the exe's loader (the Mod's mkthook.c) checks it and adds the base. The
    exe calls the market ONLY through this table (sm_abi, the image's first bytes), and the blob calls nothing in the
    exe: its data comes in as pointer arguments. SM_ABI_VERSION goes up with any change to the table or to a record
    the host shares (the sz_* fields let the loader check its own header against the blob's). */
-#define SM_ABI_VERSION 1u
+#define SM_ABI_VERSION 2u                 /* (2: the SMW1 stream, MC 13/11 option b) */
 typedef struct {
     uint32_t abi, size;                /* SM_ABI_VERSION, sizeof(SmAbi) */
     uint16_t sz[12];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
-                                          SmLeague, SmTable, SmPidMap, SwcArena, 0 */
+                                          SmLeague, SmTable, SmPidMap, SwcArena, SmSmw */
     int  (*init)(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a);
     uint32_t (*room)(const SmWorld *w, int what);
     int  (*window)(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);
@@ -300,10 +318,13 @@ typedef struct {
     uint32_t (*fnv1a_more)(uint32_t h, const void *p, uint32_t n);
     const char *const *kind_names;     /* SM_K_N */
     const char *const *reason_names;   /* SM_R_N */
+    int  (*smw_begin)(SmSmw *s, SmWorld *w, void *mem, uint32_t size, uint32_t cap);
+    int  (*smw_feed)(SmSmw *s, const uint8_t *p, uint32_t n);
+    int  (*smw_end)(SmSmw *s, uint32_t *used);
 } SmAbi;
 #define SM_ABI_SIZES { sizeof(SmWorld), sizeof(SmPlayer), sizeof(SmClub), sizeof(SmMove), sizeof(SmMoves), \
                        sizeof(SmWin), sizeof(SmSeasonEnd), sizeof(SmLeague), sizeof(SmTable), sizeof(SmPidMap), \
-                       sizeof(SwcArena), 0 }
+                       sizeof(SwcArena), sizeof(SmSmw) }
 extern const SmAbi sm_abi;             /* (sm_abi.c, i486 blob builds only) */
 
 /* The market alloc's budget (mercato-integration.md section 1, MC 13/11): one block the exe allocates at career

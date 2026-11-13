@@ -1,9 +1,10 @@
 # The CPU clubs' transfer market (market/, docs/market.md): oracle v3i (the Mod's tools/cpumarket/oracle_i.py) in
 # freestanding C. `make market-check`: the host runner against the synthetic world's goldens (tests/market/sample)
 # and the i486 objects with nothing from outside but the format reference. Not in `test` yet (milestone 2 review).
-MARKET      = market/sm_market.c market/sm_rules.c market/sm_pidmap.c
+MARKET      = market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c
 MARKET_H    = market/swosmarket.h market/sm_rules.h format/swc_format.h
-MARKET_I486 = $(OUT)/market_i486/sm_market.o $(OUT)/market_i486/sm_rules.o $(OUT)/market_i486/sm_pidmap.o
+MARKET_I486 = $(OUT)/market_i486/sm_market.o $(OUT)/market_i486/sm_rules.o $(OUT)/market_i486/sm_pidmap.o \
+              $(OUT)/market_i486/sm_smw.o
 
 $(OUT)/sm_run: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
 	$(CC) -std=c99 -O1 -g -Wall -Wextra -Wno-missing-field-initializers $(SANITIZE) -Imarket -Iformat -o $@ \
@@ -18,6 +19,7 @@ market: $(OUT)/sm_run $(MARKET_I486)
 market-check: market $(OUT)/swc_i486.o
 	SM_RUN_FULLTEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market
 	@SM_RUN_PIDMAP=tests/market/sample/PIDMAP.W5:tests/market/sample/PIDMAP-v2.W5 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 2>&1 | grep '^sm_run: pidmap' | sed 's/^sm_run: /market /'
+	@SM_RUN_SMW_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
 	@SM_RUN_UNDO_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 2>&1 | grep '^sm_run: undo test' | sed 's/^sm_run: /market /'
 	SM_RUN_PLAIN=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-plain | tail -1 | sed 's/^market:/market (plain: no kept lists, no compaction):/'
 	SM_RUN_FULLTEST=1 SM_RUN_BUDGET=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b1 | tail -1 | sed 's/^market:/market (windows, season ends and league legs in slices of 1):/'
@@ -63,7 +65,7 @@ market-dos: $(MARKET_DOS)/BENCH.BIN $(MARKET_DOS)/BENCH.COM
 # MARKET.BIN's objects (MC 13/11, option B): the i486 market + the format reference, a section per function / item
 # so mkmarketbin.py's link (--gc-sections from sm_abi) keeps only what the table reaches. The blob itself is the
 # Mod's: tools/cpumarket/mkmarketbin.py SCE_DIR OUT (it runs this target).
-BLOB_SRC  = market/sm_abi.c market/sm_market.c market/sm_rules.c market/sm_pidmap.c format/swc_format.c
+BLOB_SRC  = market/sm_abi.c market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c format/swc_format.c
 BLOB_I486 = $(patsubst %.c,$(OUT)/market_blob/%.o,$(notdir $(BLOB_SRC)))
 
 $(OUT)/market_blob/%.o: market/%.c $(MARKET_H) | $(OUT)
