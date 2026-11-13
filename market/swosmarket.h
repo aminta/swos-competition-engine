@@ -266,4 +266,60 @@ int  sm_pidmap_open(SmPidMap *m, const uint8_t *buf, uint32_t n);
 uint32_t sm_pidmap_loc(const SmPidMap *m, uint32_t pid);                  /* SM_PID_NONE past npid or retired */
 const uint8_t *sm_pidmap_retired(const SmPidMap *m, uint32_t pid);        /* his last 38-B record, or 0 */
 
+/* ---- MARKET.BIN (MC 13/11, option B): the market as a blob the exe loads at career load into its market alloc.
+   The Mod's tools/cpumarket/mkmarketbin.py links `make market-blob`'s objects (sm_abi first) into one image at 0
+   and writes it with its R_386_32 sites; the exe's loader (the Mod's mkthook.c) checks it and adds the base. The
+   exe calls the market ONLY through this table (sm_abi, the image's first bytes), and the blob calls nothing in the
+   exe: its data comes in as pointer arguments. SM_ABI_VERSION goes up with any change to the table or to a record
+   the host shares (the sz_* fields let the loader check its own header against the blob's). */
+#define SM_ABI_VERSION 1u
+typedef struct {
+    uint32_t abi, size;                /* SM_ABI_VERSION, sizeof(SmAbi) */
+    uint16_t sz[12];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
+                                          SmLeague, SmTable, SmPidMap, SwcArena, 0 */
+    int  (*init)(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a);
+    uint32_t (*room)(const SmWorld *w, int what);
+    int  (*window)(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);
+    int  (*window_begin)(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a);
+    int  (*window_step)(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *out, SwcArena *a);
+    int  (*note_move)(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t from_seen, SmMoves *block);
+    int  (*note_new)(SmWorld *w, uint32_t club, uint16_t nat, uint16_t born, uint8_t role, uint16_t q, uint32_t *pid);
+    int  (*season_end)(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *out, SwcArena *a);
+    int  (*season_end_begin)(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t nt, SwcArena *a);
+    int  (*season_end_step)(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *out, SwcArena *a);
+    int  (*league_begin)(SmWorld *w, SmLeague *L, int leg);
+    int  (*league_step)(SmWorld *w, SmLeague *L, uint32_t budget, SwcArena *a);
+    int  (*league_tables)(const SmWorld *w, const SmLeague *L, SmTable *t, uint16_t *rows, uint32_t *nt, SwcArena *a);
+    int  (*compact)(SmWorld *w, uint32_t *dropped);
+    void (*hash)(const SmWorld *w, uint32_t *players, uint32_t *clubs);
+    int  (*pidmap_open)(SmPidMap *m, const uint8_t *buf, uint32_t n);
+    uint32_t (*pidmap_loc)(const SmPidMap *m, uint32_t pid);
+    const uint8_t *(*pidmap_retired)(const SmPidMap *m, uint32_t pid);
+    SwcStatus (*arena_init)(SwcArena *a, void *mem, uint32_t size);
+    uint32_t (*fnv1a)(const void *p, uint32_t n);
+    uint32_t (*fnv1a_more)(uint32_t h, const void *p, uint32_t n);
+    const char *const *kind_names;     /* SM_K_N */
+    const char *const *reason_names;   /* SM_R_N */
+} SmAbi;
+#define SM_ABI_SIZES { sizeof(SmWorld), sizeof(SmPlayer), sizeof(SmClub), sizeof(SmMove), sizeof(SmMoves), \
+                       sizeof(SmWin), sizeof(SmSeasonEnd), sizeof(SmLeague), sizeof(SmTable), sizeof(SmPidMap), \
+                       sizeof(SwcArena), 0 }
+extern const SmAbi sm_abi;             /* (sm_abi.c, i486 blob builds only) */
+
+/* The market alloc's budget (mercato-integration.md section 1, MC 13/11): one block the exe allocates at career
+   load, World 2026-27 only - the blob + its .bss, the host's records at their world caps, the arena, the moves
+   buffer, the window / season-end arrays. The caps below are World 2026-27's measured maxima with their room
+   (60,680 players shipped, np max 69,498 over 20 seasons + the youth room; 2,226 clubs); sm_init refuses a world
+   past them with SM_E_NOMEM (the exe's "market off" path), so no career ever runs past the budget. */
+#define SM_MEM_BUDGET   2516582u            /* 2.4 MiB */
+#define SM_BLOB_MAX     (48u * 1024u)       /* image + .bss (mkmarketbin.py refuses more; 41 KB measured 13/11) */
+#define SM_CAP_MAX      76800u              /* player records, generated ones included (16 B + 4 B kept lists) */
+#define SM_NP_INIT_MAX  (SM_CAP_MAX - 8192u) /* sm_init: shipped records at most (the rest: youth / fillers) */
+#define SM_NC_MAX       2304u               /* clubs (160 B) */
+#define SM_ARENA_MAX    (320u * 1024u)      /* the arena (peak 287 KB measured) */
+#define SM_MOVES_MAX    13440u              /* the moves buffer, entries (the largest step: ~13k moves) */
+#define SM_SIDE_MAX     (6u * 1024u)        /* SmWin / SmSeasonEnd / SmLeague arrays */
+typedef char sm_assert_budget[SM_BLOB_MAX + 20u * SM_CAP_MAX + 160u * SM_NC_MAX + SM_ARENA_MAX
+                              + 16u * SM_MOVES_MAX + SM_SIDE_MAX <= SM_MEM_BUDGET ? 1 : -1];
+
 #endif

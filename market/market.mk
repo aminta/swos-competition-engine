@@ -59,3 +59,20 @@ $(MARKET_DOS)/BENCH.COM: tests/market/dos/loader.asm
 market-dos: $(MARKET_DOS)/BENCH.BIN $(MARKET_DOS)/BENCH.COM
 
 .PHONY: market-dos
+
+# MARKET.BIN's objects (MC 13/11, option B): the i486 market + the format reference, a section per function / item
+# so mkmarketbin.py's link (--gc-sections from sm_abi) keeps only what the table reaches. The blob itself is the
+# Mod's: tools/cpumarket/mkmarketbin.py SCE_DIR OUT (it runs this target).
+BLOB_SRC  = market/sm_abi.c market/sm_market.c market/sm_rules.c market/sm_pidmap.c format/swc_format.c
+BLOB_I486 = $(patsubst %.c,$(OUT)/market_blob/%.o,$(notdir $(BLOB_SRC)))
+
+$(OUT)/market_blob/%.o: market/%.c $(MARKET_H) | $(OUT)
+	@mkdir -p $(OUT)/market_blob
+	$(CC) $(I486) -ffunction-sections -fdata-sections -Imarket -Iformat -c -o $@ $<
+
+$(OUT)/market_blob/swc_format.o: format/swc_format.c format/swc_format.h | $(OUT)
+	@mkdir -p $(OUT)/market_blob
+	$(CC) $(I486) -ffunction-sections -fdata-sections -Iformat -c -o $@ $<
+
+market-blob: $(BLOB_I486)
+	@printf '%s\n' $(BLOB_I486) > $(OUT)/market_blob/objects.txt
