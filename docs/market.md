@@ -376,6 +376,32 @@ short), of 7 (league legs of 50 matches), and plain in slices of 13: 5 x 26 runs
 corrupt copies refused); and the undo
 self-test.
 
+## 5b. NAME.MKT, the save (market/sm_mkt.c, ABI 4)
+
+The Mod saves a career's market next to its .CAR as NAME.MKT (MC 13/11: one format, the engine's). `sm_mkt_save`
+writes it through the host's `put(ctx, p, n)` (the first error < 0 is returned at once and nothing more is written:
+the host's atomic save then drops the file); `sm_mkt_begin` / `_feed` / `_end` read it as a stream, chunks of any
+size, into a world that holds the shipped snapshot (sm_smw), a fresh arena and the host's arrays.
+
+- Layout v1 (little-endian): a 128-B header (tag 'SMK1', format 1, the rules version, the file size, the 9 section
+  sizes, the .CAR's FNV-1a and SmLeague.played's - the host's pairing -, world id, the 'MK' byte's copy, the world's
+  scalars), then hpid (32 x u32, the human squad's record -> pid), C6 (per country u8 last season end + u16 year
+  counter, 256 each, reserved: 0 until C6), level_base / level_youth, the players (16 B each), the clubs (the
+  32-B head + the n player indices), SmWin, SmSeasonEnd, SmLeague, the block log (SmMove x n), and the FNV-1a of
+  everything before it. The packed heads (header, SmWin / SmSeasonEnd / SmLeague) are written and read through the
+  same field tables; writer and reader walk the same phase sequence.
+- Refused (SM_E_ARG, the market-off path; never a crash): another tag / format / rules version, a size other than
+  the header's counts give, the loading world's nc / nkeys / start year different (another world), np past cap,
+  any field out of range, players not ascending or past next_pid, a club list naming a player of another club or
+  past np, the open phases against open / lg_open, a bad FNV, a truncated file, a byte more. The error is kept for
+  every later call. The role / division counts are rebuilt, the kept role lists left to the next step (lst_np 0).
+- Tests: `make market-check` (SM_RUN_MKT_TEST: at every step boundary and one slice boundary in 37 the world is
+  saved, read back into a fresh world in chunks of 4096 / 7 / whole / 1 bytes, saved again = the same bytes, and the
+  run goes on on the loaded world: every golden exact; 22 refusals at the first boundary; a put error mid-file
+  returned). The Mod's tools/cpumarket/mkt.py reads the same file: encode(parse(f)) == f and, on a plain run (the
+  retired kept), its hashes = the oracle's golden trace at that season end.
+- Size: sm_mkt.o 3,386 B in MARKET.BIN (image 47,748 B at ABI 4).
+
 ## 6. What it does not do (yet)
 
 - National teams, loans, transfer fees spread over time, and wages as a separate account are

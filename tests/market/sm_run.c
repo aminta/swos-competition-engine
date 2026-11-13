@@ -357,6 +357,169 @@ static void open_test(SmWorld *w, SwcArena *a)
     nopen++;
 }
 
+/* SM_RUN_MKT_TEST=1: NAME.MKT (sm_mkt.c) at every slice boundary (each window / season-end / league-leg step that
+   returns SM_MORE) and between the steps: the world + the open state + the moves so far (as the block log) saved,
+   read back into a FRESH world (the snapshot streamed again, a new arena, new host arrays; in chunks of 1, 7, 4096
+   bytes or whole, in turn; SM_RUN_MKT_EVERY=N: one slice boundary in N, every step boundary), the run continued on the loaded world - so the moves / traces must stay the goldens - and
+   the loaded world saved again = the same bytes. Once: the refusals (sm_mkt_refusals). */
+static int mkt_test;
+static const unsigned char *smw_buf;
+static size_t smw_len, smw_msize;
+static uint32_t smw_cap, mkt_n, mkt_chunk1, mkt_bad;
+static size_t mkt_max;
+typedef struct { unsigned char *b; size_t n, max; long fail_at; } MBuf;
+
+static int mput(void *ctx, const void *p, uint32_t n)
+{
+    MBuf *m = ctx;
+    if (m->fail_at >= 0 && m->n + n > (size_t)m->fail_at) return -77;   /* (an injected write error) */
+    if (m->n + n > m->max) {
+        m->max = 2 * (m->n + n);
+        if (!(m->b = realloc(m->b, m->max))) die("memory");
+    }
+    memcpy(m->b + m->n, p, n);
+    m->n += n;
+    return (int)n;
+}
+
+typedef struct { SmWorld w; SwcArena a; SmWin win; SmSeasonEnd se; SmLeague lg; SmMoves mv; SmMktHost h;
+                 unsigned char *mem; } MWorld;
+
+static void mw_free(MWorld *x)
+{
+    free(x->mem); free(x->a.base); free(x->win.order); free(x->win.cap); free(x->se.smed); free(x->lg.row);
+    free(x->lg.str); free(x->mv.m);
+    memset(x, 0, sizeof *x);
+}
+
+static int mkt_read(MWorld *x, const unsigned char *b, size_t n, size_t chunk, uint32_t arena, uint32_t mvmax)
+{   /* the exe's load: the shipped snapshot, then the .MKT over it */
+    SmSmw sw;
+    SmMkt mk;
+    size_t at;
+    unsigned char *al;
+    int e;
+    memset(x, 0, sizeof *x);
+    if (!(x->mem = malloc(smw_msize + 15)) || !(x->a.base = malloc(arena))) die("memory");
+    al = x->mem + ((16u - ((uintptr_t)x->mem & 15u)) & 15u);
+    if (sm_smw_begin(&sw, &x->w, al, (uint32_t)smw_msize, smw_cap) || sm_smw_feed(&sw, smw_buf, (uint32_t)smw_len)
+        || sm_smw_end(&sw, 0)) die("mkt test: the snapshot");
+    if (swc_init(&x->a, x->a.base, arena)) die("arena");
+    x->win.order = malloc(2u * x->w.nc + 2); x->win.cap = malloc(4u * x->w.nkeys + 4); x->se.smed = malloc(4u * x->w.nkeys + 4);
+    x->lg.row = malloc(8u * x->w.nc + 2); x->lg.str = malloc(2u * x->w.nc + 2);
+    x->mv.max = mvmax; x->mv.m = malloc((size_t)mvmax * sizeof(SmMove) + 1);
+    if (!x->win.order || !x->win.cap || !x->se.smed || !x->lg.row || !x->lg.str || !x->mv.m) die("memory");
+    if ((e = sm_mkt_begin(&mk, &x->w, &x->win, &x->se, &x->lg, &x->mv, &x->h, &x->a))) return e;
+    for (at = 0; at < n; at += chunk)
+        if ((e = sm_mkt_feed(&mk, b + at, (uint32_t)(n - at < chunk ? n - at : chunk)))) {
+            if (sm_mkt_feed(&mk, b, 1) != e || sm_mkt_end(&mk) != e) die("mkt test: the error not kept");
+            return e;
+        }
+    return sm_mkt_end(&mk);
+}
+
+static void mkt_host(SmMktHost *h, uint32_t k)
+{
+    uint32_t i;
+    memset(h, 0, sizeof *h);
+    h->car_fnv = 0x9E3779B9u * (k + 1), h->played_fnv = k ^ 0x5A5A5A5Au, h->world = 5, h->mk = (uint8_t)(k & 1);
+    for (i = 0; i < SM_MKT_HPID; i++) h->hpid[i] = i < 16 ? k * 31u + i : SM_PID_NONE;
+    for (i = 0; i < SM_MKT_NCO; i++) h->c6_season[i] = (uint8_t)(i * k), h->c6_year[i] = (uint16_t)(i + k);
+}
+
+static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uint32_t arena, uint32_t mvmax);
+
+static uint32_t mkt_every = 1, mkt_calls;
+
+static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
+{
+    static MWorld cur;                          /* (the last loaded world: freed when the next one replaces it) */
+    static const size_t chunks[4] = { 4096, 7, 0, 1 };
+    MWorld x;
+    MBuf m1 = { 0, 0, 0, -1 }, m2 = { 0, 0, 0, -1 };
+    SmMktHost h;
+    uint32_t hp, hc, hp2, hc2, k = mkt_n++;
+    size_t chunk;
+    int e;
+    if (!force && mkt_calls++ % mkt_every) { mkt_n--; return; }
+    chunk = chunks[k % 4];
+    mkt_host(&h, k);
+    check(sm_mkt_save(w, &win, &se, &lg, mv, &h, mput, &m1), "sm_mkt_save");
+    if (m1.n > mkt_max) mkt_max = m1.n;
+    if (chunk == 1 && (mkt_chunk1++ % 16)) chunk = 0;          /* (1-byte chunks: one boundary in 16 of theirs) */
+    if (!mkt_bad) { mkt_bad = 1; mkt_refusals(w, mv, &m1, a->size, mv->max); }
+    if ((e = mkt_read(&x, m1.b, m1.n, chunk ? chunk : m1.n, a->size, mv->max))) {
+        fprintf(stderr, "sm_run: mkt test %u: the save refused (%d)\n", k, e);
+        exit(1);
+    }
+    sm_hash(w, &hp, &hc); sm_hash(&x.w, &hp2, &hc2);
+    if (hp != hp2 || hc != hc2 || memcmp(&x.h, &h, sizeof h) || x.mv.n != mv->n
+        || memcmp(x.mv.m, mv->m, (size_t)mv->n * sizeof(SmMove)))
+        die("mkt test: the loaded world differs");
+    x.lg.played = lg.played;
+    check(sm_mkt_save(&x.w, &x.win, &x.se, &x.lg, &x.mv, &x.h, mput, &m2), "sm_mkt_save (loaded)");
+    if (m2.n != m1.n || memcmp(m1.b, m2.b, m1.n)) die("mkt test: the loaded world saves other bytes");
+    x.w.lst = w->lst;                            /* (host-owned kept lists: lst_np = 0, the next step rebuilds them) */
+    *w = x.w, *a = x.a, win = x.win, se = x.se, lg = x.lg;
+    free(mv->m); *mv = x.mv;                     /* (the moves so far: the block log, read back) */
+    x.mv.m = 0;
+    if (k) { cur.mv.m = 0; mw_free(&cur); }      /* (the first time: main's own arrays - left) */
+    cur = x;
+    free(m1.b); free(m2.b);
+}
+
+static void mkt_fix_fnv(unsigned char *b, size_t n)
+{
+    uint32_t h = swc_fnv1a(b, (uint32_t)(n - 4));
+    memcpy(b + n - 4, &h, 4);
+}
+
+static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uint32_t arena, uint32_t mvmax)
+{   /* each must be a refusal (SM_E_ARG; never a crash), the error kept; FIXED = the FNV made valid again, so the
+       semantic check itself refuses it */
+    size_t n = m->n;
+    unsigned char *b = malloc(n + 8);
+    uint32_t bad = 0, np, cl0;
+    MWorld x;
+    MBuf f = { 0, 0, 0, -1 };
+    SmMktHost h;
+    memcpy(&np, m->b + 44, 4);
+    cl0 = 128 + 4u * SM_MKT_HPID + 3u * SM_MKT_NCO + 8u * (uint32_t)(m->b[26] | m->b[27] << 8) + 16u * np;
+#define BAD(what, len, edit, fix) do { memcpy(b, m->b, n); edit; if (fix) mkt_fix_fnv(b, len); \
+        if (mkt_read(&x, b, len, 4096, arena, mvmax) != SM_E_ARG) die("mkt test: not refused: " what); \
+        mw_free(&x); bad++; } while (0)
+    BAD("tag", n, b[0] ^= 1, 1);
+    BAD("format", n, b[4] = 2, 1);
+    BAD("rules version", n, b[6]++, 1);
+    BAD("total size", n, b[8]++, 1);
+    BAD("another world: nc", n, b[28]++, 1);
+    BAD("another world: nkeys", n, b[26]++, 1);
+    BAD("another world: start year", n, b[34]++, 1);
+    BAD("np past cap", n, (b[44] = 0xFF, b[45] = 0xFF, b[46] = 0xFF), 1);
+    BAD("a section size", n, b[76 + 4 * 5]++, 1);
+    BAD("reserved bytes", n, b[120] = 1, 1);
+    BAD("open = 3", n, b[23] = 3, 1);
+    BAD("a player's role", n, b[128 + 4 * SM_MKT_HPID + 3 * SM_MKT_NCO + 8 * (b[26] | b[27] << 8) + 14] = 9, 1);
+    BAD("players not ascending", n, memcpy(b + cl0 - 16, b + cl0 - 32, 4), 1);
+    BAD("a club's n past 32", n, b[cl0 + 27] = 33, 1);
+    if (!m->b[cl0 + 27] || !m->b[cl0 + 32 + 4u * m->b[cl0 + 27] + 27]) die("mkt test: clubs 0 / 1 empty");
+    BAD("a club list past np", n, memset(b + cl0 + 32, 0xFF, 4), 1);
+    BAD("another club's player", n, memcpy(b + cl0 + 32, b + cl0 + 64 + 4u * b[cl0 + 27], 4), 1);
+    BAD("open vs the phases", n, b[23] = b[23] ? 0 : 1, 1);
+    BAD("a byte flipped (FNV)", n, b[n / 2] ^= 0x40, 0);
+    BAD("the FNV itself", n, b[n - 1] ^= 1, 0);
+    BAD("truncated", n - 1, (void)0, 0);
+    BAD("a byte more", n + 1, b[n] = 0, 0);
+    BAD("the header only", 128, (void)0, 0);
+#undef BAD
+    mkt_host(&h, 0);                             /* a fill error mid-file: returned at once, nothing more written */
+    f.fail_at = (long)(n / 2);
+    if (sm_mkt_save(w, &win, &se, &lg, mv, &h, mput, &f) != -77 || f.n > n / 2) die("mkt test: a put error not returned");
+    free(f.b);
+    fprintf(stderr, "sm_run: mkt refusals: %u bad files refused, the error kept\n", bad);
+    free(b);
+}
+
 /* SM_RUN_SE_BUDGET=N (default: SM_RUN_BUDGET): every season end in slices of N units (sm_season_end_begin /
    _step); SM_RUN_FULLTEST: the begin and the first step with one record short too */
 static uint32_t se_budget, se_slices;
@@ -392,6 +555,7 @@ static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, Swc
         se_slices++;
         e = sm_season_end_step(w, &se, se_budget, mv, a);
         if (e == SM_MORE && first_more) { first_more = 0; open_test(w, a); }
+        if (e == SM_MORE && mkt_test) mkt_rt(w, a, mv, 0);
     } while (e == SM_MORE);
     if (!e && w->open) die("season end done, w->open set");
     return e;
@@ -464,6 +628,7 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
         nslices++;
         e = sm_window_step(w, &win, b, mv, a);
         if (e != SM_MORE) { if (!e && w->open) die("window done, w->open set"); return e; }
+        if (mkt_test) mkt_rt(w, a, mv, 0);
         if (win.next == 1 || win.next == win.nbuy) open_test(w, a);
     }
 }
@@ -572,6 +737,7 @@ static void leg(SmWorld *w, int l, SwcArena *a)
             sm_hash(w, &hp2, &hc2);
             if (hp != hp2 || hc != hc2) die("season end begin in a leg changed the state");
             nopen++;
+            if (mkt_test) { SmMoves none = { 0, 0, 0 }; mkt_rt(w, a, &none, 0); free(none.m); }
         }
     } while (e == SM_MORE);
     check(e, "sm_league_step");
@@ -691,6 +857,11 @@ int main(int argc, char **argv)
         if (w.nco != nco || w.ndv != ndv || w.np != np || w.nc != nc) die("SMW1 header");
     }
 
+    smw_buf = buf, smw_len = blen, smw_cap = w.cap;
+    smw_msize = (size_t)w.cap * sizeof(SmPlayer) + nc * sizeof(SmClub) + nco * sizeof(SmCountry)
+              + ndv * (sizeof(SmDiv) + sizeof(SmLevel)) + 5u * 16u;
+    mkt_test = getenv("SM_RUN_MKT_TEST") && *getenv("SM_RUN_MKT_TEST") == '1';
+    if (getenv("SM_RUN_MKT_EVERY")) mkt_every = (uint32_t)atoi(getenv("SM_RUN_MKT_EVERY")) | 1u;   /* (odd: positions move) */
     tb = slurp(argv[2], &tlen); buf = tb; blen = tlen; bpos = 0;
     if (blen < 4 || memcmp(buf, "SMT1", 4)) die("not SMT1");
     bpos = 4;
@@ -773,6 +944,7 @@ int main(int argc, char **argv)
     if (!win.order || !win.cap) die("memory");
     w.next_pid = w.np;
     if (!plain && !(w.lst = calloc(w.cap, sizeof *w.lst))) die("memory");
+    if ((mkt_test || getenv("SM_RUN_MKT_OUT")) && !lg.row && (!(lg.row = calloc(4u * nc + 1, 2)) || !(lg.str = calloc(nc + 1u, 2)))) die("memory");
     w.ageing = !(getenv("SM_RUN_FROZEN") && *getenv("SM_RUN_FROZEN") == '1');   /* SI; SM_RUN_FROZEN=1: NO (--frozen) */
     if (getenv("SM_RUN_PIDMAP") && *getenv("SM_RUN_PIDMAP")) pidmap_test(&w, getenv("SM_RUN_PIDMAP"));
     check(sm_init(&w, seed, (uint8_t)profile, &a), "sm_init");
@@ -809,18 +981,31 @@ int main(int argc, char **argv)
         if (s > 1) {
             step(&w, 0, s, 0, 0, &mv, &a);
             moves(fm, &mv); trace(ft, "summer", s, mv.n, &w);
+            if (mkt_test) mkt_rt(&w, &a, &mv, 1);
         }
         if (league) leg(&w, 0, &a);
         step(&w, 1, s, 0, 0, &mv, &a);
         moves(fm, &mv); trace(ft, "winter", s, mv.n, &w);
+        if (mkt_test) mkt_rt(&w, &a, &mv, 1);
         if (league) { leg(&w, 1, &a); snt = lg_tables(&w, st, snt, &a); st = lg_all; }
         step(&w, 2, s, st, snt, &mv, &a);
         moves(fm, &mv); trace(ft, "season-end", s, mv.n, &w);
+        if (mkt_test) mkt_rt(&w, &a, &mv, 1);
     }
     fclose(fm); fclose(ft);
     if (lg_out) fclose(lg_out);
     if (league) fprintf(stderr, "sm_run: league driver %u matches in %u slices (budget %u), %.0f ms\n", lg_matches,
                         lg_slices, lg_budget, lg_ms);
+    if (getenv("SM_RUN_MKT_OUT")) {             /* the final world's NAME.MKT (the blob's = the host build's bytes) */
+        MBuf m = { 0, 0, 0, -1 };
+        SmMktHost h;
+        FILE *f = fopen(getenv("SM_RUN_MKT_OUT"), "wb");
+        mkt_host(&h, 0);
+        check(sm_mkt_save(&w, &win, &se, &lg, &mv, &h, mput, &m), "sm_mkt_save");
+        if (!f || fwrite(m.b, 1, m.n, f) != m.n || fclose(f)) die("SM_RUN_MKT_OUT");
+        free(m.b);
+    }
+    if (mkt_test) fprintf(stderr, "sm_run: mkt round trips %u (save = load = save again; the largest %zu B)\n", mkt_n, mkt_max);
     fprintf(stderr, "sm_run: %u seasons, %u ids, np max %u%s, arena peak %u B, summer window max %.1f ms", seasons,
             w.next_pid, npmax, plain ? " (plain)" : "", a.peak, tmax[0]);
     if (budget || hum) fprintf(stderr, ", %u slices (budget %u), %u human moves", nslices, budget, nhuman);

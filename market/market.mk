@@ -1,10 +1,10 @@
 # The CPU clubs' transfer market (market/, docs/market.md): oracle v3i (the Mod's tools/cpumarket/oracle_i.py) in
 # freestanding C. `make market-check`: the host runner against the synthetic world's goldens (tests/market/sample)
 # and the i486 objects with nothing from outside but the format reference. Not in `test` yet (milestone 2 review).
-MARKET      = market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c
+MARKET      = market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c market/sm_mkt.c
 MARKET_H    = market/swosmarket.h market/sm_rules.h format/swc_format.h
 MARKET_I486 = $(OUT)/market_i486/sm_market.o $(OUT)/market_i486/sm_rules.o $(OUT)/market_i486/sm_pidmap.o \
-              $(OUT)/market_i486/sm_smw.o $(OUT)/market_i486/sm_skills.o
+              $(OUT)/market_i486/sm_smw.o $(OUT)/market_i486/sm_skills.o $(OUT)/market_i486/sm_mkt.o
 
 $(OUT)/sm_run: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
 	$(CC) -std=c99 -O1 -g -Wall -Wextra -Wno-missing-field-initializers $(SANITIZE) -Imarket -Iformat -o $@ \
@@ -25,6 +25,7 @@ market-check: market $(OUT)/swc_i486.o
 	SM_RUN_FULLTEST=1 SM_RUN_BUDGET=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b1 | tail -1 | sed 's/^market:/market (windows, season ends and league legs in slices of 1):/'
 	SM_RUN_BUDGET=7 SM_RUN_LG_BUDGET=50 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b7 | tail -1 | sed 's/^market:/market (slices of 7, league legs of 50 matches):/'
 	SM_RUN_PLAIN=1 SM_RUN_BUDGET=13 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-p13 | tail -1 | sed 's/^market:/market (plain, slices of 13):/'
+	SM_RUN_MKT_TEST=1 SM_RUN_MKT_EVERY=37 SM_RUN_BUDGET=7 SM_RUN_LG_BUDGET=50 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-mkt | tail -1 | sed 's/^market:/market (NAME.MKT: saved, read into a fresh world and played on, at every step and 1 slice in 37):/'
 	@nm $(MARKET_I486) | awk '$$1 == "U" { print $$2 }' | sort -u > $(OUT)/market_u.txt
 	@nm $(MARKET_I486) $(OUT)/swc_i486.o | awk 'NF == 3 && $$2 ~ /[TDBRC]/ { print $$3 }' | sort -u > $(OUT)/market_d.txt
 	@if [ -n "$$(comm -23 $(OUT)/market_u.txt $(OUT)/market_d.txt)" ]; then echo "the market's i486 objects need symbols from outside:"; comm -23 $(OUT)/market_u.txt $(OUT)/market_d.txt; exit 1; fi
@@ -65,7 +66,7 @@ market-dos: $(MARKET_DOS)/BENCH.BIN $(MARKET_DOS)/BENCH.COM
 # MARKET.BIN's objects (MC 13/11, option B): the i486 market + the format reference, a section per function / item
 # so mkmarketbin.py's link (--gc-sections from sm_abi) keeps only what the table reaches. The blob itself is the
 # Mod's: tools/cpumarket/mkmarketbin.py SCE_DIR OUT (it runs this target).
-BLOB_SRC  = market/sm_abi.c market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c format/swc_format.c
+BLOB_SRC  = market/sm_abi.c market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c market/sm_mkt.c format/swc_format.c
 BLOB_I486 = $(patsubst %.c,$(OUT)/market_blob/%.o,$(notdir $(BLOB_SRC)))
 
 $(OUT)/market_blob/%.o: market/%.c $(MARKET_H) | $(OUT)

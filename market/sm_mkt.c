@@ -1,0 +1,300 @@
+/* NAME.MKT v1, the market's save (the Mod's sidecar next to a career's .CAR; MC 13/11 Q1: the engine's one format):
+   sm_mkt_save writes it through the caller's put(), sm_mkt_begin / feed / end read it as a stream (chunks of any
+   size, as SMW1). The Mod's exe (tools/mkthook.c, through MARKET.BIN's table), the host runner (tests/market/
+   sm_run.c, SM_RUN_MKT_TEST) and the Mod's tools/cpumarket/mkt.py use these and nothing else. Freestanding.
+
+   Layout (little-endian, docs/market.md "NAME.MKT"): a 128-B header, 9 sections, the FNV-1a of every byte before it.
+     header  +0 'SMK1'  +4 u16 format (1)  +6 u16 rules (SM_RULES_VERSION)  +8 u32 the file's size
+             +12 u32 the .CAR's FNV-1a (pairing)  +16 u32 SmLeague.played's FNV-1a (host)  +20 u8 world  +21 u8 the
+             'MK' byte's copy  +22 u8 profile  +23 u8 open  +24 u8 lg_open  +25 u8 ageing  +26 u16 nkeys  +28 u16 nc
+             +30 u16 human  +32 u16 human2  +34 u16 start_year  +36 u32 season  +40 next_pid  +44 np  +48 freed
+             +52 nlog  +56 u64 seed  +64 i32 q0  +68 drift  +72 base_min  +76 u32 x 9 the sections' sizes
+             +112..127 0
+     sections  hpid: 32 x u32 (host: the human squad's record -> pid)   c6: u8 x 256 per country the career season
+               of its last season end + u16 x 256 its year counter (C6 point 5, MC 13/11: reserved, 0 until C6)
+               levels: level_base, level_youth (i32 x nkeys each)   players: SmPlayer x np (16 B)
+               clubs: per club SmClub's 32-B head + its n player indices (u32)   win: SM_WIN_SAVE(nc, nkeys)
+               se: SM_SE_SAVE(nkeys)   lg: SM_LG_SAVE(nc)   log: SmMove x nlog (the CPU moves not shown yet)
+   The reader refuses (SM_E_ARG) another tag / format / rules version, a size that is not exactly what the header's
+   counts give, any field out of range, bytes after the end, a truncated file, a bad FNV; past its first error every
+   call returns it. The world it reads into is the shipped snapshot's (sm_smw: pl[cap], cl[nc], co, dv, lv; nc and
+   nkeys must match); after an error it is undefined (the host restarts from the snapshot: the market-off path). */
+#include "swosmarket.h"
+
+#define MK_MAGIC 0x314B4D53u                                    /* 'SMK1' */
+enum { PH_HEAD, PH_HPID, PH_C6S, PH_C6Y, PH_LVB, PH_LVY, PH_PL, PH_CLH, PH_CLP, PH_WINH, PH_WINO, PH_WINC, PH_SEH,
+       PH_SES, PH_LGH, PH_LGR, PH_LGS, PH_LOG, PH_FNV, PH_DONE, PH_BAD };
+
+__attribute__((noinline)) static uint32_t rd(const uint8_t *p)        /* u32 LE */
+{
+    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+__attribute__((noinline)) static void wr(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24);
+}
+
+/* the packed heads' fields: {byte offset in the head, width, record (0 world, 1 host, 2 win, 3 se, 4 lg; +8: in
+   the header, a field the loaded world must already have), offset in the record}. Little-endian hosts only (x86):
+   a field's bytes are its value's. */
+typedef struct { uint8_t at, n, rec, off; } Fld;
+#define F(at, n, rec, T, m) { at, n, rec, (uint8_t)__builtin_offsetof(T, m) }
+typedef char sm_assert_fld[__builtin_offsetof(SmWorld, human2) < 256 && sizeof(SmMktHost) < 1024 ? 1 : -1];
+static const Fld f_head[] = {
+    F(12, 4, 1, SmMktHost, car_fnv), F(16, 4, 1, SmMktHost, played_fnv), F(20, 1, 1, SmMktHost, world),
+    F(21, 1, 1, SmMktHost, mk), F(22, 1, 0, SmWorld, profile), F(23, 1, 0, SmWorld, open),
+    F(24, 1, 0, SmWorld, lg_open), F(25, 1, 0, SmWorld, ageing), F(26, 2, 8, SmWorld, nkeys), F(28, 2, 8, SmWorld, nc),
+    F(30, 2, 0, SmWorld, human), F(32, 2, 0, SmWorld, human2), F(34, 2, 8, SmWorld, start_year),
+    F(36, 4, 0, SmWorld, season), F(40, 4, 0, SmWorld, next_pid), F(44, 4, 0, SmWorld, np), F(48, 4, 0, SmWorld, freed),
+    F(56, 8, 0, SmWorld, seed), F(64, 4, 0, SmWorld, q0), F(68, 4, 0, SmWorld, drift), F(72, 4, 0, SmWorld, base_min),
+};
+static const Fld f_win[] = {
+    F(0, 1, 2, SmWin, phase), F(1, 1, 2, SmWin, kind), F(2, 2, 2, SmWin, nbuy), F(4, 2, 2, SmWin, next),
+    F(6, 2, 2, SmWin, pad), F(8, 4, 2, SmWin, wno), F(12, 16, 2, SmWin, rng),
+};
+static const Fld f_se[] = { F(0, 1, 3, SmSeasonEnd, phase), F(4, 4, 3, SmSeasonEnd, next) };
+static const Fld f_lg[] = { F(0, 1, 4, SmLeague, phase), F(1, 1, 4, SmLeague, leg), F(2, 1, 4, SmLeague, done),
+                            F(4, 2, 4, SmLeague, next) };
+#undef F
+
+/* dir 0: the records' fields -> b; 1: b -> the records (the +8 ones: compared, 1 = they differ) */
+__attribute__((noinline)) static int pack(uint8_t *b, void *const *rec, const Fld *t, uint32_t nf, int dir)
+{
+    uint32_t i, k;
+    for (i = 0; i < nf; i++) {
+        uint8_t *p = (uint8_t *)rec[t[i].rec & 7] + t[i].off, *q = b + t[i].at;
+        for (k = 0; k < t[i].n; k++) {
+            if (!dir) q[k] = p[k];
+            else if (t[i].rec & 8) { if (q[k] != p[k]) return 1; }
+            else p[k] = q[k];
+        }
+    }
+    return 0;
+}
+#define NF(t) (sizeof t / sizeof t[0])
+
+__attribute__((noinline)) static void sizes(const SmWorld *w, uint32_t clubs, uint32_t nlog, uint32_t *z)
+{
+    z[0] = 4u * SM_MKT_HPID, z[1] = 3u * SM_MKT_NCO, z[2] = 8u * w->nkeys, z[3] = 16u * w->np, z[4] = clubs;
+    z[5] = SM_WIN_SAVE(w->nc, w->nkeys), z[6] = SM_SE_SAVE(w->nkeys), z[7] = SM_LG_SAVE(w->nc), z[8] = 16u * nlog;
+}
+
+/* ---- the writer ---------------------------------------------------------------------------------------------- */
+typedef struct { SmPut put; void *ctx; uint32_t h; int err; } Out;
+
+__attribute__((noinline)) static void out(Out *o, const void *p, uint32_t n)
+{
+    if (o->err || !n) return;
+    o->h = swc_fnv1a_more(o->h, p, n);
+    o->err = o->put(o->ctx, p, n);
+    if (o->err > 0) o->err = 0;
+}
+
+/* ---- the reader ---------------------------------------------------------------------------------------------- */
+__attribute__((noinline)) static uint8_t *region(SmMkt *s, uint32_t *n)                  /* the current phase's bytes still to come */
+{
+    SmWorld *w = s->w;
+    SmClub *c = &w->cl[s->i];
+    uint8_t *p;
+    switch (s->ph) {
+    case PH_HEAD: p = s->b, *n = 128; break;
+    case PH_HPID: p = (uint8_t *)s->h->hpid, *n = s->z[0]; break;
+    case PH_C6S:  p = s->h->c6_season, *n = SM_MKT_NCO; break;
+    case PH_C6Y:  p = (uint8_t *)s->h->c6_year, *n = 2u * SM_MKT_NCO; break;
+    case PH_LVB:  p = (uint8_t *)w->level_base, *n = 4u * w->nkeys; break;
+    case PH_LVY:  p = (uint8_t *)w->level_youth, *n = 4u * w->nkeys; break;
+    case PH_PL:   p = (uint8_t *)w->pl, *n = s->z[3]; break;
+    case PH_CLH:  p = (uint8_t *)c, *n = 32; break;
+    case PH_CLP:  p = (uint8_t *)c->players, *n = 4u * c->n; break;
+    case PH_WINH: p = s->b, *n = 28; break;
+    case PH_WINO: p = (uint8_t *)s->win->order, *n = 2u * w->nc; break;
+    case PH_WINC: p = (uint8_t *)s->win->cap, *n = 4u * w->nkeys; break;
+    case PH_SEH:  case PH_LGH: p = s->b, *n = 8; break;
+    case PH_SES:  p = (uint8_t *)s->se->smed, *n = 4u * w->nkeys; break;
+    case PH_LGR:  p = (uint8_t *)s->lg->row, *n = 8u * w->nc; break;
+    case PH_LGS:  p = (uint8_t *)s->lg->str, *n = 2u * w->nc; break;
+    case PH_LOG:  p = (uint8_t *)s->log->m, *n = s->z[8]; break;
+    case PH_FNV:  p = s->b, *n = 4; break;
+    default:      p = 0, *n = 0; break;
+    }
+    *n -= s->off;
+    return p ? p + s->off : 0;
+}
+
+__attribute__((noinline)) static int head(SmMkt *s)
+{
+    SmWorld *w = s->w;
+    const uint8_t *b = s->b;
+    void *rec[5] = { w, s->h, s->win, s->se, s->lg };
+    uint32_t i, z[9], sum = 132, np = rd(b + 44), nlog = rd(b + 52);
+    for (i = 112; i < 128; i++) if (b[i]) return SM_E_ARG;
+    if (rd(b) != MK_MAGIC || rd(b + 4) != (1u | SM_RULES_VERSION << 16) || pack(s->b, rec, f_head, NF(f_head), 1))
+        return SM_E_ARG;                                        /* (pack also checks nkeys, nc, start_year) */
+    if (b[22] > 1 || b[23] > 2 || b[24] > 1 || b[25] > 1 || (b[30] | b[31] << 8) > w->nc || (b[32] | b[33] << 8) > w->nc
+        || np > w->cap || np > rd(b + 40) || nlog > s->log->max)
+        return SM_E_ARG;
+    w->np = np;
+    for (i = 0; i < 9; i++) s->z[i] = rd(b + 76 + 4 * i);
+    if (s->z[4] < 32u * w->nc || s->z[4] > (32u + 4u * SM_SQUAD_CAP) * w->nc) return SM_E_ARG;
+    sizes(w, s->z[4], nlog, z);
+    for (i = 0; i < 9; i++) { if (s->z[i] != z[i]) return SM_E_ARG; sum += z[i]; }
+    if (rd(b + 8) != sum) return SM_E_ARG;
+    s->log->n = nlog;
+    w->lst_np = 0;                                              /* (the kept role lists: rebuilt by the next step) */
+    w->level_base = swc_alloc(s->a, 4u * w->nkeys);             /* (as sm_init: the arena's first allocations) */
+    w->level_youth = swc_alloc(s->a, 4u * w->nkeys);
+    if (!w->level_base || !w->level_youth) return SM_E_NOMEM;
+    s->left = s->z[4];
+    return SM_OK;
+}
+
+__attribute__((noinline)) static int done(SmMkt *s)                                       /* the current phase's bytes are in: check, go on */
+{
+    SmWorld *w = s->w;
+    SmClub *c = &w->cl[s->i];
+    const uint8_t *b = s->b;
+    void *rec[5] = { w, s->h, s->win, s->se, s->lg };
+    uint32_t j;
+    switch (s->ph) {
+    case PH_HEAD:
+        return head(s);
+    case PH_CLH:
+        if (c->n > SM_SQUAD_CAP || 32u + 4u * c->n > s->left) return SM_E_ARG;
+        s->left -= 32u + 4u * c->n;
+        for (j = c->n; j < SM_SQUAD_CAP; j++) c->players[j] = 0;
+        return SM_OK;
+    case PH_CLP:
+        for (j = 0; j < c->n; j++) if (c->players[j] >= w->np) return SM_E_ARG;
+        return SM_OK;
+    case PH_WINH:
+        pack(s->b, rec, f_win, NF(f_win), 1);
+        return b[0] > 1 || b[1] > 1 || s->win->nbuy > w->nc || s->win->next > s->win->nbuy ? SM_E_ARG : SM_OK;
+    case PH_SEH:
+        pack(s->b, rec, f_se, NF(f_se), 1);
+        return b[0] > 5 || b[1] || b[2] || b[3] ? SM_E_ARG : SM_OK;
+    case PH_LGH:
+        pack(s->b, rec, f_lg, NF(f_lg), 1);
+        return b[0] > 1 || b[1] > 1 || b[2] > 3 || b[3] || b[6] || b[7] || s->lg->next > w->ndv ? SM_E_ARG : SM_OK;
+    case PH_FNV:
+        return rd(b) != s->fnv ? SM_E_ARG : SM_OK;
+    default:
+        return SM_OK;
+    }
+}
+
+__attribute__((noinline)) static void next(SmMkt *s)                                      /* the phase after the current one */
+{
+    s->off = 0;
+    if (s->ph == PH_CLH) { s->ph = PH_CLP; return; }
+    if (s->ph == PH_CLP) { s->ph = ++s->i < s->w->nc ? PH_CLH : PH_WINH; return; }
+    s->ph++;
+    if (s->ph == PH_CLH && !s->w->nc) s->ph = PH_WINH;
+}
+
+int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const SmLeague *lg, const SmMoves *log,
+                const SmMktHost *h, SmPut put, void *ctx)
+{   /* the reader's own phase sequence (region / next), the heads packed by the same tables */
+    Out o = { put, ctx, 0x811C9DC5u, 0 };
+    SmMkt s;
+    uint32_t i, n, total = 132, clubs;
+    uint8_t *p;
+    if (!w || !win || !se || !lg || !log || !h || !put || w->open > 2 || !w->level_base || !w->level_youth
+        || !win->order || !win->cap || !se->smed || !lg->row || !lg->str || (log->n && !log->m))
+        return SM_E_ARG;
+    for (i = 0; i < sizeof s; i++) ((uint8_t *)&s)[i] = 0;
+    s.w = (SmWorld *)w, s.h = (SmMktHost *)h, s.win = (SmWin *)win, s.se = (SmSeasonEnd *)se, s.lg = (SmLeague *)lg;
+    s.log = (SmMoves *)log;
+    void *rec[5] = { s.w, s.h, s.win, s.se, s.lg };
+    for (i = 0, clubs = 32u * w->nc; i < w->nc; i++) clubs += 4u * w->cl[i].n;
+    sizes(w, clubs, log->n, s.z);
+    for (i = 0; i < 9; i++) wr(s.b + 76 + 4 * i, s.z[i]), total += s.z[i];
+    wr(s.b, MK_MAGIC), wr(s.b + 4, 1u | SM_RULES_VERSION << 16), wr(s.b + 8, total), wr(s.b + 52, log->n);
+    pack(s.b, rec, f_head, NF(f_head), 0);
+    for (s.ph = PH_HEAD; s.ph < PH_FNV; next(&s)) {
+        if (s.ph == PH_WINH || s.ph == PH_SEH || s.ph == PH_LGH) {
+            for (i = 0; i < 28; i++) s.b[i] = 0;
+            pack(s.b, rec, s.ph == PH_WINH ? f_win : s.ph == PH_SEH ? f_se : f_lg,
+                 s.ph == PH_WINH ? NF(f_win) : s.ph == PH_SEH ? NF(f_se) : NF(f_lg), 0);
+        }
+        p = region(&s, &n);
+        out(&o, p, n);
+    }
+    wr(s.b, o.h);
+    if (!o.err) o.err = o.put(o.ctx, s.b, 4);                  /* (the FNV itself is not hashed) */
+    return o.err < 0 ? o.err : SM_OK;
+}
+
+int sm_mkt_begin(SmMkt *s, SmWorld *w, SmWin *win, SmSeasonEnd *se, SmLeague *lg, SmMoves *log, SmMktHost *h,
+                 SwcArena *a)
+{
+    uint32_t i;
+    if (!s) return SM_E_ARG;
+    for (i = 0; i < sizeof *s; i++) ((uint8_t *)s)[i] = 0;
+    s->ph = PH_BAD, s->err = SM_E_ARG;
+    if (!w || !win || !se || !lg || !log || !h || !a || !w->pl || !w->nkeys || !win->order || !win->cap || !se->smed
+        || !lg->row || !lg->str || (!log->m && log->max))
+        return SM_E_ARG;
+    s->w = w, s->win = win, s->se = se, s->lg = lg, s->log = log, s->h = h, s->a = a;
+    s->fnv = 0x811C9DC5u, s->ph = PH_HEAD, s->err = 0;
+    return SM_OK;
+}
+
+int sm_mkt_feed(SmMkt *s, const uint8_t *p, uint32_t n)
+{
+    uint32_t k, m;
+    uint8_t *d;
+    int e;
+    if (!s || s->ph == PH_BAD) return s ? s->err : SM_E_ARG;
+    while (n) {
+        if (s->ph == PH_DONE) { s->ph = PH_BAD; return s->err = SM_E_ARG; }    /* (bytes after the end) */
+        d = region(s, &m);
+        if (m > n) m = n;
+        for (k = 0; k < m; k++) d[k] = p[k];
+        if (s->ph != PH_FNV) s->fnv = swc_fnv1a_more(s->fnv, p, m);
+        p += m, n -= m, s->off += m;
+        while (s->ph != PH_DONE && (region(s, &m), !m)) {
+            if ((e = done(s))) { s->ph = PH_BAD; return s->err = (int8_t)e; }
+            next(s);
+        }
+    }
+    return SM_OK;
+}
+
+int sm_mkt_end(SmMkt *s)
+{
+    SmWorld *w;
+    uint32_t i, j, inclub = 0, sq = 0;
+    if (!s || s->ph == PH_BAD) return s ? s->err : SM_E_ARG;
+    w = s->w;
+    if (s->ph != PH_DONE) goto bad;                             /* (a truncated file) */
+    for (i = 0; i < w->np; i++) {                               /* ascending ids below next_pid, fields in range */
+        const SmPlayer *p = &w->pl[i];
+        if ((i && p->pid <= w->pl[i - 1].pid) || p->pid >= w->next_pid || p->role >= SM_ROLES || p->q > SM_Q_MAX16
+            || p->club < SM_RETIRED || p->club >= (int32_t)w->nc)
+            goto bad;
+        inclub += p->club >= 0;
+    }
+    for (i = 0; i < w->ndv; i++) w->dv[i].count = 0;
+    for (i = 0; i < w->nc; i++) {                               /* each listed player is the club's; rc, dv counts */
+        SmClub *c = &w->cl[i];
+        for (j = 0; j < SM_ROLES; j++) c->rc[j] = 0;
+        for (j = 0; j < c->n; j++) {
+            const SmPlayer *p = &w->pl[c->players[j]];
+            if (p->club != (int32_t)i) goto bad;
+            c->rc[p->role]++;
+        }
+        sq += c->n;
+        if (c->lcountry != SM_NONE16 && c->div >= 0) {
+            if (c->lcountry >= w->nco || (uint32_t)c->div >= w->co[c->lcountry].nd) goto bad;
+            w->dv[w->co[c->lcountry].d0 + c->div].count++;
+        }
+    }
+    if (sq != inclub || (w->open == 1) != (s->win->phase == 1) || (w->open == 2) != (s->se->phase != 0)
+        || w->lg_open != (s->lg->phase == 1))
+        goto bad;
+    return SM_OK;
+bad:
+    s->ph = PH_BAD;
+    return s->err = SM_E_ARG;
+}

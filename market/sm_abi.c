@@ -8,4 +8,5 @@ __attribute__((section(".smabi"), used)) const SmAbi sm_abi = {
     sm_season_end, sm_season_end_begin, sm_season_end_step, sm_league_begin, sm_league_step, sm_league_tables,
     sm_compact, sm_hash, sm_pidmap_open, sm_pidmap_loc, sm_pidmap_retired, swc_init, swc_fnv1a, swc_fnv1a_more,
     sm_kind_names, sm_reason_names, sm_smw_begin, sm_smw_feed, sm_smw_end, sm_q_skills, sm_gen_pos,
+    sm_mkt_save, sm_mkt_begin, sm_mkt_feed, sm_mkt_end,
 };

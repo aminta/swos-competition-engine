@@ -301,17 +301,58 @@ int sm_smw_end(SmSmw *s, uint32_t *used);
 int sm_q_skills(uint16_t q, uint8_t pos, const uint8_t *tmpl, const uint8_t *old, uint8_t *out);
 int sm_gen_pos(uint8_t role, uint32_t pid, const uint8_t *cnt);
 
+/* ---- NAME.MKT v1, the market's save (sm_mkt.c; MC 13/11 Q1: one format for the exe, the host runner and the Mod's
+   mkt.py). sm_mkt_save writes the world + the open window / season end / league leg + the block log (the CPU moves
+   not shown yet) + the host's block through put(ctx, p, n) (< 0: an error, returned at once - nothing more is
+   written: the caller's atomic save drops the file); the reader takes the file in chunks of any size into a world
+   that holds the shipped snapshot (sm_smw: the same nc / nkeys / start_year, pl[cap]), a FRESH arena (level_base /
+   level_youth are its first allocations, as sm_init's) and the host's arrays (win.order / cap, se.smed, lg.row /
+   str, log.m[max]). end checks the players (ascending pids below next_pid, fields in range), the clubs' lists (each
+   listed player is the club's, every club player listed once), rebuilds the role and division counts, the phases
+   against open / lg_open. Any refusal: SM_E_ARG (SM_E_NOMEM: the arena), the world undefined (the market-off path:
+   the snapshot again + sm_init). The layout: sm_mkt.c's head comment. */
+#define SM_MKT_HPID 32u                    /* the human squad's records (a TEAM record 16 + XTRA 14 + 2: <= 32) */
+#define SM_MKT_NCO  256u                   /* C6 point 5's per-country block (the exe's country ids) */
+typedef struct {
+    uint32_t car_fnv, played_fnv;          /* the .CAR's FNV-1a (pairing), SmLeague.played's (host) */
+    uint8_t  world, mk;                    /* the world id, the 'MK' save item's copy (the ageing option) */
+    uint8_t  pad[2];
+    uint32_t hpid[SM_MKT_HPID];            /* host: the human squad's record slot -> pid (SM_PID_NONE: none) */
+    uint8_t  c6_season[SM_MKT_NCO];        /* C6: per country the career season of its last season end (0 until C6) */
+    uint16_t c6_year[SM_MKT_NCO];          /* C6: per country its year counter (ages; 0 until C6) */
+} SmMktHost;
+typedef int (*SmPut)(void *ctx, const void *p, uint32_t n);
+typedef struct {
+    SmWorld *w;
+    SmWin *win;
+    SmSeasonEnd *se;
+    SmLeague *lg;
+    SmMoves *log;
+    SmMktHost *h;
+    SwcArena *a;
+    uint32_t off, i, left, fnv, z[9];
+    uint8_t b[128];
+    uint8_t ph;
+    int8_t err;
+} SmMkt;
+int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const SmLeague *lg, const SmMoves *log,
+                const SmMktHost *h, SmPut put, void *ctx);
+int sm_mkt_begin(SmMkt *s, SmWorld *w, SmWin *win, SmSeasonEnd *se, SmLeague *lg, SmMoves *log, SmMktHost *h,
+                 SwcArena *a);
+int sm_mkt_feed(SmMkt *s, const uint8_t *p, uint32_t n);
+int sm_mkt_end(SmMkt *s);
+
 /* ---- MARKET.BIN (MC 13/11, option B): the market as a blob the exe loads at career load into its market alloc.
    The Mod's tools/cpumarket/mkmarketbin.py links `make market-blob`'s objects (sm_abi first) into one image at 0
    and writes it with its R_386_32 sites; the exe's loader (the Mod's mkthook.c) checks it and adds the base. The
    exe calls the market ONLY through this table (sm_abi, the image's first bytes), and the blob calls nothing in the
    exe: its data comes in as pointer arguments. SM_ABI_VERSION goes up with any change to the table or to a record
    the host shares (the sz_* fields let the loader check its own header against the blob's). */
-#define SM_ABI_VERSION 3u                 /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos) */
+#define SM_ABI_VERSION 4u                 /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT) */
 typedef struct {
     uint32_t abi, size;                /* SM_ABI_VERSION, sizeof(SmAbi) */
-    uint16_t sz[12];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
-                                          SmLeague, SmTable, SmPidMap, SwcArena, SmSmw */
+    uint16_t sz[14];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
+                                          SmLeague, SmTable, SmPidMap, SwcArena, SmSmw, SmMktHost, SmMkt */
     int  (*init)(SmWorld *w, uint64_t seed, uint8_t profile, SwcArena *a);
     uint32_t (*room)(const SmWorld *w, int what);
     int  (*window)(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);
@@ -340,10 +381,16 @@ typedef struct {
     int  (*smw_end)(SmSmw *s, uint32_t *used);
     int  (*q_skills)(uint16_t q, uint8_t pos, const uint8_t *tmpl, const uint8_t *old, uint8_t *out);
     int  (*gen_pos)(uint8_t role, uint32_t pid, const uint8_t *cnt);
+    int  (*mkt_save)(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const SmLeague *lg,
+                     const SmMoves *log, const SmMktHost *h, SmPut put, void *ctx);
+    int  (*mkt_begin)(SmMkt *s, SmWorld *w, SmWin *win, SmSeasonEnd *se, SmLeague *lg, SmMoves *log, SmMktHost *h,
+                      SwcArena *a);
+    int  (*mkt_feed)(SmMkt *s, const uint8_t *p, uint32_t n);
+    int  (*mkt_end)(SmMkt *s);
 } SmAbi;
 #define SM_ABI_SIZES { sizeof(SmWorld), sizeof(SmPlayer), sizeof(SmClub), sizeof(SmMove), sizeof(SmMoves), \
                        sizeof(SmWin), sizeof(SmSeasonEnd), sizeof(SmLeague), sizeof(SmTable), sizeof(SmPidMap), \
-                       sizeof(SwcArena), sizeof(SmSmw) }
+                       sizeof(SwcArena), sizeof(SmSmw), sizeof(SmMktHost), sizeof(SmMkt) }
 extern const SmAbi sm_abi;             /* (sm_abi.c, i486 blob builds only) */
 
 /* The market alloc's budget (mercato-integration.md section 1, MC 13/11): one block the exe allocates at career
