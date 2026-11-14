@@ -169,11 +169,14 @@ static int last_before(const Units *u, int w)       /* max([x for x in u if x < 
     return r < 0 ? u->u[0] : r;
 }
 
+static Units U[MAXD];
+static Win W[MAXW];
+static int g_nw, g_nd;                                  /* the last calendar read (swcc_slot4_check) */
+
 static int one(Diag *d, JNode *cal, Out *o, int k)
 {
-    static Units U[MAXD];
-    static Win W[MAXW];
     int nw = 0, nd, first, last;
+    g_nw = g_nd = 0;
     JNode *divs = json_get(cal, "divisions");
     if (only(d, cal, "first,last,divisions,season_end,stages,supercups,cupd,unresolved")) return -1;
     {
@@ -275,6 +278,7 @@ static int one(Diag *d, JNode *cal, Out *o, int k)
     }
     for (int i = 1; i < nw; i++)                        /* insertion sort, stable (as Python's sorted) */
         for (int j = i; j > 0 && win_cmp(&W[j - 1], &W[j]) > 0; j--) { Win t = W[j]; W[j] = W[j - 1]; W[j - 1] = t; }
+    g_nw = nw; g_nd = nd;
     /* the keys sorted as strings: "0" "1" "10" "11" "2" ... then "unresolved" */
     char key[MAXD][4];
     int ord[MAXD], no = 0, has[MAXD] = { 0 };
@@ -315,6 +319,20 @@ int swcc_slot4_check(JNode *cal, char *err, size_t errn)
     else one(&d, cal, &o, 0);
     free(o.p);
     return d.nerr;
+}
+
+/* the windows of the slot4 last checked (swcc_slot4_check returned 0): sorted by (division, B, E, user) */
+int swcc_slot4_ndiv(void) { return g_nd; }
+int swcc_slot4_nwin(void) { return g_nw; }
+void swcc_slot4_win(int i, int *div, int *b, int *e, const char **user)
+{
+    *div = W[i].div; *b = W[i].b; *e = W[i].e; *user = W[i].user;
+}
+int swcc_slot4_prev(int div, int u)          /* division div's last league unit before u, -1 none */
+{
+    int r = -1;
+    if (div >= 0 && div < g_nd) for (int i = 0; i < U[div].n; i++) if (U[div].u[i] < u && U[div].u[i] > r) r = U[div].u[i];
+    return r;
 }
 
 typedef struct { const char *cc; JNode *cal; } Cc;

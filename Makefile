@@ -2,7 +2,7 @@
 CC      ?= clang
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -Wno-missing-field-initializers
 FORMAT   = format/swc_format.c
-SWCC     = swcc/swcc.c swcc/json.c swcc/slot4.c
+SWCC     = swcc/swcc.c swcc/json.c swcc/slot4.c rules/sr_port.c
 OUT      = build
 PROFILE  = $(CURDIR)/profiles/swos9697.json
 RULES    = $(wildcard rules/*.c)
@@ -264,6 +264,8 @@ test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec
 	$(OUT)/swcc compile tests/specs/ok/v18_slot4.json -o $(OUT)/s4_with.swc >/dev/null
 	$(OUT)/swcc compile tests/specs/ok/v18_no_slot4.json -o $(OUT)/s4_without.swc >/dev/null
 	cmp $(OUT)/s4_with.swc $(OUT)/s4_without.swc && echo "PASS: a league's slot4 (swc/1.8) adds no .SWC bytes"
+	$(OUT)/swcc compile tests/specs/ok/v18_port.json -o $(OUT)/s4_port.swc >/dev/null
+	cmp $(OUT)/s4_port.swc $(OUT)/s4_without.swc && echo "PASS: ported rounds' weeks (swc/1.8) add no .SWC bytes"
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/draw17 20000
 	for s in v15_stage_cup v15_protect_chain v16_caf_cup v17_acl2_region; do $(OUT)/swcc compile tests/specs/ok/$$s.json -o $(OUT)/$$s.swc >/dev/null && \
 	    ASAN_OPTIONS=detect_leaks=0 $(OUT)/stage15 $(OUT)/$$s.swc 1000 || exit 1; done
