@@ -6,6 +6,7 @@
 #include "swcc.h"
 #include "json.h"
 #include "slot4.h"
+#include "../rules/swosrules.h"
 #include "../format/swc_format.h"
 
 #include <stdarg.h>
@@ -1614,6 +1615,17 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                         if (np > 1) ties *= np;             /* (the count checks: every league's ties) */
                     }
                     int_in(c, need(c, r, "legs", J_NUM, rp), "legs", rp, 1, 2, &rl);
+                    {                               /* v1.8: the round's career weeks, a ported round (milestone C) */
+                        JNode *wk = opt(c, r, "weeks", J_ARR, rp);
+                        if (wk) {
+                            need_minor(c, wk, rp, 8, "a round's 'weeks'");
+                            long w[2] = { 0, 0 };
+                            int k = 0;
+                            for (JNode *q = wk->child; q && k < 2; q = q->next, k++) int_in(c, q, "weeks", rp, 0, 511, &w[k]);
+                            if (wk->n != rl) ERR(wk, rp, "'weeks': one week a leg (%ld)", rl);
+                            else if (rl == 2 && w[1] <= w[0]) ERR(wk, rp, "'weeks': the second leg after the first");
+                        }
+                    }
                     int_in(c, opt(c, r, "byes", J_NUM, rp), "byes", rp, 0, 1024, &byes);
                     h = enum_member(c, need(c, r, "home", J_STR, rp), "home", rp, HOMES, NE(HOMES));
                     pr = enum_member(c, need(c, r, "pairing", J_STR, rp), "pairing", rp, PAIRS, NE(PAIRS));
@@ -2396,6 +2408,101 @@ static void check_second_floor(C *c)
 /* v1.4: countries.<c>.files -- every league of that country in exactly one file, each a league of that country; a
    file's rows (its leagues' clubs + its pool rows) <= 256; file numbers unique, no file shared with another country;
    pool rows in one file at most (the engine's sr_reg_build) */
+/* v1.8 (milestone C): every ported round ('weeks') against the fixture port's rules, through the engine's own
+   sr_port_check (docs/fixture-port.md): club-agnostic, the career club may be any entrant of any division of the
+   country -- for each division, one fixture a round with the same club at home in every round (rule 5 along the
+   rounds: a round ends before the next is installed), checked against that division's slot-4 windows (rule 6, the
+   country's league 'slot4'), installed at the division's last league unit before it (a lower bound of the game's
+   advance: conservative for rules 5 and 6). Rules 2-4 too; rule 1 (the league that week) is the run time's. */
+typedef struct { int div; } PortCtx;
+#define PORT_T0 SR_PORT_TEAM(1, 0)
+static int32_t port_wins(void *ctx, uint16_t team, uint16_t (*out)[2], int32_t max)
+{
+    const PortCtx *pc = ctx;
+    int32_t n = 0;
+    if (team != PORT_T0) return 0;
+    for (int i = 0; i < swcc_slot4_nwin(); i++) {
+        int d, b, e;
+        const char *u;
+        swcc_slot4_win(i, &d, &b, &e, &u);
+        if (d != pc->div) continue;
+        if (n < max) { out[n][0] = (uint16_t)b; out[n][1] = (uint16_t)e; }
+        n++;
+    }
+    return n;
+}
+static int32_t port_prev(void *ctx, uint16_t u) { return swcc_slot4_prev(((const PortCtx *)ctx)->div, u); }
+
+static void check_port(C *c)
+{
+    for (int i = 0; i < c->ncomps; i++) {
+        JNode *cp = c->comps[i], *stages = json_get(cp, "stages"), *s4 = NULL, *first = NULL;
+        const char *cc = jstr(cp, "country"), *cid = jstr(cp, "id");
+        sr_port_fixture f[SR_PORT_MAX];
+        JNode *at[SR_PORT_MAX];
+        const char *sid[SR_PORT_MAX];
+        int rno[SR_PORT_MAX], n = 0;
+        char path[200];
+        pathf(path, sizeof path, "%s", cid ? cid : "?");
+        for (JNode *st = stages && stages->type == J_ARR ? stages->child : NULL; st; st = st->next) {
+            JNode *rr = st->type == J_OBJ ? json_get(st, "rounds") : NULL;
+            int ri = 0;
+            for (JNode *r = rr && rr->type == J_ARR ? rr->child : NULL; r; r = r->next, ri++) {
+                JNode *wk = r->type == J_OBJ ? json_get(r, "weeks") : NULL, *lg = r->type == J_OBJ ? json_get(r, "legs") : NULL;
+                if (!wk || wk->type != J_ARR || !wk->n) continue;
+                if (!first) first = wk;
+                if (n == SR_PORT_MAX) { ERR(wk, path, "port: more than %d ported rounds", SR_PORT_MAX); break; }
+                memset(&f[n], 0, sizeof f[n]);
+                f[n].match_id = (uint32_t)(n + 1);
+                f[n].unit1 = (uint16_t)json_at(wk, 0)->num;
+                f[n].unit2 = (uint16_t)json_at(wk, wk->n - 1)->num;
+                f[n].legs = (uint8_t)(lg && lg->type == J_NUM ? lg->num : 1);
+                f[n].level = SR_PORT_LV_ET_PENS;
+                f[n].home = PORT_T0;
+                f[n].away = SR_PORT_TEAM(2, n + 1);
+                at[n] = wk; sid[n] = jstr(st, "id"); rno[n] = ri + 1;
+                n++;
+            }
+        }
+        if (!n) continue;
+        for (int k = 0; k < c->ncomps && !s4; k++) {
+            const char *kk = jstr(c->comps[k], "kind"), *kc = jstr(c->comps[k], "country");
+            if (kk && kc && cc && !strcmp(kk, "league") && !strcmp(kc, cc)) s4 = json_get(c->comps[k], "slot4");
+        }
+        char e[200] = "";
+        if (!s4) { ERR(first, path, "port: a round with 'weeks' needs its country's league 'slot4' (the slot-4 windows)"); continue; }
+        if (swcc_slot4_check(s4, e, sizeof e)) continue;        /* (reported with the league) */
+        for (int d = 0; d < swcc_slot4_ndiv(); d++) {
+            PortCtx pc = { d };
+            const sr_port_host h = { 0, 0, 0, port_prev, port_wins, &pc };
+            int32_t bad = -1, r = sr_port_check(f, n, 0, SR_PORT_NONE, &h, &bad);
+            if (!r) continue;
+            const sr_port_fixture *x = &f[bad];
+            if (r == SR_PORT_E_SLOT4_RESERVED) {
+                for (int w = 0; w < swcc_slot4_nwin(); w++) {
+                    int dv, b, en;
+                    const char *u;
+                    swcc_slot4_win(w, &dv, &b, &en, &u);
+                    if (dv != d || x->unit2 < b || port_prev(&pc, x->unit1) >= en) continue;
+                    ERR(at[bad], path, "port: fixture %s round %d [%u, %u] meets slot-4 window [%d, %s%d] of %s (division %d)",
+                        sid[bad] ? sid[bad] : "?", rno[bad], x->unit1, x->unit2, b, en == 65535 ? "END " : "", en, u, d);
+                    break;
+                }
+            } else if (r == SR_PORT_E_R5)
+                ERR(at[bad], path, "port: %s round %d [%u, %u] starts before the round before it ends (rule 5: a club's next "
+                    "fixture is installed at the advance before it, division %d's last league unit before %u)",
+                    sid[bad] ? sid[bad] : "?", rno[bad], x->unit1, x->unit2, d, x->unit1);
+            else if (r == SR_PORT_E_R2)
+                ERR(at[bad], path, "port: %s round %d at week %u: a fixture comes after the season's start (rule 2)",
+                    sid[bad] ? sid[bad] : "?", rno[bad], x->unit1);
+            else
+                ERR(at[bad], path, "port: %s round %d [%u, %u] refused by the fixture port (code %d)", sid[bad] ? sid[bad] : "?",
+                    rno[bad], x->unit1, x->unit2, (int)r);
+            break;                                  /* (one report a competition) */
+        }
+    }
+}
+
 static void check_files(C *c)
 {
     JNode *m, *o;
@@ -2882,6 +2989,7 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
                 if (c->errors == 0) check_second_teams(c);
                 if (c->errors == 0) check_second_floor(c);
                 if (c->errors == 0) check_files(c);
+                if (c->errors == 0) check_port(c);
                 check_pools(c);
             }
             unknown_keys(c, c->root, "");

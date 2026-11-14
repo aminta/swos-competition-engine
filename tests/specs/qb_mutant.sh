@@ -11,7 +11,7 @@ TMP=${TMPDIR:-/tmp}/qb_mutant.$$; mkdir -p "$TMP"; fail=0
 mut() {   # name, sed program, spec, expect (valid / refused)
   sed "$2" swcc/swcc.c > "$TMP/swcc.c"
   if cmp -s swcc/swcc.c "$TMP/swcc.c"; then echo "FAIL: mutant $1 did not apply"; fail=1; return; fi
-  $CC -DSWCC_DEFAULT_PROFILE="\"$PROFILE\"" -Iswcc -Iformat -o "$TMP/swcc" "$TMP/swcc.c" swcc/json.c swcc/slot4.c swcc/swcc_main.c $FORMAT 2>"$TMP/cc" || { echo "FAIL: mutant $1 does not build"; cat "$TMP/cc"; fail=1; return; }
+  $CC -DSWCC_DEFAULT_PROFILE="\"$PROFILE\"" -Iswcc -Iformat -o "$TMP/swcc" "$TMP/swcc.c" swcc/json.c swcc/slot4.c rules/sr_port.c swcc/swcc_main.c $FORMAT 2>"$TMP/cc" || { echo "FAIL: mutant $1 does not build"; cat "$TMP/cc"; fail=1; return; }
   if "$TMP/swcc" validate "$3" >/dev/null 2>&1; then got=valid; else got=refused; fi
   if [ "$got" = "$4" ]; then echo "  mutant $1: $3 $got (caught)"; else echo "FAIL: mutant $1: $3 $got, the tests would not see it"; fail=1; fi
 }
