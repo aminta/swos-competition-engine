@@ -257,6 +257,15 @@ int32_t sr_playoff_held(uint16_t pts3, uint16_t pts4);
  * se->winners when the career club is in the league. The count of moves it added. */
 int32_t sr_knockouts(sr_state *st, const sr_league *lg, const sr_season *se);
 
+/* A fixture stage's end (gplay.c gp_stage, S4 aggregate_table): its table (rows[0 .. n), place order, the
+ * groups partitioned as split's sp_sort leaves them) into b->r[k], fresh bit k. annual (k > 0, n = r[0]'s):
+ * b->r[2] = every table written this season but r[2] summed by club (glob) -- won, gf, ga, pts, 16-bit as
+ * the Mod --, by points, goal difference, goals, the earlier stage's order on a tie; fresh bit 2. force, mgr:
+ * the Mod's test builds (GPLAY_FORCE=force: club mgr moved to place force of the table), 0 otherwise. Which
+ * bank (one per league, keyed) is the caller's. Returns n, -1 refused (k outside 0..3, n outside 1..32). */
+int32_t sr_stage_end(sr_stage_bank *b, int32_t k, const sr_row *rows, int32_t n, int32_t annual, int32_t force,
+                     uint16_t mgr);
+
 /* ---- The career club's own play-off, played as a contest (gplay.c ko_build, gp_need, t2_shape)
  * -- the contest itself is the game's ---- */
 

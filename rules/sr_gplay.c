@@ -932,6 +932,57 @@ int32_t sr_knockouts(sr_state *st, const sr_league *lg, const sr_season *se)
 }
 
 /* =====================================================================
+ * A fixture stage's end (gp_stage): its table into the bank, the annual table
+ * ===================================================================== */
+
+static void row_copy(sr_row *d, const sr_row *s)
+{
+    d->team = s->team; d->glob = s->glob; d->won = s->won; d->gf = s->gf; d->ga = s->ga; d->pts = s->pts;
+}
+
+int32_t sr_stage_end(sr_stage_bank *b, int32_t k, const sr_row *rows, int32_t n, int32_t annual, int32_t force,
+                     uint16_t mgr)
+{
+    if (!b || !rows || k < 0 || k >= SS_N || n < 1 || n > GT)
+        return -1;
+    sr_row *o = b->r[k];
+    for (int32_t i = 0; i < n; i++) row_copy(&o[i], &rows[i]);
+    b->n[k] = (u8)n;
+    b->fresh |= (u8)(1 << k);
+    if (force && mgr && force <= n)             /* (test builds: the career club at place force of the kept table) */
+        for (int32_t i = 0; i < n; i++)
+            if (o[i].team == mgr && i != force - 1) {
+                sr_row x;
+                row_copy(&x, &o[i]); row_copy(&o[i], &o[force - 1]); row_copy(&o[force - 1], &x);
+                break;
+            }
+    if (!annual || k == 0 || b->n[0] != n)
+        return n;
+    sr_row *a = b->r[2], tmp;                   /* every stage table of this season but the annual's own, by club
+                                                   (Uruguay's Apertura + Intermedio + Clausura); 16-bit sums, as the Mod */
+    for (int32_t i = 0; i < n; i++) row_copy(&a[i], &b->r[0][i]);
+    for (int32_t q = 1; q < SS_N; q++) {
+        if (q == 2 || !(b->fresh & 1 << q) || b->n[q] != n) continue;
+        const sr_row *o2 = b->r[q];
+        for (int32_t i = 0; i < n; i++)
+            for (int32_t j = 0; j < n; j++) if (o2[j].glob == a[i].glob) {
+                a[i].won += o2[j].won; a[i].gf += o2[j].gf; a[i].ga += o2[j].ga; a[i].pts += o2[j].pts;
+            }
+    }
+    for (int32_t i = 1; i < n; i++)             /* insertion sort: stable (the earlier stage's order on a tie) */
+        for (int32_t j = i; j > 0; j--) {
+            int32_t dp = a[j].pts - a[j - 1].pts,
+                    dd = (a[j].gf - a[j].ga) - (a[j - 1].gf - a[j - 1].ga);
+            if (dp > 0 || (dp == 0 && (dd > 0 || (dd == 0 && a[j].gf > a[j - 1].gf)))) {
+                row_copy(&tmp, &a[j]); row_copy(&a[j], &a[j - 1]); row_copy(&a[j - 1], &tmp);
+            } else break;
+        }
+    b->n[2] = (u8)n;
+    b->fresh |= 4;
+    return n;
+}
+
+/* =====================================================================
  * The career club's own play-off (ko_build, gp_need, t2_shape)
  * ===================================================================== */
 
