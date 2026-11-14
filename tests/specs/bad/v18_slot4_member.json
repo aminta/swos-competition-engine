@@ -2,7 +2,7 @@
  "schema": "swc/1.8",
  "id": "test.mini",
  "host_world": 9,
- "_note": "v1.8: a league with its calendar (swcc slot4); compiles to the same bytes as without it",
+ "_note": "v1.8: a league with its slot4 (swcc slot4); compiles to the same bytes as without it",
  "languages": [
   "it",
   "en",
@@ -165,7 +165,7 @@
     "preset",
     "friendly"
    ],
-   "calendar": {
+   "slot4": {
     "first": 30,
     "last": 12,
     "divisions": [
@@ -190,7 +190,10 @@
       "early": true
      }
     ],
-    "cupd": []
+    "cupd": [],
+    "weeks": [
+     1
+    ]
    }
   },
   {
@@ -340,5 +343,6 @@
     "preset"
    ]
   }
- ]
+ ],
+ "_expect": "slot4: unknown member 'weeks'"
 }

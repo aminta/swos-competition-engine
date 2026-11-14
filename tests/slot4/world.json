@@ -11,7 +11,7 @@
    "id": "a1",
    "kind": "league",
    "country": "aaa",
-   "calendar": {
+   "slot4": {
     "unresolved": "no club count for the league"
    }
   },
@@ -19,7 +19,7 @@
    "id": "i2",
    "kind": "league",
    "country": "ita",
-   "calendar": {
+   "slot4": {
     "first": 30,
     "last": 12,
     "divisions": [
@@ -176,7 +176,7 @@
    "id": "i3",
    "kind": "league",
    "country": "ita",
-   "calendar": {
+   "slot4": {
     "unresolved": "the second is ignored"
    }
   },
@@ -184,7 +184,7 @@
    "id": "b1",
    "kind": "league",
    "country": "bbb",
-   "calendar": {
+   "slot4": {
     "first": 14,
     "last": 3,
     "divisions": [
@@ -202,7 +202,7 @@
    "id": "c1",
    "kind": "league",
    "country": "ccc",
-   "calendar": {
+   "slot4": {
     "divisions": [
      {
       "weeks": [

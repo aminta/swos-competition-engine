@@ -1,4 +1,4 @@
-"""milestone C cross-check: the swc/1.8 'calendar' of each pack of a world, from the Mod's tools/fport.py functions
+"""milestone C cross-check: the swc/1.8 'slot4' member of each pack of a world, from the Mod's tools/fport.py functions
 (read-only on the Mod; until swc_pack emits it): league units through tools/cal.py (the one calendar model),
 the users through fport.py (cal.py doesn't expose them yet). python3 tests/slot4/emit.py <mod checkout with tools/fport.py> <world dir>
 then: swcc slot4 cal.json > c.json; python3 tools/fport.py --json <world dir> | cmp - c.json"""

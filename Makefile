@@ -256,9 +256,9 @@ test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/draw16 30000
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/s4split --orient tests/rules/s4orient.txt
 	sh tests/slot4/run.sh $(OUT)/swcc
-	$(OUT)/swcc compile tests/specs/ok/v18_calendar.json -o $(OUT)/cal_with.swc >/dev/null
-	$(OUT)/swcc compile tests/specs/ok/v18_no_calendar.json -o $(OUT)/cal_without.swc >/dev/null
-	cmp $(OUT)/cal_with.swc $(OUT)/cal_without.swc && echo "PASS: a league's calendar (swc/1.8) adds no .SWC bytes"
+	$(OUT)/swcc compile tests/specs/ok/v18_slot4.json -o $(OUT)/s4_with.swc >/dev/null
+	$(OUT)/swcc compile tests/specs/ok/v18_no_slot4.json -o $(OUT)/s4_without.swc >/dev/null
+	cmp $(OUT)/s4_with.swc $(OUT)/s4_without.swc && echo "PASS: a league's slot4 (swc/1.8) adds no .SWC bytes"
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/draw17 20000
 	for s in v15_stage_cup v15_protect_chain v16_caf_cup v17_acl2_region; do $(OUT)/swcc compile tests/specs/ok/$$s.json -o $(OUT)/$$s.swc >/dev/null && \
 	    ASAN_OPTIONS=detect_leaks=0 $(OUT)/stage15 $(OUT)/$$s.swc 1000 || exit 1; done

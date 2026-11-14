@@ -93,7 +93,7 @@ static void diag(C *c, JNode *at, int error, const char *path, const char *fmt, 
 }
 #define SWC_MINOR 8         /* the schema's minor version: swc/1.8 (1.5 = 1.4 + draws, compiled entrants, round avoid;
                                1.6 = 1.5 + a draw's max_per_group; 1.7 = 1.6 + a draw's unavoidable: fewest;
-                               1.8 = 1.7 + a league's calendar, milestone C: swcc slot4) */
+                               1.8 = 1.7 + a league's slot4, milestone C: swcc slot4) */
 #define ERR(at, path, ...)  diag(c, at, 1, path, __VA_ARGS__)
 #define WARN(at, path, ...) diag(c, at, 0, path, __VA_ARGS__)
 
@@ -1291,11 +1291,11 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
         rec.country = str_add(c, country->str);
     }
     if ((level = opt(c, cp, "level", J_NUM, path)) && int_in(c, level, "level", path, 1, 32, &x)) rec.level = (uint8_t)x;
-    if ((v = opt(c, cp, "calendar", J_OBJ, path))) {    /* v1.8: the slot-4 windows' data (swcc slot4); no .SWC bytes */
+    if ((v = opt(c, cp, "slot4", J_OBJ, path))) {       /* v1.8: the slot-4 windows' data (swcc slot4); no .SWC bytes */
         char e[200] = "";
-        need_minor(c, v, path, 8, "'calendar'");
-        if (!kind || strcmp(kind->str, "league")) ERR(v, path, "'calendar' is a league's");
-        else if (swcc_calendar_check(v, e, sizeof e)) {
+        need_minor(c, v, path, 8, "'slot4'");
+        if (!kind || strcmp(kind->str, "league")) ERR(v, path, "'slot4' is a league's");
+        else if (swcc_slot4_check(v, e, sizeof e)) {
             int l = v->line, col = v->col;
             const char *m = e;
             if (sscanf(e, "%d:%d:", &l, &col) == 2) m = strchr(strchr(e, ':') + 1, ':') + 2;
