@@ -74,7 +74,7 @@ typedef struct {
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, tols, prnt, sect, secf;
     Buf gdrw, prot, kent;       /* v1.5 */
     uint32_t arena;
-    int engine_min;             /* 2 when a v1.5 draw construct is compiled (GDRW, KENT, a round's avoid), 3 for v1.6 max_per_group 2, 4 for v1.7 unavoidable, else 1 */
+    int engine_min;             /* 2 when a v1.5 draw construct is compiled (GDRW, KENT, a round's avoid), 3 for v1.6 max_per_group 2, 4 for v1.7 unavoidable, 5 for v1.8 schedule winner_rests, else 1 */
 } C;
 
 static void diag(C *c, JNode *at, int error, const char *path, const char *fmt, ...)
@@ -90,8 +90,8 @@ static void diag(C *c, JNode *at, int error, const char *path, const char *fmt, 
     bput(&c->diag, line, (size_t)(k < (int)sizeof line ? k : (int)sizeof line - 1));
     if (error) c->errors++; else c->warnings++;
 }
-#define SWC_MINOR 7         /* the schema's minor version: swc/1.6 (1.5 = 1.4 + draws, compiled entrants, round avoid;
-                               1.6 = 1.5 + a draw's max_per_group; 1.7 = 1.6 + a draw's unavoidable: fewest) */
+#define SWC_MINOR 8         /* the schema's minor version: swc/1.6 (1.5 = 1.4 + draws, compiled entrants, round avoid;
+                               1.6 = 1.5 + a draw's max_per_group; 1.7 = 1.6 + a draw's unavoidable: fewest; 1.8 = 1.7 + a round robin's schedule) */
 #define ERR(at, path, ...)  diag(c, at, 1, path, __VA_ARGS__)
 #define WARN(at, path, ...) diag(c, at, 0, path, __VA_ARGS__)
 
@@ -1812,6 +1812,19 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 cur_numbers = 0;
                 cur_zones = 0;
             }
+            {
+                JNode *sch;
+                if ((sch = opt(c, st, "schedule", J_STR, sp))) {      /* v1.8: the schedule policy (Supercoppa Serie C) */
+                    need_minor(c, sch, sp, 8, "'schedule'");
+                    if (t != SWC_ST_ROUND_ROBIN) ERR(sch, sp, "'schedule' goes on a round_robin stage");
+                    else if (!strcmp(sch->str, "winner_rests")) {
+                        if (s.teams != 3) ERR(sch, sp, "schedule \"winner_rests\" is a triangular: 3 clubs, the stage has %u", s.teams);
+                        else if (s.legs != 1) ERR(sch, sp, "schedule \"winner_rests\" plays one leg, the stage says legs %u", s.legs);
+                        else { s.flags |= SWC_STF_WINNER_RESTS; if (c->engine_min < 5) c->engine_min = 5; }
+                    } else if (strcmp(sch->str, "fixed"))
+                        ERR(sch, sp, "schedule \"%s\": \"fixed\" or \"winner_rests\"", sch->str);
+                }
+            }
             json_get(st, "long_table");
             json_get(st, "per_group");
             if (t != SWC_ST_GROUPS && json_get(st, "draw")) ERR(json_get(st, "draw"), sp, "'draw' goes on a groups stage");
@@ -2757,7 +2770,7 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
         if (c->root->type != J_OBJ) ERR(c->root, "", "the spec is a JSON object");
         else {
             c->minor = SWC_MINOR;
-            c->schema = "swc/1.7";
+            c->schema = "swc/1.8";
             if ((v = need(c, c->root, "schema", J_STR, ""))) {
                 c->schema = v->str;
                 if (!strcmp(v->str, "swc/1") || !strcmp(v->str, "swc/1.1")) c->minor = 1;
@@ -2767,8 +2780,9 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
                 else if (!strcmp(v->str, "swc/1.5")) c->minor = 5;
                 else if (!strcmp(v->str, "swc/1.6")) c->minor = 6;
                 else if (!strcmp(v->str, "swc/1.7")) c->minor = 7;
+                else if (!strcmp(v->str, "swc/1.8")) c->minor = 8;
                 else
-                    ERR(v, "", "schema \"%s\": this compiler reads \"swc/1\" (= 1.1, the M1 schema), \"swc/1.1\", \"swc/1.2\", \"swc/1.3\", \"swc/1.4\", \"swc/1.5\", \"swc/1.6\" and \"swc/1.7\"", v->str);
+                    ERR(v, "", "schema \"%s\": this compiler reads \"swc/1\" (= 1.1, the M1 schema), \"swc/1.1\", \"swc/1.2\", \"swc/1.3\", \"swc/1.4\", \"swc/1.5\", \"swc/1.6\", \"swc/1.7\" and \"swc/1.8\"", v->str);
             }
             if ((v = need(c, c->root, "id", J_STR, "")) && !id_ok(v->str, NULL)) ERR(v, "", "world id \"%s\": lower-case words joined by '.', '-' or '_'", v->str);
             int_in(c, opt(c, c->root, "host_world", J_NUM, ""), "host_world", "", 0, 65535, &world);

@@ -14,12 +14,13 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0004          /* reader version (engine_min in a spec header must be <= this; 2: swc/1.5's
+#define SWC_VERSION        0x0005          /* reader version (engine_min in a spec header must be <= this; 2: swc/1.5's
                                               GDRW / PROT / KENT and SwcRound.avoid -- swcc writes engine_min 2 only
                                               for a spec that uses one, so an older reader refuses it, never draws
                                               it without its constraints; 3: swc/1.6's GDRW separate bit 1, two
                                               clubs of an association per group at most; 4: swc/1.7's bit 2, the
-                                              fewest of an association a group, unless unavoidable) */
+                                              fewest of an association a group, unless unavoidable; 5: swc/1.8's
+                                              SwcStage.flags bit 1, a round robin's schedule "winner_rests") */
 #define SWC_FORMAT         2               /* binary spec format (2: big-endian; 1 was little-endian, S0 only) */
 
 /* ---- status (stable numbers) ------------------------------------------------------------------------------------ */
@@ -159,8 +160,10 @@ typedef struct {
     uint16_t groups;        /* groups (1 = a single table) */
     uint16_t tieb;          /* offset into TIEB */
     uint16_t first_round, nrounds;  /* ROUN (knockout / playoff) */
-    uint16_t flags;
+    uint16_t flags;         /* bit 0: one play-off per group (per_group); bit 1 (v1.8, engine_min 5): SWC_STF_WINNER_RESTS */
 } SwcStage;
+#define SWC_STF_WINNER_RESTS  2            /* v1.8: a round robin of 3 clubs, one leg, played one matchday at a time:
+                                              md2 / md3 from md1's result (rules: sr_mini_sched SR_SCHED_WINNER_RESTS) */
 
 typedef struct { uint16_t ties; uint8_t legs, home; uint16_t deci; uint8_t pairing, avoid; } SwcRound;
 /* SwcRound.avoid (v1.5; was pad = 0, swcc zeroes every round): the pairs the round's draw never makes */

@@ -11,10 +11,16 @@
  *   4. each tie-breaker decisive on its own, forced: goal difference, goals for, away goals for, the lots (both orders
  *      over the seeds);
  *   5. the real 2024, 2025 and 2026 editions: md2 and md3 as played follow from md1, the winner as the trophy's;
- *   6. refused: n / legs / policy, room, md1 changed (a corrupt save), have 2; FIXED = sr_rr_calendar. */
+ *   6. refused: n / legs / policy, room, md1 changed (a corrupt save), have 2; FIXED = sr_rr_calendar;
+ *   7. (with a .SWC argument: tests/specs/ok/v18_schedule.json compiled) end to end, swcc -> sr_mini_sched: the stage
+ *      with SWC_STF_WINNER_RESTS (3 clubs, legs 1), its tie-breaker list and the competition's points from the file;
+ *      the three matchdays for md1 won at home and drawn; the spec's "fixed" round robin = sr_rr_calendar.
+ *   minilg [SWC] */
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "../../rules/swosrules.h"
+#include "../../format/swc_format.h"
 
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { if (fails++ < 20) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } } while (0)
@@ -226,7 +232,59 @@ static void t_refused(void)
     CHECK(sr_mini_sched(4, 1, SR_SCHED_FIXED, 0, f, 6, 8) == 6 && sr_mini_sched(4, 1, SR_SCHED_FIXED, 0, f, 5, 8) == -1, "FIXED have");
 }
 
-int main(void)
+static void t_swc(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { CHECK(0, "%s: cannot open", path); return; }
+    static uint8_t bin[1 << 16], mem[1 << 16];
+    const uint32_t len = (uint32_t)fread(bin, 1, sizeof bin, f);
+    fclose(f);
+    SwcSpec s;
+    SwcArena a;
+    swc_init(&a, mem, sizeof mem);
+    const SwcStatus st = swc_spec_open(&s, bin, len, &a);
+    CHECK(st == SWC_OK && s.h.engine_min == 5, "%s opens (status %d, engine_min %u)", path, (int)st, s.h.engine_min);
+    if (st != SWC_OK) return;
+    int tri = 0, fixed = 0;
+    for (uint32_t c = 0; c < s.ncomps; c++)
+        for (uint32_t j = 0; j < s.comps[c].nstages; j++) {
+            const SwcStage *g = &s.stages[s.comps[c].first_stage + j];
+            const SwcComp *cp = &s.comps[c];
+            const uint8_t *tb = s.tieb + g->tieb;
+            if (!(g->flags & SWC_STF_WINNER_RESTS)) {        /* "fixed": the round robin's own calendar */
+                sr_match x[64], y[64];
+                const int k = sr_mini_sched(g->teams, g->legs, SR_SCHED_FIXED, 0, x, 0, 64);
+                CHECK(k > 0 && k == sr_rr_calendar(g->teams, g->legs, y, 64) && !memcmp(x, y, sizeof x[0] * (size_t)k),
+                      "the fixed stage = sr_rr_calendar (%d)", k);
+                fixed++;
+                continue;
+            }
+            tri++;
+            CHECK(g->teams == 3 && g->legs == 1 && cp->win == 3 && cp->draw == 1 && cp->loss == 0, "the triangular's record");
+            static const uint8_t want[] = { SR_TB_POINTS, SR_TB_GOAL_DIFFERENCE, SR_TB_GOALS_FOR, SR_TB_AWAY_GOALS_FOR,
+                                            SR_TB_DRAW_LOTS, 0 };
+            CHECK(!memcmp(tb, want, sizeof want), "the tie-breakers from the file: %u %u %u %u %u", tb[0], tb[1], tb[2], tb[3], tb[4]);
+            for (unsigned seed = 1; seed <= 6; seed++)
+                for (int drawn = 0; drawn < 2; drawn++) {
+                    sr_match m[3];
+                    CHECK(sr_mini_sched(g->teams, g->legs, SR_SCHED_WINNER_RESTS, seed, m, 0, 3) == 1, "md1 from the file's stage");
+                    const int h1 = m[0].home, a1 = m[0].away, rest = 3 - h1 - a1;
+                    m[0].played = 1; m[0].hg = drawn ? 1 : 2; m[0].ag = 1;
+                    CHECK(sr_mini_sched(g->teams, g->legs, SR_SCHED_WINNER_RESTS, seed, m, 1, 3) == 3, "md2 + md3");
+                    const int r2 = drawn ? a1 : h1;                      /* md1 won at home: h1 rests; drawn: a1 */
+                    CHECK(m[1].md == 1 && m[1].home == rest && m[1].away == 3 - rest - r2, "swc md2 (%s): %d v %d",
+                          drawn ? "drawn" : "won at home", m[1].home, m[1].away);
+                    CHECK(m[2].md == 2 && m[2].home == r2 && m[2].away == rest, "swc md3: %d v %d", m[2].home, m[2].away);
+                    m[1].played = m[2].played = 1; m[1].hg = 0; m[1].ag = 0; m[2].hg = 2; m[2].ag = 2;
+                    sr_srow t[3];
+                    CHECK(sr_rr_table(g->teams, m, 3, cp->win, cp->draw, cp->loss, tb, seed, t) == 3, "the table from the file's codes");
+                }
+        }
+    CHECK(tri == 1 && fixed == 1, "%s: %d triangular(s), %d fixed", path, tri, fixed);
+    printf("swc %s: the triangular end to end\n", path);
+}
+
+int main(int argc, char **argv)
 {
     t_draw();
     t_branches();
@@ -234,6 +292,7 @@ int main(void)
     t_tiebreaks();
     t_real();
     t_refused();
+    if (argc > 1) t_swc(argv[1]);
     printf("minilg: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

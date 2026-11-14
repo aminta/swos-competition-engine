@@ -69,8 +69,8 @@ $(OUT)/stage_st: tests/rules/stage_st.c rules/sr_stled.c rules/sr_stage.c rules/
 	    tests/rules/stage_st.c rules/sr_stled.c rules/sr_stage.c $(FORMAT)
 # swc/1.5 draws: protect pairs (chains), a round's two keys (P5, MC 2026-11-10)
 # 4.2 mini-league stage (Fable's change A): sr_mini_sched's schedule policies + the Supercoppa Serie C's tie-breakers
-$(OUT)/minilg: tests/rules/minilg.c rules/sr_stage.c rules/swosrules.h | $(OUT)
-	$(CC) -std=c99 -O1 -g -Wall -Wextra $(SANITIZE) -Irules -o $@ tests/rules/minilg.c rules/sr_stage.c
+$(OUT)/minilg: tests/rules/minilg.c rules/sr_stage.c rules/swosrules.h $(FORMAT) format/swc_format.h | $(OUT)
+	$(CC) -std=c99 -O1 -g -Wall -Wextra $(SANITIZE) -Irules -Iformat -o $@ tests/rules/minilg.c rules/sr_stage.c $(FORMAT)
 $(OUT)/draw15: tests/rules/draw15.c rules/sr_stage.c rules/swosrules.h | $(OUT)
 	$(CC) -std=c99 -O1 -g -Wall -Wextra $(SANITIZE) -Irules -o $@ tests/rules/draw15.c rules/sr_stage.c
 $(OUT)/draw16: tests/rules/draw16.c rules/sr_stage.c rules/swosrules.h | $(OUT)
@@ -261,7 +261,8 @@ test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec
 	for s in v15_stage_cup v15_protect_chain v16_caf_cup v17_acl2_region; do $(OUT)/swcc compile tests/specs/ok/$$s.json -o $(OUT)/$$s.swc >/dev/null && \
 	    ASAN_OPTIONS=detect_leaks=0 $(OUT)/stage15 $(OUT)/$$s.swc 1000 || exit 1; done
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/league_rank
-	ASAN_OPTIONS=detect_leaks=0 $(OUT)/minilg
+	$(OUT)/swcc compile tests/specs/ok/v18_schedule.json -o $(OUT)/v18_schedule.swc >/dev/null
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/minilg $(OUT)/v18_schedule.swc
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/uefa_final
 	@if grep -n '(const Swc[A-Za-z]* \*)\|(const uint16_t \*)\|(const uint32_t \*)' format/*.c; then echo "the reader reads the spec buffer through a cast (big-endian rule: BE accessors only)"; exit 1; fi
 	@echo "reader: no casts over the spec buffer (BE accessors only)"

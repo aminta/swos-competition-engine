@@ -1,0 +1,209 @@
+{
+ "schema": "swc/1.7",
+ "id": "test.v18-schedule-minor",
+ "host_world": 9,
+ "_note": "swc/1.8 schedule: refused (v18_schedule_minor)",
+ "languages": [
+  "it",
+  "en",
+  "fr",
+  "de"
+ ],
+ "countries": {
+  "TST": {
+   "names": {
+    "it": "TESTLANDIA",
+    "en": "TESTLAND",
+    "fr": "TESTLANDE",
+    "de": "TESTLAND"
+   }
+  }
+ },
+ "clubs": [
+  {
+   "id": "club:tst.alpha",
+   "name": "ALPHA",
+   "country": "TST",
+   "host": {
+    "file": 90,
+    "ordinal": 0
+   }
+  },
+  {
+   "id": "club:tst.beta",
+   "name": "BETA",
+   "country": "TST",
+   "host": {
+    "file": 90,
+    "ordinal": 1
+   }
+  },
+  {
+   "id": "club:tst.gamma",
+   "name": "GAMMA",
+   "country": "TST",
+   "host": {
+    "file": 90,
+    "ordinal": 2
+   }
+  },
+  {
+   "id": "club:tst.delta",
+   "name": "DELTA",
+   "country": "TST",
+   "host": {
+    "file": 90,
+    "ordinal": 3
+   }
+  },
+  {
+   "id": "club:tst.epsilon",
+   "name": "EPSILON",
+   "country": "TST",
+   "host": {
+    "file": 90,
+    "ordinal": 4
+   }
+  },
+  {
+   "id": "club:tst.zeta",
+   "name": "ZETA",
+   "country": "TST",
+   "host": {
+    "file": 90,
+    "ordinal": 5
+   }
+  }
+ ],
+ "competitions": [
+  {
+   "id": "tst.one",
+   "kind": "league",
+   "country": "TST",
+   "level": 1,
+   "names": {
+    "it": [
+     "PRIMA",
+     "PRIMA"
+    ],
+    "en": [
+     "FIRST",
+     "FIRST"
+    ],
+    "fr": [
+     "PREMIERE",
+     "PREMIERE"
+    ],
+    "de": [
+     "ERSTE",
+     "ERSTE"
+    ]
+   },
+   "participants": {
+    "count": 6,
+    "clubs": [
+     "club:tst.alpha",
+     "club:tst.beta",
+     "club:tst.gamma",
+     "club:tst.delta",
+     "club:tst.epsilon",
+     "club:tst.zeta"
+    ]
+   },
+   "points": {
+    "win": 3,
+    "draw": 1,
+    "loss": 0
+   },
+   "stages": [
+    {
+     "id": "table",
+     "type": "round_robin",
+     "legs": 2,
+     "schedule": "fixed",
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for",
+      "draw_lots"
+     ]
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "table",
+     "positions": "1",
+     "tag": "champion"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "friendly"
+   ]
+  },
+  {
+   "id": "tst.supercup",
+   "kind": "cup",
+   "country": "TST",
+   "names": {
+    "it": [
+     "SUPERCOPPA",
+     "SUPERCOPPA"
+    ],
+    "en": [
+     "SUPERCUP",
+     "SUPERCUP"
+    ],
+    "fr": [
+     "SUPERCOUPE",
+     "SUPERCOUPE"
+    ],
+    "de": [
+     "SUPERCUP",
+     "SUPERCUP"
+    ]
+   },
+   "participants": {
+    "count": 3,
+    "clubs": [
+     "club:tst.alpha",
+     "club:tst.beta",
+     "club:tst.gamma"
+    ]
+   },
+   "points": {
+    "win": 3,
+    "draw": 1,
+    "loss": 0
+   },
+   "stages": [
+    {
+     "id": "triangular",
+     "type": "round_robin",
+     "legs": 1,
+     "schedule": "winner_rests",
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for",
+      "away_goals_for",
+      "draw_lots"
+     ]
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "triangular",
+     "positions": "1",
+     "tag": "champion"
+    }
+   ],
+   "modes": [
+    "career",
+    "season"
+   ]
+  }
+ ],
+ "_expect": "'schedule' is swc/1.8"
+}
