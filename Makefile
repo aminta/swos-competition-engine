@@ -74,6 +74,11 @@ $(OUT)/draw15: tests/rules/draw15.c rules/sr_stage.c rules/swosrules.h | $(OUT)
 # whole SP_TAB entry against split.py runs in tests/rules/check.sh (it needs the Mod's exe and a world)
 $(OUT)/s4split: tests/rules/s4split.c rules/sr_split.c rules/swosrules.h | $(OUT)
 	$(CC) -std=c99 -O1 -g -Wall -Wextra -Werror $(SANITIZE) -Irules -o $@ tests/rules/s4split.c rules/sr_split.c
+# swc/1.9 parity programs (run by tests/rules/check.sh with the Mod; built here so they keep compiling)
+$(OUT)/s4swc: tests/rules/s4swc.c rules/sr_swc.c rules/sr_swc.h rules/sr_split.c $(FORMAT) | $(OUT)
+	$(CC) -std=c99 -O1 -g -Wall -Wextra -Werror $(SANITIZE) -Irules -Iformat -o $@ tests/rules/s4swc.c rules/sr_swc.c rules/sr_split.c $(FORMAT)
+$(OUT)/s4avgswc: tests/rules/s4avgswc.c rules/sr_swc.c rules/sr_swc.h rules/sr_split.c $(FORMAT) | $(OUT)
+	$(CC) -std=c99 -O1 -g -Wall -Wextra -Werror $(SANITIZE) -Irules -Iformat -o $@ tests/rules/s4avgswc.c rules/sr_swc.c rules/sr_split.c $(FORMAT)
 
 $(OUT)/draw16: tests/rules/draw16.c rules/sr_stage.c rules/swosrules.h | $(OUT)
 	$(CC) -std=c99 -O1 -g -Wall -Wextra $(SANITIZE) -Irules -o $@ tests/rules/draw16.c rules/sr_stage.c
@@ -221,7 +226,7 @@ sim: $(OUT)/masssim $(OUT)/italysim $(OUT)/italyfull
 
 sim-italy: | $(OUT) ; $(CC) $(CFLAGS) -Irules -o $(OUT)/simdrv tests/sim/simdrv.c rules/sr_stage.c rules/sr_dplay.c rules/sr_gplay.c rules/sr_post.c rules/sr_check.c rules/sr_pool.c rules/sr_groups.c rules/sr_reg.c -lm && $(OUT)/simdrv 100000 && for b in pts order move cout; do if SIMDRV_BREAK=$$b $(OUT)/simdrv 3 >/dev/null; then echo "simdrv control $$b NOT caught"; exit 1; fi; done && SIMDRV_CGAP=9 $(OUT)/simdrv 100000 >/dev/null || { echo "simdrv SIMDRV_CGAP=9 broke: the C play-outs and cup_out not on one gap"; exit 1; }
 
-test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec_check $(OUT)/team_order $(OUT)/groups_guard $(OUT)/nonleague $(OUT)/step3real $(OUT)/nlplayoff $(OUT)/ecclp $(OUT)/stage $(OUT)/stage_swc $(OUT)/stage_st $(OUT)/bteams42 $(OUT)/cupplace $(OUT)/reg $(OUT)/reg_save $(OUT)/s3shape $(OUT)/league_rank $(OUT)/uefa_final $(OUT)/s2ko $(OUT)/s2ko_edge $(OUT)/s2ko_glue $(OUT)/fuzz_rules $(OUT)/fuzz_swcc $(OUT)/fuzz_lib $(OUT)/draw15 $(OUT)/draw16 $(OUT)/draw17 $(OUT)/stage15 $(OUT)/s4split $(OUT)/port $(OUT)/average
+test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec_check $(OUT)/team_order $(OUT)/groups_guard $(OUT)/nonleague $(OUT)/step3real $(OUT)/nlplayoff $(OUT)/ecclp $(OUT)/stage $(OUT)/stage_swc $(OUT)/stage_st $(OUT)/bteams42 $(OUT)/cupplace $(OUT)/reg $(OUT)/reg_save $(OUT)/s3shape $(OUT)/league_rank $(OUT)/uefa_final $(OUT)/s2ko $(OUT)/s2ko_edge $(OUT)/s2ko_glue $(OUT)/fuzz_rules $(OUT)/fuzz_swcc $(OUT)/fuzz_lib $(OUT)/draw15 $(OUT)/draw16 $(OUT)/draw17 $(OUT)/stage15 $(OUT)/s4split $(OUT)/s4swc $(OUT)/s4avgswc $(OUT)/port $(OUT)/average
 	$(OUT)/swcc compile packs/sample/world.json -o $(OUT)/sample.swc >/dev/null
 	$(OUT)/test_format $(OUT)/sample.swc
 	sh tests/run_specs.sh $(OUT)/swcc

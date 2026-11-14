@@ -83,6 +83,13 @@ static int dump(const char *path)
         printf("  %-28s kind %u level %u, %u stages, %u fixed clubs, %u outcomes  [%s / %s]\n", swc_str(&s, c->id),
                c->kind, c->level, c->nstages, c->nentr, c->noutc, swc_str(&s, s.names[c->name].str[1][0]),
                swc_str(&s, s.names[c->name].str[1][1]));
+        for (j = 0; j < s.nweek; j++)                   /* v1.9 */
+            if (s.week[j].comp == i) {
+                uint32_t q;
+                printf("    weeks:");
+                for (q = 0; q < s.week[j].n && s.week[j].at + q < s.nspby; q++) printf(" %u", s.spby[s.week[j].at + q]);
+                printf("\n");
+            }
         for (j = 0; j < c->nstages; j++) {
             const SwcStage *g = &s.stages[c->first_stage + j];
             uint32_t k;
@@ -104,6 +111,31 @@ static int dump(const char *path)
                     printf("      entrants: %s %s %u-%u, group %u\n", swc_str(&s, s.stages[s.kent[k].src].id),
                            s.kent[k].kind == SWC_KE_BEST_OF ? "best of place" : "places", s.kent[k].from, s.kent[k].to,
                            s.kent[k].group);
+            for (k = 0; k < s.nsplt; k++)                    /* v1.9 (S4) */
+                if (s.splt[k].stage == c->first_stage + j) {
+                    const SwcSplit *p = &s.splt[k];
+                    uint32_t q;
+                    printf("      %s after day %u, home %u, bank ", p->flags & SWC_SP_FIXED ? "fixed" : "split", p->after, p->home);
+                    if (p->bank == 0xFF) printf("none"); else printf("%u", p->bank);
+                    printf(", flags%s%s%s%s%s%s, routine %s\n", p->flags & SWC_SP_RESET ? " reset" : "",
+                           p->flags & SWC_SP_KEEP ? " keep" : "", p->flags & SWC_SP_ANNUAL ? " annual" : "",
+                           p->flags & SWC_SP_WINS ? " wins" : "", p->flags & SWC_SP_FIXED ? " fixed" : "",
+                           p->flags & SWC_SP_ROUNDING ? " rounding" : "", p->routine == SWC_SP_NONE ? "none" : swc_str(&s, p->routine));
+                    if (p->flags & SWC_SP_FIXED) printf("        %u days%s\n", p->ndays, p->zones == SWC_SP_NONE ? "" : ", zones");
+                    for (q = p->first_sect; q < (uint32_t)p->first_sect + p->nsect; q++)
+                        printf("        places %u-%u: rounds %u, carry %u%s\n", s.spsc[q].from, s.spsc[q].to, s.spsc[q].rounds,
+                               s.spsc[q].carry, s.spsc[q].flags & 1 ? ", neutral" : "");
+                    if (p->perm != SWC_SP_NONE) {
+                        printf("        places:");
+                        for (q = 0; q < c->nentr && p->perm + q < s.nspby; q++) printf(" %u", s.spby[p->perm + q] + 1u);
+                        printf("\n");
+                    }
+                }
+            for (k = 0; k < s.navrg; k++)
+                if (s.avrg[k].stage == c->first_stage + j)
+                    printf("      average: seasons %u, newcomer %u, metric %u, %u matches, relegates to %s, %u history rows\n",
+                           s.avrg[k].seasons, s.avrg[k].newcomer, s.avrg[k].metric, s.avrg[k].matches,
+                           swc_str(&s, s.comps[s.avrg[k].to].id), s.avrg[k].nhist);
             for (k = 0; k < g->nrounds; k++)
                 if (s.rounds[g->first_round + k].avoid)
                     printf("      round %u avoids %s%s\n", k + 1, s.rounds[g->first_round + k].avoid & SWC_AV_SAME_GROUP ? "same group " : "",
@@ -132,7 +164,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (strcmp(cmd, "validate") && strcmp(cmd, "compile")) {
-        fprintf(stderr, "usage (schema swc/1.5): swcc validate|compile SPEC.json [--profile P.json] [-o OUT.SWC] | swcc dump OUT.SWC | swcc slot4 SPEC.json\n");
+        fprintf(stderr, "usage (schema swc/1.9): swcc validate|compile SPEC.json [--profile P.json] [-o OUT.SWC] | swcc dump OUT.SWC | swcc slot4 SPEC.json\n");
         return 2;
     }
     for (i = 2; i < argc; i++) {

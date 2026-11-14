@@ -14,12 +14,13 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0004          /* reader version (engine_min in a spec header must be <= this; 2: swc/1.5's
+#define SWC_VERSION        0x0005          /* reader version (engine_min in a spec header must be <= this; 2: swc/1.5's
                                               GDRW / PROT / KENT and SwcRound.avoid -- swcc writes engine_min 2 only
                                               for a spec that uses one, so an older reader refuses it, never draws
                                               it without its constraints; 3: swc/1.6's GDRW separate bit 1, two
                                               clubs of an association per group at most; 4: swc/1.7's bit 2, the
-                                              fewest of an association a group, unless unavoidable) */
+                                              fewest of an association a group, unless unavoidable; 5: swc/1.9's
+                                              SPLT / SPSC / SPBY / WEEK, S4 splits and fixed round robins) */
 #define SWC_FORMAT         2               /* binary spec format (2: big-endian; 1 was little-endian, S0 only) */
 
 /* ---- status (stable numbers) ------------------------------------------------------------------------------------ */
@@ -122,6 +123,12 @@ typedef struct { uint32_t tag, off, len; } SwcSection;       /* directory entry,
 #define SWC_S_GDRW  SWC_TAG('G','D','R','W')   /* SwcDraw records: a groups stage's draw constraints (v1.5) */
 #define SWC_S_PROT  SWC_TAG('P','R','O','T')   /* SwcProtect records: country pairs whose clubs never meet in a draw (v1.5) */
 #define SWC_S_KENT  SWC_TAG('K','E','N','T')   /* SwcKoEntrant records: a stage's entrants from earlier stages, in seeding order (v1.5) */
+#define SWC_S_SPLT  SWC_TAG('S','P','L','T')   /* SwcSplit records: a split or fixed round robin stage (v1.9, S4) */
+#define SWC_S_SPSC  SWC_TAG('S','P','S','C')   /* SwcSplitSection records: a split's sections (v1.9) */
+#define SWC_S_SPBY  SWC_TAG('S','P','B','Y')   /* uint8 pool: splits' permutations, zones, fixture days (v1.9) */
+#define SWC_S_WEEK  SWC_TAG('W','E','E','K')   /* SwcWeeks records: a league's match days' weeks, bytes in SPBY (v1.9) */
+#define SWC_S_AVRG  SWC_TAG('A','V','R','G')   /* SwcAverage records: average tables, the promedio (v1.9) */
+#define SWC_S_AVHI  SWC_TAG('A','V','H','I')   /* SwcAvgHist records: an average table's history at a new career (v1.9) */
 
 #define SWC_LANGS   4                          /* it, en, fr, de: the order of SwcName.str */
 
@@ -211,6 +218,38 @@ typedef struct { uint16_t stage, src; uint8_t kind, group, from, to; } SwcKoEntr
 #define SWC_KE_BEST_OF 2
 #define SWC_KE_ALL     0xFF
 
+/* v1.9 (S4): one SwcSplit per split stage and per fixed round robin, in stage order. src: the stage it follows (STAG
+   index; 0xFFFF a fixed round robin). after: match days before it. home: 0 seeded, 1 balance, 1 + K reverseK. bank:
+   the stage-bank slot of its table (0..3, 0xFF none). routine: STRS offset of the host's after-stage routine name
+   (0xFFFFFFFF none). SPBY offsets (0xFFFFFFFF none): perm -- the comp's clubs' count bytes, new place k = the old place
+   perm[k] (0-based); zones -- the same count, club i's zone (ENTR order); fix -- ndays days, each a byte of pairs then
+   pairs of ENTR-order indexes (home, away). Sections: SPSC[first_sect .. first_sect + nsect). */
+typedef struct {
+    uint16_t stage, src;
+    uint8_t  after, home, flags, bank;
+    uint32_t routine, fix, perm, zones;
+    uint16_t first_sect;
+    uint8_t  nsect, ndays;
+} SwcSplit;
+#define SWC_SP_RESET   1                       /* every figure from 0 */
+#define SWC_SP_KEEP    2                       /* 'keep': "opening" -- the table before it kept */
+#define SWC_SP_ANNUAL  4                       /* the aggregate_table (bank 2) summed at its end */
+#define SWC_SP_WINS    8                       /* tie-breakers points, wins, ... (MLS) */
+#define SWC_SP_FIXED   16                      /* a fixed round robin (fix, zones); else a split (sections, perm) */
+#define SWC_SP_ROUNDING 32                     /* tiebreak_rounding "points_before_rounding" (runtime) */
+#define SWC_SP_NONE    0xFFFFFFFFu
+typedef struct { uint8_t from, to, rounds, carry, flags, pad; } SwcSplitSection;   /* places 1-based; carry: full,
+                                                   half_up, half_down, reset, h2h_half; flags bit 0 neutral */
+typedef struct { uint16_t comp; uint8_t n, pad; uint32_t at; } SwcWeeks;         /* n weeks at SPBY + at */
+/* v1.9: an average_table (the promedio, rules sr_average_*): stage, its competition (its 'of'), the relegated's target
+   competition (its outcomes' 'to'), seasons 2..5 (this one included), newcomer 0 current_only / 1 fill_with, metric 1
+   points_per_match, matches = this season's per club (1..255), its history AVHI[hist .. hist + nhist). The relegated:
+   the last of the table and the competition's own table's last apart from it (AFA; outcomes on both). */
+typedef struct { uint16_t stage, comp, to, hist, nhist; uint8_t seasons, newcomer, metric, matches; } SwcAverage;
+/* a club's seasons before the first one played: p[k], m[k] k seasons before the end -- p[3] the last; 0 / 0 not in the
+   league; only the last seasons - 1 used */
+typedef struct { uint16_t club, p[4]; uint8_t m[4]; } SwcAvgHist;
+
 /* Tie-breaker criteria (TIEB) and deciders (DECI): dense codes shared with swcc. 0 ends a list. */
 typedef enum { SWC_TB_END = 0, SWC_TB_POINTS, SWC_TB_GOAL_DIFFERENCE, SWC_TB_GOALS_FOR, SWC_TB_GOALS_AGAINST,
                SWC_TB_WINS, SWC_TB_AWAY_WINS, SWC_TB_AWAY_GOALS_FOR, SWC_TB_H2H_POINTS, SWC_TB_H2H_GOAL_DIFFERENCE,
@@ -249,6 +288,12 @@ typedef struct {
     const SwcDraw *gdrw;    uint32_t ngdrw;         /* (v1.5) */
     const SwcProtect *prot; uint32_t nprot;
     const SwcKoEntrant *kent; uint32_t nkent;
+    const SwcSplit *splt;   uint32_t nsplt;         /* (v1.9) */
+    const SwcSplitSection *spsc; uint32_t nspsc;
+    const uint8_t *spby;    uint32_t nspby;
+    const SwcWeeks *week;   uint32_t nweek;
+    const SwcAverage *avrg; uint32_t navrg;
+    const SwcAvgHist *avhi; uint32_t navhi;
 } SwcSpec;
 
 /* Checks the header, the directory, the hash and every section's bounds and record size, and decodes the records

@@ -1,0 +1,187 @@
+{
+ "_expect": "places \"snake\": equal sections",
+ "schema": "swc/1.9",
+ "id": "test.v19-snake",
+ "host_world": 9,
+ "languages": [
+  "it",
+  "en",
+  "fr",
+  "de"
+ ],
+ "countries": {
+  "TST": {
+   "names": {
+    "it": "TEST",
+    "en": "TEST",
+    "fr": "TEST",
+    "de": "TEST"
+   }
+  }
+ },
+ "clubs": [
+  {
+   "id": "club:tst.alfa",
+   "name": "TST ALFA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 0
+   }
+  },
+  {
+   "id": "club:tst.beta",
+   "name": "TST BETA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 1
+   }
+  },
+  {
+   "id": "club:tst.gamma",
+   "name": "TST GAMMA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 2
+   }
+  },
+  {
+   "id": "club:tst.delta",
+   "name": "TST DELTA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 3
+   }
+  },
+  {
+   "id": "club:tst.epsilon",
+   "name": "TST EPSILON",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 4
+   }
+  },
+  {
+   "id": "club:tst.zeta",
+   "name": "TST ZETA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 5
+   }
+  },
+  {
+   "id": "club:tst.eta",
+   "name": "TST ETA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 6
+   }
+  },
+  {
+   "id": "club:tst.theta",
+   "name": "TST THETA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 7
+   }
+  }
+ ],
+ "competitions": [
+  {
+   "id": "tst.d1",
+   "kind": "league",
+   "country": "TST",
+   "level": 1,
+   "names": {
+    "it": [
+     "DIV",
+     "DIV"
+    ],
+    "en": [
+     "DIV",
+     "DIV"
+    ],
+    "fr": [
+     "DIV",
+     "DIV"
+    ],
+    "de": [
+     "DIV",
+     "DIV"
+    ]
+   },
+   "participants": {
+    "count": 8,
+    "clubs": [
+     "club:tst.alfa",
+     "club:tst.beta",
+     "club:tst.gamma",
+     "club:tst.delta",
+     "club:tst.epsilon",
+     "club:tst.zeta",
+     "club:tst.eta",
+     "club:tst.theta"
+    ]
+   },
+   "points": {
+    "win": 3,
+    "draw": 1,
+    "loss": 0
+   },
+   "stages": [
+    {
+     "id": "regular",
+     "type": "round_robin",
+     "legs": 1,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for",
+      "draw_lots"
+     ]
+    },
+    {
+     "id": "groups",
+     "type": "split",
+     "after_stage": "regular",
+     "after": 7,
+     "home": "balance",
+     "sections": [
+      {
+       "positions": "1-5",
+       "rounds": 1,
+       "carry": "reset"
+      },
+      {
+       "positions": "6-8",
+       "rounds": 1,
+       "carry": "reset"
+      }
+     ],
+     "places": "snake",
+     "keep": "opening",
+     "reset": true
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "regular",
+     "positions": "1",
+     "tag": "champion"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset"
+   ]
+  }
+ ]
+}
