@@ -63,38 +63,14 @@ static void putstr(Out *o, const char *s)
     puts_(o, "\"");
 }
 
-/* any JSON value in json.dumps(indent=1, sort_keys=True) layout, at depth k (the 'unresolved' copy) */
-static int keycmp(const void *a, const void *b) { return strcmp((*(JNode *const *)a)->key, (*(JNode *const *)b)->key); }
+/* 'unresolved' as fport writes it: a string, or a list of strings (json.dumps indent 1 at depth k) */
 static void putval(Out *o, JNode *v, int k)
 {
-    switch (v->type) {
-    case J_NULL: puts_(o, "null"); break;
-    case J_BOOL: puts_(o, v->b ? "true" : "false"); break;
-    case J_NUM: if (v->is_int) putnum(o, (int)v->num); else { char b[32]; snprintf(b, sizeof b, "%.17g", v->num); puts_(o, b); } break;
-    case J_STR: putstr(o, v->str); break;
-    case J_ARR:
-        if (!v->n) { puts_(o, "[]"); break; }
-        puts_(o, "[");
-        for (JNode *c = v->child; c; c = c->next) { indent(o, k + 1); putval(o, c, k + 1); if (c->next) puts_(o, ","); }
-        indent(o, k); puts_(o, "]");
-        break;
-    case J_OBJ: {
-        if (!v->n) { puts_(o, "{}"); break; }
-        JNode **m = malloc(sizeof *m * (size_t)v->n);
-        if (!m) { o->bad = 1; break; }
-        int i = 0;
-        for (JNode *c = v->child; c; c = c->next) m[i++] = c;
-        qsort(m, (size_t)v->n, sizeof *m, keycmp);
-        puts_(o, "{");
-        for (i = 0; i < v->n; i++) {
-            indent(o, k + 1); putstr(o, m[i]->key); puts_(o, ": "); putval(o, m[i], k + 1);
-            if (i + 1 < v->n) puts_(o, ",");
-        }
-        indent(o, k); puts_(o, "}");
-        free(m);
-        break;
-    }
-    }
+    if (v->type == J_STR) { putstr(o, v->str); return; }
+    if (!v->n) { puts_(o, "[]"); return; }
+    puts_(o, "[");
+    for (JNode *c = v->child; c; c = c->next) { indent(o, k + 1); putstr(o, c->str); if (c->next) puts_(o, ","); }
+    indent(o, k); puts_(o, "]");
 }
 
 typedef struct { char *err; size_t errn; int nerr; } Diag;
@@ -125,11 +101,52 @@ static JNode *getarr(Diag *d, JNode *o, const char *k)
     if (!n || n->type != J_ARR) { char m[80]; snprintf(m, sizeof m, "calendar: '%s' must be an array", k); fail(d, n ? n : o, m); return NULL; }
     return n;
 }
-static const char *getstr(Diag *d, JNode *o, const char *k)
+/* a window's user: a closed grammar (MC 14/11): "dplay", or <kind>:<key> with the kind the section's and the key
+ * 1..32 of A-Z a-z 0-9 space _ - (the pack's key or round name). Anything else is refused, never passed through. */
+static const char *const SE_KINDS[] = { "promotion", "playout", "placement", "title", "europe", "continental", NULL };
+static int user_ok(const char *u, const char *const *kinds, int dplay)
 {
-    JNode *n = json_get(o, k);
-    if (!n || n->type != J_STR) { char m[80]; snprintf(m, sizeof m, "calendar: '%s' must be a string", k); fail(d, n ? n : o, m); return NULL; }
+    if (dplay && !strcmp(u, "dplay")) return 1;
+    const char *c = strchr(u, ':');
+    if (!c) return 0;
+    int known = 0;
+    for (int i = 0; kinds[i]; i++) known |= (size_t)(c - u) == strlen(kinds[i]) && !strncmp(u, kinds[i], (size_t)(c - u));
+    size_t n = strlen(c + 1);
+    if (!known || n < 1 || n > 32) return 0;
+    for (const char *p = c + 1; *p; p++)
+        if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == ' ' || *p == '_' || *p == '-')) return 0;
+    return 1;
+}
+static const char *getuser(Diag *d, JNode *o, const char *const *kinds, int dplay)
+{
+    JNode *n = json_get(o, "user");
+    if (!n || n->type != J_STR || !user_ok(n->str, kinds, dplay)) {
+        char m[200], ks[100] = "";
+        size_t kn = 0;
+        for (int i = 0; kinds[i]; i++) kn += (size_t)snprintf(ks + kn, sizeof ks - kn, "%s%s", i ? "|" : "", kinds[i]);
+        snprintf(m, sizeof m, "calendar: 'user' must be %s%s:<key> (key 1..32 of A-Z a-z 0-9 space _ -)", dplay ? "\"dplay\" or " : "", ks);
+        fail(d, n ? n : o, m);
+        return NULL;
+    }
     return n->str;
+}
+
+/* every member of o one of the comma-separated names: a calendar refuses what it doesn't know */
+static int only(Diag *d, JNode *o, const char *names)
+{
+    for (JNode *m = o->child; m; m = m->next) {
+        size_t n = strlen(m->key);
+        const char *p = names;
+        int ok = 0;
+        while (*p && !ok) {
+            const char *q = strchr(p, ',');
+            size_t l = q ? (size_t)(q - p) : strlen(p);
+            ok = l == n && !strncmp(p, m->key, n);
+            p += l + (q != NULL);
+        }
+        if (!ok) { char msg[96]; snprintf(msg, sizeof msg, "calendar: unknown member '%.40s'", m->key); return fail(d, m, msg); }
+    }
+    return 0;
 }
 
 /* the league units of each division: split weeks as given, else cseg_2730A's linear days first..last (+96) */
@@ -158,18 +175,31 @@ static int one(Diag *d, JNode *cal, Out *o, int k)
     static Win W[MAXW];
     int nw = 0, nd, first, last;
     JNode *divs = json_get(cal, "divisions");
+    if (only(d, cal, "first,last,divisions,season_end,stages,supercups,cupd,unresolved")) return -1;
+    {
+        JNode *u = json_get(cal, "unresolved");
+        if (u && u->type != J_STR) {
+            int ok = u->type == J_ARR;
+            for (JNode *q = ok ? u->child : NULL; q; q = q->next) ok &= q->type == J_STR;
+            if (!ok) return fail(d, u, "calendar: 'unresolved' must be a string or a list of strings");
+        }
+    }
     if (!divs) {                                    /* fport: a league without a club count, unresolved */
         JNode *un = json_get(cal, "unresolved");
         if (!un || cal->n != 1) return fail(d, cal, "calendar: needs 'divisions' (or 'unresolved' alone)");
         puts_(o, "{"); indent(o, k + 1); puts_(o, "\"unresolved\": "); putval(o, un, k + 1); indent(o, k); puts_(o, "}");
         return 0;
     }
-    if (geti(d, cal, "first", 0, 255, &first) || geti(d, cal, "last", 0, 255, &last)) return -1;
+    first = last = 0;
+    int anydays = 0;
+    if (divs->type == J_ARR) for (JNode *q = divs->child; q; q = q->next) anydays |= q->type == J_OBJ && !json_get(q, "weeks");
+    if (anydays && (geti(d, cal, "first", 0, 255, &first) || geti(d, cal, "last", 0, 255, &last))) return -1;
     if (divs->type != J_ARR || !divs->n || divs->n > MAXD) return fail(d, divs, "calendar: 'divisions' must be 1..64 divisions");
     nd = divs->n;
     for (int i = 0; i < nd; i++) {
         JNode *dv = json_at(divs, i), *wk = dv && dv->type == J_OBJ ? json_get(dv, "weeks") : NULL;
-        if (!dv || dv->type != J_OBJ) return fail(d, dv ? dv : divs, "calendar: a division must be {\"days\": n} or {\"weeks\": [...]}");
+        if (!dv || dv->type != J_OBJ || dv->n != 1 || only(d, dv, "days,weeks"))
+            return d->nerr ? -1 : fail(d, dv ? dv : divs, "calendar: a division must be {\"days\": n} or {\"weeks\": [...]}");
         if (wk) {
             if (wk->type != J_ARR || !wk->n || wk->n > MAXU) return fail(d, wk, "calendar: 'weeks' must be 1..256 weeks");
             U[i].n = wk->n;
@@ -195,7 +225,8 @@ static int one(Diag *d, JNode *cal, Out *o, int k)
     int dv, b, e;
     if (!(a = getarr(d, cal, "season_end"))) return -1;
     for (x = a->child; x; x = x->next) {
-        const char *us = getstr(d, x, "user");
+        if (x->type != J_OBJ || only(d, x, "user,divs")) return d->nerr ? -1 : fail(d, x, "calendar: a season_end entry is an object");
+        const char *us = getuser(d, x, SE_KINDS, 1);
         JNode *ds = getarr(d, x, "divs");
         if (!us || !ds) return -1;
         DIVS(dv, ds) ADD(dv, U[dv].u[U[dv].n - 1], END, us, NULL);
@@ -203,15 +234,20 @@ static int one(Diag *d, JNode *cal, Out *o, int k)
     if (!(a = getarr(d, cal, "stages"))) return -1;
     for (x = a->child; x; x = x->next) {
         int sd, wi;
+        if (x->type != J_OBJ || only(d, x, "div,week_index,chain")) return d->nerr ? -1 : fail(d, x, "calendar: a stage is an object");
         JNode *ch = getarr(d, x, "chain");
         if (!ch || geti(d, x, "div", 0, nd - 1, &sd) || geti(d, x, "week_index", 0, U[sd].n - 1, &wi)) return -1;
         b = U[sd].u[wi];
         for (JNode *c = ch->child; c; c = c->next) {
             int days;
-            const char *us = getstr(d, c, "user");
+            if (c->type != J_OBJ || only(d, c, "user,days,divs")) return d->nerr ? -1 : fail(d, c, "calendar: a chain entry is an object");
+            static const char *const K[] = { "stage", NULL };
+            const char *us = getuser(d, c, K, 0);
             JNode *ds = getarr(d, c, "divs");
-            if (!us || !ds || geti(d, c, "days", 0, 255, &days)) return -1;
-            e = b + days + 1 < 255 ? b + days + 1 : 255;     /* fport: min(B + po_days + 1, 255) */
+            /* po_days 1.. the weeks left: E = B + days + 1 <= 255 (fport clamps E at 255; swc/1.8 refuses instead) */
+            if (!us || !ds || geti(d, c, "days", 1, b < 253 ? 253 - b : 1, &days)) return -1;
+            if (b + days + 1 > 255) return fail(d, c, "calendar: a stage's play-off ends past week 255");
+            e = b + days + 1;
             DIVS(dv, ds) ADD(dv, b, e, us, NULL);
             b = e;                                           /* a then_build chain continues from E */
         }
@@ -219,7 +255,9 @@ static int one(Diag *d, JNode *cal, Out *o, int k)
     if (!(a = getarr(d, cal, "supercups"))) return -1;
     for (x = a->child; x; x = x->next) {
         int w1, fin;
-        const char *us = getstr(d, x, "user");
+        if (x->type != J_OBJ || only(d, x, "user,date,final,early")) return d->nerr ? -1 : fail(d, x, "calendar: a supercup is an object");
+        static const char *const K[] = { "supercup", NULL };
+        const char *us = getuser(d, x, K, 0);
         JNode *early = json_get(x, "early");
         if (!us || geti(d, x, "date", 0, 511, &w1) || geti_null(d, x, "final", &fin)) return -1;
         if (!early || early->type != J_BOOL) return fail(d, early ? early : x, "calendar: 'early' must be true or false");
@@ -228,12 +266,15 @@ static int one(Diag *d, JNode *cal, Out *o, int k)
     if (!(a = getarr(d, cal, "cupd"))) return -1;
     for (x = a->child; x; x = x->next) {
         int w1, w2;
-        const char *us = getstr(d, x, "user");
+        if (x->type != J_OBJ || only(d, x, "user,divs,week1,week2")) return d->nerr ? -1 : fail(d, x, "calendar: a cupd round is an object");
+        static const char *const K[] = { "cupd", NULL };
+        const char *us = getuser(d, x, K, 0);
         JNode *ds = getarr(d, x, "divs");
         if (!us || !ds || geti(d, x, "week1", 0, 511, &w1) || geti_null(d, x, "week2", &w2)) return -1;
         DIVS(dv, ds) ADD(dv, last_before(&U[dv], w1), w2 >= 0 ? w2 : w1, us, "alive");
     }
-    qsort(W, (size_t)nw, sizeof *W, win_cmp);           /* (stable enough: equal (B, E, user) are equal rows) */
+    for (int i = 1; i < nw; i++)                        /* insertion sort, stable (as Python's sorted) */
+        for (int j = i; j > 0 && win_cmp(&W[j - 1], &W[j]) > 0; j--) { Win t = W[j]; W[j] = W[j - 1]; W[j - 1] = t; }
     /* the keys sorted as strings: "0" "1" "10" "11" "2" ... then "unresolved" */
     char key[MAXD][4];
     int ord[MAXD], no = 0, has[MAXD] = { 0 };
@@ -266,6 +307,16 @@ static int one(Diag *d, JNode *cal, Out *o, int k)
     return 0;
 }
 
+int swcc_calendar_check(JNode *cal, char *err, size_t errn)
+{
+    Diag d = { err, errn, 0 };
+    Out o = { 0 };
+    if (!cal || cal->type != J_OBJ) fail(&d, cal, "a calendar must be an object");
+    else one(&d, cal, &o, 0);
+    free(o.p);
+    return d.nerr;
+}
+
 typedef struct { const char *cc; JNode *cal; } Cc;
 static int cc_cmp(const void *a, const void *b) { return strcmp(((const Cc *)a)->cc, ((const Cc *)b)->cc); }
 
@@ -294,7 +345,8 @@ char *swcc_slot4(const char *text, size_t len, char *err, size_t errn)
     } else
         for (JNode *c = root->child; c && cs; c = c->next) { cs[n].cc = c->key; cs[n].cal = c; n++; }
     if (!cs) { fail(&d, root, "slot4: out of memory"); goto done; }
-    qsort(cs, (size_t)n, sizeof *cs, cc_cmp);
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0 && cc_cmp(&cs[j - 1], &cs[j]) > 0; j--) { Cc t = cs[j]; cs[j] = cs[j - 1]; cs[j - 1] = t; }
     if (!n) puts_(&o, "{}");
     else {
         puts_(&o, "{");

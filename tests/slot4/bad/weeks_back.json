@@ -75,7 +75,7 @@
      },
      {
       "user": "stage:ap2",
-      "days": 0,
+      "days": 1,
       "divs": [
        2
       ]
@@ -84,18 +84,18 @@
    },
    {
     "div": 2,
-    "week_index": 6,
+    "week_index": 5,
     "chain": [
      {
       "user": "stage:cl",
-      "days": 3,
+      "days": 1,
       "divs": [
        2
       ]
      },
      {
       "user": "stage:cl2",
-      "days": 9,
+      "days": 1,
       "divs": [
        2
       ]
@@ -134,7 +134,7 @@
     "week2": null
    },
    {
-    "user": "cupd:Final \u00e8 \ud83d\ude00",
+    "user": "cupd:Final 2-leg_x",
     "divs": [
      11
     ],

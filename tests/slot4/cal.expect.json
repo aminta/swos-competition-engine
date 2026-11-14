@@ -3,6 +3,16 @@
   "unresolved": "no club count for the league"
  },
  "bbb": {},
+ "ccc": {
+  "0": [
+   [
+    30,
+    65535,
+    "title:t",
+    null
+   ]
+  ]
+ },
  "ita": {
   "0": [
    [
@@ -68,7 +78,7 @@
    [
     89,
     95,
-    "cupd:Final \u00e8 \ud83d\ude00",
+    "cupd:Final 2-leg_x",
     "alive"
    ],
    [
@@ -87,19 +97,19 @@
    ],
    [
     30,
-    31,
+    32,
     "stage:ap2",
     null
    ],
    [
-    254,
-    255,
+    250,
+    252,
     "stage:cl",
     null
    ],
    [
-    255,
-    255,
+    252,
+    254,
     "stage:cl2",
     null
    ]

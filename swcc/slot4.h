@@ -5,4 +5,8 @@
 #define SWCC_SLOT4_H
 #include <stddef.h>
 char *swcc_slot4(const char *text, size_t len, char *err, size_t errn);
+/* one calendar (a parsed league competition's member), checked as swcc slot4 reads it: 0, or the errors (the first
+   as "line:col: message" in err) */
+struct JNode;
+int swcc_calendar_check(struct JNode *cal, char *err, size_t errn);
 #endif
