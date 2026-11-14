@@ -949,4 +949,63 @@ int32_t sr_kns_idents(const uint8_t *blk, int32_t len, uint8_t stamp, uint8_t id
 int32_t sr_kns_dpre(const uint8_t *blk, int32_t len, uint8_t stamp, const uint16_t *dorder, int32_t nd,
                     uint16_t *pre, uint16_t *rest, int32_t *npre);
 
+/* ---- sr_split.c: mid-season splits (S4; the Mod's tools/split.py, its SP_TAB entry byte for byte) ----
+ * A division's table split after some match days into groups of consecutive places (Albania, Korea, Malta ...), or
+ * a list of fixtures by row (Apertura / Clausura: Argentina, Mexico ...). sr_split_entry compiles one division's
+ * spec into the exe's SP_TAB entry, identical to split.py's entry() (tests/rules/s4split: the Mod's own Python as
+ * the oracle on every split of World 2026-27). The calendar after the split: circle-method round robins, home /
+ * away from split.py's _orient search (ceil / floor home games, the extra ones to the best placed, a third game
+ * running home or away costs 1; exhaustive up to 10 clubs, the best found in 300000 nodes past that). */
+#define SR_SPLIT_N        30            /* clubs a division (split.py NMAX) */
+#define SR_SPLIT_STAGES   8
+#define SR_SPLIT_DAYS     104           /* match days in all (MAXDAYS) */
+#define SR_SPLIT_FPAIRS   (SR_SPLIT_DAYS * (SR_SPLIT_N / 2))
+#define SR_SPLIT_NODES    300000u       /* _orient's search budget (only once an orientation is found) */
+#ifndef SR_SPLIT_FIRST
+#define SR_SPLIT_FIRST    200000000u    /* ours: no orientation found within this many nodes = refused (-1).
+                                         * split.py has no such bound: 24, 26-28, 30 clubs never end there. */
+#endif
+enum { SR_SPLIT_SEEDED = 0, SR_SPLIT_BALANCE = 1 };  /* home; 1 + K = reverseK (the club away in meeting K hosts) */
+enum { SR_SPLIT_P_FULL, SR_SPLIT_P_HALF_UP, SR_SPLIT_P_HALF_DOWN, SR_SPLIT_P_RESET, SR_SPLIT_P_H2H_HALF };
+typedef struct {
+    uint8_t  fixtures;                  /* 1: a fixture list (its days in the spec's pool), 0: groups */
+    uint8_t  after, reset, keep, home, cb, table, annual, wins;   /* cb / table: split.py's (index + 1, 0 none) */
+    uint8_t  ngroups, groups[4], rounds[4], points[4];            /* groups: sizes (a groups stage) */
+    uint8_t  has_perm, perm[SR_SPLIT_N], has_mem, mem[SR_SPLIT_N]; /* perm: new place k = the old place perm[k] */
+    uint8_t  nfdays;                    /* a fixture stage: its days, from fday0 in the pool */
+    uint16_t fday0;
+} sr_split_stage;
+typedef struct {
+    uint8_t  world, file, div, n, games, nstages, nweeks;
+    uint8_t  weeks[SR_SPLIT_DAYS];      /* nweeks = 0 or every day's (d1 + d2) */
+    sr_split_stage st[SR_SPLIT_STAGES];
+    uint8_t  fcount[SR_SPLIT_DAYS];     /* the fixture pool: pairs a day */
+    uint16_t nfpairs;
+    uint8_t  fpair[2 * SR_SPLIT_FPAIRS];
+} sr_split_spec;
+typedef struct {                        /* _orient's search state (no recursion: the DOS stack) */
+    uint8_t  fa[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2], fb[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2];
+    uint8_t  oh[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2][2], ov[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2][2];
+    uint16_t oc[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2][2];
+    uint8_t  no[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2], cur[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2];
+    int8_t   sl[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2][2], sr_[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2][2];  /* undo */
+    uint8_t  out[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2][2], best[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2][2];
+    uint8_t  home[SR_SPLIT_N], want[SR_SPLIT_N], rem[SR_SPLIT_N], rnd[SR_SPLIT_N * (SR_SPLIT_N - 1) / 2];
+    int8_t   last[SR_SPLIT_N], run[SR_SPLIT_N];
+    uint8_t  days[SR_SPLIT_DAYS][SR_SPLIT_N / 2][3], dn[SR_SPLIT_DAYS];
+    uint8_t  one[SR_SPLIT_N][SR_SPLIT_N / 2][3];  /* one group's oriented rounds */
+    uint8_t  hb[SR_SPLIT_N][SR_SPLIT_N];        /* the matrix's meeting counts / reverseK bits */
+} sr_split_work;
+/* The days before the split (cseg_2653B): n(n-1)/2 / (n/2) x games. */
+int32_t sr_split_days_before(int32_t n, int32_t games);
+/* One single round robin of m clubs, oriented as split.py's _orient: rounds x pairs (home, away) into
+ * day[r][k][0..1], *npr = pairs a round. The rounds (m - 1 + m % 2); -1 bad m, or no orientation within
+ * SR_SPLIT_FIRST nodes (split.py's search never ends there: 24, 26, 27, 28, 30 clubs; 20 needs ~35M nodes). */
+int32_t sr_split_orient(int32_t m, sr_split_work *w, uint8_t (*day)[SR_SPLIT_N / 2][3], int32_t *npr);
+/* The SP_TAB entry of one division (split.py entry()): table = the game's phase-1 pairs of n clubs (dseg_11F356[n-2],
+ * as patched: ntable = n(n-1)/2 pairs, a b a b ...; none past 24 clubs). Its length; -1 a spec split.py refuses
+ * (or a group sr_split_orient refuses), -2 room. */
+int32_t sr_split_entry(const sr_split_spec *sp, const uint8_t *table, int32_t ntable, sr_split_work *w,
+                       uint8_t *out, int32_t max);
+
 #endif
