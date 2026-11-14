@@ -915,7 +915,7 @@ int main(int argc, char **argv)
     uint64_t seed;
     if (getenv("SM_RUN_SKILLS")) skills_dump(getenv("SM_RUN_SKILLS"), getenv("SM_RUN_SKILLS_OLD"), getenv("SM_RUN_SKILLS_OUT"));
     {   /* sm_asr = oracle_i.asr (Python's >>, a floor): host vectors, negatives included (expected from Python) */
-        static const int32_t v[][3] = { {0, 8, 0}, {1, 8, 0}, {255, 8, 0}, {256, 8, 1}, {-1, 8, -1}, {-255, 8, -1}, {-256, 8, -1}, {-257, 8, -2}, {-9728, 8, -38}, {-9729, 8, -39}, {2147483647, 8, 8388607}, {-2147483647, 8, -8388608}, {-7, 1, -4}, {-8, 1, -4}, {-1, 0, -1}, {12345, 0, 12345}, {-12345, 4, -772} };
+        static const int32_t v[][3] = { {0, 8, 0}, {1, 8, 0}, {255, 8, 0}, {256, 8, 1}, {-1, 8, -1}, {-255, 8, -1}, {-256, 8, -1}, {-257, 8, -2}, {-9728, 8, -38}, {-9729, 8, -39}, {2147483647, 8, 8388607}, {-2147483647, 8, -8388608}, {-7, 1, -4}, {-8, 1, -4}, {-1, 0, -1}, {12345, 0, 12345}, {-12345, 4, -772}, {-2147483647 - 1, 0, -2147483647 - 1}, {-2147483647 - 1, 8, -8388608}, {-2147483647 - 1, 31, -1}, {-2147483647 - 1, 1, -1073741824} };
         for (i = 0; i < sizeof v / sizeof v[0]; i++)
             if (sm_asr(v[i][0], (unsigned)v[i][1]) != v[i][2]) die("sm_asr: a vector differs from Python's floor shift");
     }
