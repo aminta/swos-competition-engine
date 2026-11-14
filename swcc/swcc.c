@@ -2410,7 +2410,9 @@ static void check_second_floor(C *c)
    pool rows in one file at most (the engine's sr_reg_build) */
 /* v1.8 (milestone C): every ported round ('weeks') against the fixture port's rules, through the engine's own
    sr_port_check (docs/fixture-port.md): club-agnostic, the career club may be any entrant of any division of the
-   country -- for each division, one fixture a round with the same club at home in every round (rule 5 along the
+   division whose clubs can be in the round (participants / quota at the first round, a stage's entrants and a round's
+   joins from where they come in; a reference the check can't place counts every division) -- for each division,
+   one fixture a round with the same club at home in every round (rule 5 along the
    rounds: a round ends before the next is installed), checked against that division's slot-4 windows (rule 6, the
    country's league 'slot4'), installed at the division's last league unit before it (a lower bound of the game's
    advance: conservative for rules 5 and 6). Rules 2-4 too; rule 1 (the league that week) is the run time's. */
@@ -2433,22 +2435,110 @@ static int32_t port_wins(void *ctx, uint16_t team, uint16_t (*out)[2], int32_t m
 }
 static int32_t port_prev(void *ctx, uint16_t u) { return swcc_slot4_prev(((const PortCtx *)ctx)->div, u); }
 
+
+/* the divisions of a country (the slot4's): its competitions of kind league in the spec's order (division 0 = the
+   first; a level of parallel groups is one division a group, as the pack lists them) */
+static int port_div_of_comp(C *c, const char *cc, const char *id)
+{
+    int d = 0;
+    for (int k = 0; k < c->ncomps; k++) {
+        const char *kk = jstr(c->comps[k], "kind"), *kc = jstr(c->comps[k], "country"), *ki = jstr(c->comps[k], "id");
+        if (!kk || !kc || strcmp(kk, "league") || strcmp(kc, cc)) continue;
+        if (ki && !strcmp(ki, id)) return d;
+        d++;
+    }
+    return -1;
+}
+static uint64_t port_all(void) { int n = swcc_slot4_ndiv(); return n >= 64 ? ~(uint64_t)0 : ((uint64_t)1 << n) - 1; }
+static uint64_t port_club(C *c, const char *cc, const char *club)   /* the league division that lists the club */
+{
+    int d = 0;
+    for (int k = 0; k < c->ncomps; k++) {
+        const char *kk = jstr(c->comps[k], "kind"), *kc = jstr(c->comps[k], "country");
+        if (!kk || !kc || strcmp(kk, "league") || strcmp(kc, cc)) continue;
+        JNode *cl = json_get(json_get(c->comps[k], "participants"), "clubs");
+        for (JNode *q = cl && cl->type == J_ARR ? cl->child : NULL; q; q = q->next)
+            if (q->type == J_STR && !strcmp(q->str, club)) return d < 64 ? (uint64_t)1 << d : 0;
+        d++;
+    }
+    return port_all();                                  /* (a club of no league: any division, conservative) */
+}
+/* the divisions an entry brings: club:<id>; <stage of this competition>#N-M (clubs already in: none new);
+   <league>#N-M or {"from": <league>}: that division; anything else (another cup, a link): every division */
+static uint64_t port_ref(C *c, const char *cc, JNode *cp, JNode *it)
+{
+    char ref[128];
+    const char *str = it->type == J_STR ? it->str : it->type == J_OBJ ? jstr(it, "from") : NULL;
+    if (!str) return port_all();
+    if (!strncmp(str, "club:", 5)) return port_club(c, cc, str);
+    size_t n = 0;
+    while (str[n] && str[n] != '#') n++;
+    if (n >= sizeof ref) return port_all();
+    memcpy(ref, str, n); ref[n] = 0;
+    for (JNode *st = json_get(cp, "stages") ? json_get(cp, "stages")->child : NULL; st; st = st->next) {
+        const char *si = st->type == J_OBJ ? jstr(st, "id") : NULL;
+        if (si && !strcmp(si, ref)) return 0;
+    }
+    int d = port_div_of_comp(c, cc, ref);
+    return d >= 0 && d < 64 ? (uint64_t)1 << d : port_all();
+}
+static uint64_t port_refs(C *c, const char *cc, JNode *cp, JNode *v)   /* a string or a list of entries */
+{
+    uint64_t m = 0;
+    if (!v) return 0;
+    if (v->type != J_ARR) return port_ref(c, cc, cp, v);
+    for (JNode *q = v->child; q; q = q->next) m |= port_ref(c, cc, cp, q);
+    return m;
+}
+static int port_joins_later(JNode *cp, const char *club)  /* a club a round's joins names: it comes in there */
+{
+    for (JNode *st = json_get(cp, "stages") ? json_get(cp, "stages")->child : NULL; st; st = st->next) {
+        JNode *rr = st->type == J_OBJ ? json_get(st, "rounds") : NULL;
+        for (JNode *r = rr && rr->type == J_ARR ? rr->child : NULL; r; r = r->next) {
+            JNode *jl = r->type == J_OBJ ? json_get(r, "joins") : NULL;
+            for (JNode *q = jl && jl->type == J_ARR ? jl->child : NULL; q; q = q->next)
+                if (q->type == J_STR && !strcmp(q->str, club)) return 1;
+        }
+    }
+    return 0;
+}
+static uint64_t port_participants(C *c, const char *cc, JNode *cp)
+{
+    JNode *pa = json_get(cp, "participants"), *cl = json_get(pa, "clubs"), *qu = json_get(pa, "quota");
+    uint64_t m = 0;
+    if (cl && cl->type == J_ARR)                        /* (a listed club a later round's joins names enters there) */
+        for (JNode *q = cl->child; q; q = q->next) m |= q->type == J_STR && !port_joins_later(cp, q->str) ? port_club(c, cc, q->str) : 0;
+    else if (qu && qu->type == J_ARR) m = port_refs(c, cc, cp, qu);
+    else if (pa) m = port_all();                        /* ("from": "link" and the like: any division) */
+    return m;
+}
+
 static void check_port(C *c)
 {
     for (int i = 0; i < c->ncomps; i++) {
         JNode *cp = c->comps[i], *stages = json_get(cp, "stages"), *s4 = NULL, *first = NULL;
         const char *cc = jstr(cp, "country"), *cid = jstr(cp, "id");
         sr_port_fixture f[SR_PORT_MAX];
+        uint64_t mask[SR_PORT_MAX], in = 0;
         JNode *at[SR_PORT_MAX];
         const char *sid[SR_PORT_MAX];
         int rno[SR_PORT_MAX], n = 0;
         char path[200];
         pathf(path, sizeof path, "%s", cid ? cid : "?");
+        for (int k = 0; k < c->ncomps && !s4; k++) {
+            const char *kk = jstr(c->comps[k], "kind"), *kc = jstr(c->comps[k], "country");
+            if (kk && kc && cc && !strcmp(kk, "league") && !strcmp(kc, cc)) s4 = json_get(c->comps[k], "slot4");
+        }
+        char e[200] = "";
+        const int s4ok = s4 && !swcc_slot4_check(s4, e, sizeof e);
+        if (s4ok) in = port_participants(c, cc, cp);     /* the clubs in at the first round: their divisions */
         for (JNode *st = stages && stages->type == J_ARR ? stages->child : NULL; st; st = st->next) {
+            if (s4ok && st->type == J_OBJ) in |= port_refs(c, cc, cp, json_get(st, "entrants"));
             JNode *rr = st->type == J_OBJ ? json_get(st, "rounds") : NULL;
             int ri = 0;
             for (JNode *r = rr && rr->type == J_ARR ? rr->child : NULL; r; r = r->next, ri++) {
                 JNode *wk = r->type == J_OBJ ? json_get(r, "weeks") : NULL, *lg = r->type == J_OBJ ? json_get(r, "legs") : NULL;
+                if (s4ok && r->type == J_OBJ) in |= port_refs(c, cc, cp, json_get(r, "joins"));   /* (from this round on) */
                 if (!wk || wk->type != J_ARR || !wk->n) continue;
                 if (!first) first = wk;
                 if (n == SR_PORT_MAX) { ERR(wk, path, "port: more than %d ported rounds", SR_PORT_MAX); break; }
@@ -2460,23 +2550,24 @@ static void check_port(C *c)
                 f[n].level = SR_PORT_LV_ET_PENS;
                 f[n].home = PORT_T0;
                 f[n].away = SR_PORT_TEAM(2, n + 1);
-                at[n] = wk; sid[n] = jstr(st, "id"); rno[n] = ri + 1;
+                at[n] = wk; sid[n] = jstr(st, "id"); rno[n] = ri + 1; mask[n] = in;
                 n++;
             }
         }
         if (!n) continue;
-        for (int k = 0; k < c->ncomps && !s4; k++) {
-            const char *kk = jstr(c->comps[k], "kind"), *kc = jstr(c->comps[k], "country");
-            if (kk && kc && cc && !strcmp(kk, "league") && !strcmp(kc, cc)) s4 = json_get(c->comps[k], "slot4");
-        }
-        char e[200] = "";
         if (!s4) { ERR(first, path, "port: a round with 'weeks' needs its country's league 'slot4' (the slot-4 windows)"); continue; }
-        if (swcc_slot4_check(s4, e, sizeof e)) continue;        /* (reported with the league) */
-        for (int d = 0; d < swcc_slot4_ndiv(); d++) {
+        if (!s4ok) continue;                                    /* (reported with the league) */
+        for (int d = 0; d < swcc_slot4_ndiv() && d < 64; d++) {
             PortCtx pc = { d };
             const sr_port_host h = { 0, 0, 0, port_prev, port_wins, &pc };
-            int32_t bad = -1, r = sr_port_check(f, n, 0, SR_PORT_NONE, &h, &bad);
+            sr_port_fixture g[SR_PORT_MAX];
+            int gi[SR_PORT_MAX], m = 0;
+            for (int q = 0; q < n; q++)                         /* the rounds a club of division d can be in */
+                if (mask[q] >> d & 1) { gi[m] = q; g[m++] = f[q]; }
+            if (!m) continue;
+            int32_t bad = -1, r = sr_port_check(g, m, 0, SR_PORT_NONE, &h, &bad);
             if (!r) continue;
+            bad = gi[bad];
             const sr_port_fixture *x = &f[bad];
             if (r == SR_PORT_E_SLOT4_RESERVED) {
                 for (int w = 0; w < swcc_slot4_nwin(); w++) {
