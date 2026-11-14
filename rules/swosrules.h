@@ -609,6 +609,23 @@ typedef struct { uint8_t md, home, away, played, hg, ag; } sr_match;
  * 2..SR_STAGE_CLUBS, legs outside 1..4, or room short. */
 int32_t sr_rr_calendar(int32_t n, int32_t legs, sr_match *out, int32_t room);
 
+/* A mini-league's schedule policy (a round robin played one matchday at a time):
+ * SR_SCHED_FIXED: sr_rr_calendar's, all known at once.
+ * SR_SCHED_WINNER_RESTS: 3 clubs, one leg (the Supercoppa Serie C's triangular, it.wiki "Supercoppa Serie C", the
+ * format since 2015): matchday 1 drawn -- the club that rests and which of the other two plays away; matchday 2: md1's
+ * winner rests (on a draw, md1's away side), so md1's resting club plays the other one (the loser, or md1's home side);
+ * matchday 3: the pair left. Home: md1's resting club hosts md2, md2's resting club hosts md3 (as the 2024, 2025 and
+ * 2026 editions, all three with md1 won away; no edition shows md1 won at home, where the rule gives md1's home side
+ * two home matches -- to confirm). */
+enum { SR_SCHED_FIXED = 0, SR_SCHED_WINNER_RESTS = 1 };
+
+/* The matches of a mini-league known so far: m[0 .. have) are the ones the caller holds (as this call wrote them,
+ * with their scores once played), the call appends the matches the results now decide and returns the new count.
+ * FIXED: the whole sr_rr_calendar (have 0, or all of it: then only its count is checked). WINNER_RESTS (n 3,
+ * legs 1): md1 alone (drawn from the seed), then md2 and md3 together once md1 is played. Returns -1: bad n / legs / policy, room short, m[0 .. have) not what the
+ * policy wrote (a club or matchday changed: a corrupt save). */
+int32_t sr_mini_sched(int32_t n, int32_t legs, uint8_t policy, uint32_t seed, sr_match *m, int32_t have, int32_t room);
+
 /* A table's row: the club (0 .. n-1) and its record from the played matches. */
 typedef struct { uint8_t club, pad; int16_t pts; uint16_t pl, w, d, l, gf, ga, aw, agf; } sr_srow;
 

@@ -1,0 +1,239 @@
+/* tests/rules/minilg.c -- a mini-league stage (rules/sr_stage.c sr_mini_sched + sr_rr_table): the Supercoppa Serie C's
+ * triangular (it.wiki "Supercoppa Serie C", the format since 2015) as the first spec. 3 points a win; tie-breakers
+ * goal difference, goals for, away goals for, a draw of lots. All deterministic, host only.
+ *   1. the md1 draw: a function of the seed, every one of its 6 outcomes (the resting club x the away side) reached;
+ *   2. md2's two branches (md1 won: the winner rests; drawn: md1's away side rests) and md1 won at home, for every md1
+ *      draw: md2 = md1's resting club (home) v the other, md3 = the pair left (md2's resting club at home); every pair
+ *      once, every club rests once;
+ *   3. exhaustive: every md1 draw x every score 0..3 of the three matches (6 x 4^6 states): the table = a reference
+ *      sort on (points, goal difference, goals for, away goals for), the lots only between clubs level on all four,
+ *      and the same two clubs in the same order under one seed whatever the state;
+ *   4. each tie-breaker decisive on its own, forced: goal difference, goals for, away goals for, the lots (both orders
+ *      over the seeds);
+ *   5. the real 2024, 2025 and 2026 editions: md2 and md3 as played follow from md1, the winner as the trophy's;
+ *   6. refused: n / legs / policy, room, md1 changed (a corrupt save), have 2; FIXED = sr_rr_calendar. */
+#include <stdio.h>
+#include <string.h>
+#include "../../rules/swosrules.h"
+
+static int fails, checks;
+#define CHECK(c, ...) do { checks++; if (!(c)) { if (fails++ < 20) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } } while (0)
+
+static const uint8_t TB[] = { SR_TB_POINTS, SR_TB_GOAL_DIFFERENCE, SR_TB_GOALS_FOR, SR_TB_AWAY_GOALS_FOR, SR_TB_DRAW_LOTS, 0 };
+
+static int cfg(const sr_match *d1) { return d1->away * 3 + d1->home; }   /* (rest = 3 - home - away) */
+
+static unsigned seed_for[9];                                    /* a seed per md1 (home, away), 0xFFFFFFFF none */
+
+static int sched(unsigned seed, sr_match *m, int n1, int a1)     /* md1 played n1 - a1; 3 matches, -1 failed */
+{
+    if (sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, seed, m, 0, 3) != 1) return -1;
+    m[0].played = 1; m[0].hg = (uint8_t)n1; m[0].ag = (uint8_t)a1;
+    return sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, seed, m, 1, 3);
+}
+
+static void key(const sr_srow *r, int *k) { k[0] = r->pts; k[1] = (int)r->gf - (int)r->ga; k[2] = r->gf; k[3] = r->agf; }
+static int cmpk(const int *a, const int *b) { for (int i = 0; i < 4; i++) if (a[i] != b[i]) return a[i] > b[i] ? 1 : -1; return 0; }
+
+static void table(const sr_match *m, unsigned seed, sr_srow *t)
+{
+    CHECK(sr_rr_table(3, m, 3, 3, 1, 0, TB, seed, t) == 3, "sr_rr_table refused");
+}
+
+static void t_draw(void)
+{
+    for (int i = 0; i < 9; i++) seed_for[i] = 0xFFFFFFFFu;
+    int seen = 0;
+    for (unsigned s = 0; s < 20000; s++) {
+        sr_match a[3], b[3];
+        CHECK(sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, s, a, 0, 3) == 1, "md1 alone");
+        sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, s, b, 0, 3);
+        CHECK(!memcmp(a, b, sizeof a[0]), "md1 not a function of the seed (%u)", s);
+        CHECK(a[0].md == 0 && a[0].home < 3 && a[0].away < 3 && a[0].home != a[0].away && !a[0].played, "md1 %u", s);
+        const int c = cfg(&a[0]);
+        if (seed_for[c] == 0xFFFFFFFFu) { seed_for[c] = s; seen++; }
+    }
+    CHECK(seen == 6, "md1 draw: %d of the 6 outcomes reached", seen);
+}
+
+static void t_branches(void)
+{
+    static const int SC[3][2] = { { 0, 1 }, { 1, 1 }, { 2, 1 } };   /* away win, draw, home win */
+    for (int c = 0; c < 9; c++) {
+        if (seed_for[c] == 0xFFFFFFFFu) continue;
+        for (int b = 0; b < 3; b++) {
+            sr_match m[3];
+            const int k = sched(seed_for[c], m, SC[b][0], SC[b][1]);
+            CHECK(k == 3, "md1 played: md2 + md3 (%d)", k);
+            if (k != 3) continue;
+            const int h1 = m[0].home, a1 = m[0].away, rest = 3 - h1 - a1;
+            const int r2 = b == 2 ? h1 : a1, oth = 3 - r2 - rest;    /* md1's winner; drawn: md1's away side */
+            CHECK(m[1].md == 1 && m[1].home == rest && m[1].away == oth, "md2 (h%d a%d r%d, %s): %d v %d", h1, a1, rest,
+                  b == 0 ? "won away" : b == 1 ? "drawn" : "won at home", m[1].home, m[1].away);
+            CHECK(m[2].md == 2 && m[2].home == r2 && m[2].away == rest, "md3: %d v %d", m[2].home, m[2].away);
+            int rests[3] = { 0 };                               /* (the club out of a match: each pair once = each rests once) */
+            for (int j = 0; j < 3; j++) rests[3 - m[j].home - m[j].away]++;
+            CHECK(rests[0] == 1 && rests[1] == 1 && rests[2] == 1, "every pair once, every club rests once");
+            sr_match again[3];                                   /* a reload: the same 3 accepted */
+            memcpy(again, m, sizeof again);
+            CHECK(sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, seed_for[c], again, 3, 3) == 3, "reload of the 3");
+        }
+    }
+}
+
+static void t_exhaustive(void)
+{
+    int lots_pairs = 0;
+    for (int c = 0; c < 9; c++) {
+        if (seed_for[c] == 0xFFFFFFFFu) continue;
+        const unsigned s = seed_for[c];
+        int order[3][3];                                        /* order[x][y]: 1 x above y under this seed, -1, 0 unseen */
+        memset(order, 0, sizeof order);
+        for (int v = 0; v < 4096; v++) {
+            const int g[6] = { v & 3, v >> 2 & 3, v >> 4 & 3, v >> 6 & 3, v >> 8 & 3, v >> 10 & 3 };
+            sr_match m[3];
+            if (sched(s, m, g[0], g[1]) != 3) { CHECK(0, "sched"); continue; }
+            for (int j = 1; j < 3; j++) { m[j].played = 1; m[j].hg = (uint8_t)g[2 * j]; m[j].ag = (uint8_t)g[2 * j + 1]; }
+            sr_srow t[3];
+            table(m, s, t);
+            int seen[3] = { 0 }, pts = 0;
+            for (int i = 0; i < 3; i++) { seen[t[i].club]++; pts += t[i].pts; }
+            CHECK(seen[0] == 1 && seen[1] == 1 && seen[2] == 1, "a permutation");
+            int draws = 0;
+            for (int j = 0; j < 3; j++) draws += m[j].hg == m[j].ag;
+            CHECK(pts == 9 - draws, "points 3/1/0: %d", pts);
+            for (int i = 0; i + 1 < 3; i++) {
+                int a[4], b[4];
+                key(&t[i], a); key(&t[i + 1], b);
+                const int d = cmpk(a, b);
+                CHECK(d >= 0, "state %d: row %d below row %d on (pts, gd, gf, agf)", v, i, i + 1);
+                if (d == 0) {                                   /* the lots: one order per seed */
+                    const int x = t[i].club, y = t[i + 1].club;
+                    if (!order[x][y]) { order[x][y] = 1; order[y][x] = -1; lots_pairs++; }
+                    CHECK(order[x][y] == 1, "lots: %d above %d here, below elsewhere (seed %u)", x, y, s);
+                }
+            }
+            /* the record itself: recount */
+            for (int i = 0; i < 3; i++) {
+                int gf = 0, ga = 0, agf = 0, p = 0;
+                for (int j = 0; j < 3; j++) {
+                    const int h = m[j].home == t[i].club, a = m[j].away == t[i].club;
+                    if (!h && !a) continue;
+                    const int f = h ? m[j].hg : m[j].ag, o = h ? m[j].ag : m[j].hg;
+                    gf += f; ga += o; agf += a ? f : 0; p += f > o ? 3 : f == o;
+                }
+                CHECK(t[i].gf == gf && t[i].ga == ga && t[i].agf == agf && t[i].pts == p, "club %d's record", t[i].club);
+            }
+        }
+    }
+    CHECK(lots_pairs > 0, "the lots never reached");
+}
+
+static void play(sr_match *m, const int *g)
+{
+    for (int j = 0; j < 3; j++) { m[j].played = 1; m[j].hg = (uint8_t)g[2 * j]; m[j].ag = (uint8_t)g[2 * j + 1]; }
+}
+
+static void t_tiebreaks(void)
+{
+    const unsigned s = seed_for[1 * 3 + 0] != 0xFFFFFFFFu ? seed_for[1 * 3 + 0] : 0;   /* md1: 0 v 1, 2 rests */
+    sr_match m[3];
+    sr_srow t[3];
+    /* GD: md1 0 v 1 0-1, md2 2 v 0 0-3, md3 1 v 2 0-1: all three 3 points; goal difference +2, 0, -2 */
+    if (sched(s, m, 0, 1) != 3) { CHECK(0, "tiebreak sched"); return; }
+    CHECK(m[1].home == 2 && m[1].away == 0 && m[2].home == 1 && m[2].away == 2, "md1 0 v 1 won away: md2 2 v 0, md3 1 v 2");
+    play(m, (const int[]){ 0, 1, 0, 3, 0, 1 });
+    table(m, s, t);
+    CHECK(t[0].club == 0 && t[1].club == 1 && t[2].club == 2 && t[0].pts == 3 && t[1].pts == 3 && t[2].pts == 3 &&
+          t[0].gf - t[0].ga == 2 && t[1].gf == t[1].ga, "GD decides: %d %d %d",
+          t[0].club, t[1].club, t[2].club);
+    /* GF: md1 0 v 1 2-2 (1 rests md2), md2 2 v 0 1-2, md3 1 v 2 1-0: 0 and 1 both 4 points, gd +1; gf 4 v 3 */
+    if (sched(s, m, 2, 2) != 3) { CHECK(0, "sched GF"); return; }
+    play(m, (const int[]){ 2, 2, 1, 2, 1, 0 });
+    table(m, s, t);
+    CHECK(t[0].club == 0 && t[1].club == 1 && t[0].pts == 4 && t[1].pts == 4 && t[0].gf - t[0].ga == t[1].gf - t[1].ga &&
+          t[0].gf == 4 && t[1].gf == 3, "GF decides: %d %d (gf %d %d)", t[0].club, t[1].club, t[0].gf, t[1].gf);
+    /* away GF: all drawn, md1 0 v 1 1-1 (1 rests md2: md2 2 v 0, md3 1 v 2), md2 1-1, md3 2-2: all 2 points, gd 0;
+     * 0 gf 2 (last on GF); 1 gf 3 agf 1 (1-1 away, 2-2 home); 2 gf 3 agf 2 (1-1 home, 2-2 away): 2 above 1 */
+    if (sched(s, m, 1, 1) != 3) { CHECK(0, "sched drawn"); return; }
+    CHECK(m[1].home == 2 && m[1].away == 0 && m[2].home == 1 && m[2].away == 2, "md1 0 v 1 drawn: md2 2 v 0, md3 1 v 2");
+    play(m, (const int[]){ 1, 1, 1, 1, 2, 2 });
+    table(m, s, t);
+    CHECK(t[0].club == 2 && t[1].club == 1 && t[2].club == 0 && t[0].agf == 2 && t[1].agf == 1 && t[0].gf == t[1].gf,
+          "away GF decides: %d %d %d (agf %d %d)", t[0].club, t[1].club, t[2].club, t[0].agf, t[1].agf);
+    /* the lots: every match 1-1 -- all 2 pts, gd 0, gf 2, agf 1: both orders over the seeds, one per seed */
+    int first[3] = { 0 };
+    for (unsigned z = 0; z < 600; z++) {
+        if (sched(z, m, 1, 1) != 3) { CHECK(0, "sched lots"); continue; }
+        play(m, (const int[]){ 1, 1, 1, 1, 1, 1 });
+        sr_srow u[3];
+        table(m, z, t);
+        table(m, z, u);
+        CHECK(!memcmp(t, u, sizeof t), "lots not a function of the seed");
+        CHECK(t[0].pts == 2 && t[2].pts == 2 && t[0].agf == 1 && t[2].agf == 1, "all level");
+        first[t[0].club]++;
+    }
+    CHECK(first[0] && first[1] && first[2], "lots: every club first under some seed (%d %d %d)", first[0], first[1], first[2]);
+}
+
+/* the real editions (it.wiki): clubs 0 1 2, md1 as played; md2 / md3 must be the policy's */
+static void t_real(void)
+{
+    static const struct { const char *ed, *nm[3]; int h1, a1, g[6], md2h, md2a, md3h, md3a, win; } R[] = {
+        { "2024", { "MANTOVA", "JUVE STABIA", "CESENA" }, 0, 2, { 1, 2, 1, 4, 2, 2 }, 1, 0, 2, 1, 2 },
+        { "2025", { "PADOVA", "AVELLINO", "VIRTUS ENTELLA" }, 1, 0, { 0, 1, 1, 1, 0, 1 }, 2, 1, 0, 2, 2 },
+        { "2026", { "VICENZA", "AREZZO", "BENEVENTO" }, 1, 0, { 2, 5, 1, 0, 1, 4 }, 2, 1, 0, 2, 2 },
+    };
+    for (unsigned r = 0; r < sizeof R / sizeof *R; r++) {
+        const unsigned s = seed_for[R[r].a1 * 3 + R[r].h1];
+        if (s == 0xFFFFFFFFu) { CHECK(0, "%s: no seed draws md1 %d v %d", R[r].ed, R[r].h1, R[r].a1); continue; }
+        sr_match m[3];
+        CHECK(sched(s, m, R[r].g[0], R[r].g[1]) == 3, "%s sched", R[r].ed);
+        CHECK(m[1].home == R[r].md2h && m[1].away == R[r].md2a, "%s md2: %s v %s, played %s v %s", R[r].ed,
+              R[r].nm[m[1].home], R[r].nm[m[1].away], R[r].nm[R[r].md2h], R[r].nm[R[r].md2a]);
+        CHECK(m[2].home == R[r].md3h && m[2].away == R[r].md3a, "%s md3: %s v %s, played %s v %s", R[r].ed,
+              R[r].nm[m[2].home], R[r].nm[m[2].away], R[r].nm[R[r].md3h], R[r].nm[R[r].md3a]);
+        play(m, R[r].g);
+        sr_srow t[3];
+        table(m, s, t);
+        CHECK(t[0].club == R[r].win, "%s winner %s, real %s", R[r].ed, R[r].nm[t[0].club], R[r].nm[R[r].win]);
+        printf("%s: %s %d, %s %d, %s %d\n", R[r].ed, R[r].nm[t[0].club], t[0].pts, R[r].nm[t[1].club], t[1].pts,
+               R[r].nm[t[2].club], t[2].pts);
+    }
+}
+
+static void t_refused(void)
+{
+    sr_match m[8];
+    CHECK(sr_mini_sched(4, 1, SR_SCHED_WINNER_RESTS, 1, m, 0, 8) == -1, "n 4");
+    CHECK(sr_mini_sched(3, 2, SR_SCHED_WINNER_RESTS, 1, m, 0, 8) == -1, "legs 2");
+    CHECK(sr_mini_sched(3, 1, 7, 1, m, 0, 8) == -1, "policy 7");
+    CHECK(sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, 1, m, 0, 2) == -1, "room 2");
+    CHECK(sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, 1, m, 0, 3) == 1, "md1");
+    CHECK(sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, 1, m, 2, 3) == -1, "have 2");
+    sr_match x = m[0];
+    m[0].home = m[0].away; m[0].away = x.home;                 /* md1 swapped: not what the draw wrote */
+    CHECK(sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, 1, m, 1, 3) == -1, "md1 changed");
+    m[0] = x;
+    CHECK(sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, 1, m, 1, 3) == 1, "md1 unplayed: nothing new");
+    m[0].played = 1; m[0].hg = 2; m[0].ag = 0;
+    CHECK(sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, 1, m, 1, 3) == 3, "md1 played");
+    { uint8_t t = m[1].home; m[1].home = m[1].away; m[1].away = t; }
+    CHECK(sr_mini_sched(3, 1, SR_SCHED_WINNER_RESTS, 1, m, 3, 3) == -1, "md2 changed");
+    sr_match f[8], g[8];
+    CHECK(sr_mini_sched(4, 1, SR_SCHED_FIXED, 0, f, 0, 8) == 6 && sr_rr_calendar(4, 1, g, 8) == 6 && !memcmp(f, g, sizeof f[0] * 6),
+          "FIXED = sr_rr_calendar");
+    CHECK(sr_mini_sched(4, 1, SR_SCHED_FIXED, 0, f, 6, 8) == 6 && sr_mini_sched(4, 1, SR_SCHED_FIXED, 0, f, 5, 8) == -1, "FIXED have");
+}
+
+int main(void)
+{
+    t_draw();
+    t_branches();
+    t_exhaustive();
+    t_tiebreaks();
+    t_real();
+    t_refused();
+    printf("minilg: %d checks, %d failed\n", checks, fails);
+    return fails != 0;
+}
