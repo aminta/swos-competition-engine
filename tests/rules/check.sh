@@ -254,3 +254,5 @@ if [ -f "$S4MOD/tools/split.py" ] && [ -f "$S4MOD/orig/ITALIAN.EXE" ] && [ -n "$
 else
     echo "SKIP: S4 split (needs the Mod's tools/split.py, orig/ITALIAN.EXE and a world: WORLDS=<world dirs>)"
 fi
+# 4.2: the fixture port's levels are gplay.c's LV_* (the slot-4 contest byte's), from this checkout, never retyped
+OUT="$OUT" MOD="$MOD" sh $T/port_lv.sh "$CC"
