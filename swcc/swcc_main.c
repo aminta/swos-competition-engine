@@ -4,6 +4,7 @@
                              to bake a pack into a host's build)
               swcc dump     OUT.SWC                       (reads it back through the reference reader, format/) */
 #include "swcc.h"
+#include "slot4.h"
 #include "../format/swc_format.h"
 
 #include <stdio.h>
@@ -120,8 +121,18 @@ int main(int argc, char **argv)
     unsigned char *bin = NULL;
     int i, errors;
     if (!strcmp(cmd, "dump") && argc == 3) return dump(argv[2]);
+    if (!strcmp(cmd, "slot4") && argc == 3) {          /* milestone C: the slot-4 windows, fport --json's form */
+        char err[256] = "", *w, *t = slurp(argv[2], &sn);
+        if (!t) { fprintf(stderr, "swcc: cannot read %s\n", argv[2]); return 2; }
+        w = swcc_slot4(t, sn, err, sizeof err);
+        free(t);
+        if (!w) { fprintf(stderr, "%s:%s\n", argv[2], err); return 1; }
+        puts(w);
+        free(w);
+        return 0;
+    }
     if (strcmp(cmd, "validate") && strcmp(cmd, "compile")) {
-        fprintf(stderr, "usage (schema swc/1.5): swcc validate|compile SPEC.json [--profile P.json] [-o OUT.SWC] | swcc dump OUT.SWC\n");
+        fprintf(stderr, "usage (schema swc/1.5): swcc validate|compile SPEC.json [--profile P.json] [-o OUT.SWC] | swcc dump OUT.SWC | swcc slot4 SPEC.json\n");
         return 2;
     }
     for (i = 2; i < argc; i++) {

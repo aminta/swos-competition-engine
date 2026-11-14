@@ -14,8 +14,8 @@ all: $(OUT)/swcc $(OUT)/libswcc.so test
 $(OUT):
 	mkdir -p $(OUT)
 
-$(OUT)/swcc: $(SWCC) swcc/swcc_main.c $(FORMAT) format/swc_format.h swcc/swcc.h swcc/json.h | $(OUT)
-	$(CC) $(CFLAGS) -DSWCC_DEFAULT_PROFILE='"$(PROFILE)"' -o $@ $(SWCC) swcc/swcc_main.c $(FORMAT)
+$(OUT)/swcc: $(SWCC) swcc/swcc_main.c swcc/slot4.c swcc/slot4.h $(FORMAT) format/swc_format.h swcc/swcc.h swcc/json.h | $(OUT)
+	$(CC) $(CFLAGS) -DSWCC_DEFAULT_PROFILE='"$(PROFILE)"' -o $@ $(SWCC) swcc/slot4.c swcc/swcc_main.c $(FORMAT)
 
 $(OUT)/libswcc.so: $(SWCC) $(FORMAT) format/swc_format.h | $(OUT)
 	$(CC) $(CFLAGS) -shared -fPIC -o $@ $(SWCC) $(FORMAT)
@@ -255,6 +255,7 @@ test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/draw15 30000
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/draw16 30000
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/s4split --orient tests/rules/s4orient.txt
+	sh tests/slot4/run.sh $(OUT)/swcc
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/draw17 20000
 	for s in v15_stage_cup v15_protect_chain v16_caf_cup v17_acl2_region; do $(OUT)/swcc compile tests/specs/ok/$$s.json -o $(OUT)/$$s.swc >/dev/null && \
 	    ASAN_OPTIONS=detect_leaks=0 $(OUT)/stage15 $(OUT)/$$s.swc 1000 || exit 1; done
