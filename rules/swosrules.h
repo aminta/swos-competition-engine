@@ -614,9 +614,9 @@ int32_t sr_rr_calendar(int32_t n, int32_t legs, sr_match *out, int32_t room);
  * SR_SCHED_WINNER_RESTS: 3 clubs, one leg (the Supercoppa Serie C's triangular, it.wiki "Supercoppa Serie C", the
  * format since 2015): matchday 1 drawn -- the club that rests and which of the other two plays away; matchday 2: md1's
  * winner rests (on a draw, md1's away side), so md1's resting club plays the other one (the loser, or md1's home side);
- * matchday 3: the pair left. Home: md1's resting club hosts md2, md2's resting club hosts md3 (as the 2024, 2025 and
- * 2026 editions, all three with md1 won away; no edition shows md1 won at home, where the rule gives md1's home side
- * two home matches -- to confirm). */
+ * matchday 3: the pair left. Home: each club hosts once -- md2 at md1's away side when it plays md2 (md1 won at
+ * home), else at md1's resting club; md3 at the club of its pair that has not hosted (the 2019, 2021-2026 editions'
+ * fixtures: 2021 and 2023 had md1 won at home; the source names only md1's away side, so this is ours). */
 enum { SR_SCHED_FIXED = 0, SR_SCHED_WINNER_RESTS = 1 };
 
 /* The matches of a mini-league known so far: m[0 .. have) are the ones the caller holds (as this call wrote them,

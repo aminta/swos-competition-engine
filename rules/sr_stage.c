@@ -318,9 +318,10 @@ i32 sr_mini_sched(i32 n, i32 legs, u8 policy, u32 seed, sr_match *m, i32 have, i
     if (!m[0].played) { if (have != 1) return -1; return 1; }
     const i32 r2 = m[0].hg > m[0].ag ? m[0].home : m[0].away;   /* md2's resting club: md1's winner, on a draw its away side */
     const i32 other = r2 == m[0].home ? m[0].away : m[0].home;
-    sr_match d2, d3;
-    put(&d2, 1, rest, other);
-    put(&d3, 2, r2, rest);
+    sr_match d2, d3;                                            /* each club hosts once: md1's away side, if it plays */
+    const i32 h2 = other == m[0].away ? other : rest;           /* md2, hosts it; else md1's resting club. md3: the one */
+    put(&d2, 1, h2, h2 == rest ? other : rest);                 /* of its pair that has not hosted yet */
+    put(&d3, 2, h2 == rest ? r2 : rest, h2 == rest ? rest : r2);
     if (have == 3) return same(&m[1], &d2) && same(&m[2], &d3) ? 3 : -1;
     put(&m[1], 1, d2.home, d2.away); put(&m[2], 2, d3.home, d3.away);
     return 3;

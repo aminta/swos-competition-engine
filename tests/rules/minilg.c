@@ -10,7 +10,8 @@
  *      and the same two clubs in the same order under one seed whatever the state;
  *   4. each tie-breaker decisive on its own, forced: goal difference, goals for, away goals for, the lots (both orders
  *      over the seeds);
- *   5. the real 2024, 2025 and 2026 editions: md2 and md3 as played follow from md1, the winner as the trophy's;
+ *   5. the real 2019, 2021-2026 editions (it.wiki): md2 and md3 as played follow from md1 (2021 / 2023: md1 won at
+ *      home; 2019: drawn), the table's winner = the trophy's;
  *   6. refused: n / legs / policy, room, md1 changed (a corrupt save), have 2; FIXED = sr_rr_calendar;
  *   7. (with a .SWC argument: tests/specs/ok/v18_schedule.json compiled) end to end, swcc -> sr_mini_sched: the stage
  *      with SWC_STF_WINNER_RESTS (3 clubs, legs 1), its tie-breaker list and the competition's points from the file;
@@ -74,9 +75,14 @@ static void t_branches(void)
             if (k != 3) continue;
             const int h1 = m[0].home, a1 = m[0].away, rest = 3 - h1 - a1;
             const int r2 = b == 2 ? h1 : a1, oth = 3 - r2 - rest;    /* md1's winner; drawn: md1's away side */
-            CHECK(m[1].md == 1 && m[1].home == rest && m[1].away == oth, "md2 (h%d a%d r%d, %s): %d v %d", h1, a1, rest,
+            const int h2 = oth == a1 ? a1 : rest;                   /* each hosts once: md1's away side if it plays */
+            CHECK(m[1].md == 1 && m[1].home == h2 && m[1].away == (h2 == rest ? oth : rest), "md2 (h%d a%d r%d, %s): %d v %d", h1, a1, rest,
                   b == 0 ? "won away" : b == 1 ? "drawn" : "won at home", m[1].home, m[1].away);
-            CHECK(m[2].md == 2 && m[2].home == r2 && m[2].away == rest, "md3: %d v %d", m[2].home, m[2].away);
+            CHECK(m[2].md == 2 && m[2].home == (h2 == rest ? r2 : rest) && m[2].away == (h2 == rest ? rest : r2),
+                  "md3: %d v %d", m[2].home, m[2].away);
+            int hosts[3] = { 0 };
+            for (int j = 0; j < 3; j++) hosts[m[j].home]++;
+            CHECK(hosts[0] == 1 && hosts[1] == 1 && hosts[2] == 1, "every club hosts once");
             int rests[3] = { 0 };                               /* (the club out of a match: each pair once = each rests once) */
             for (int j = 0; j < 3; j++) rests[3 - m[j].home - m[j].away]++;
             CHECK(rests[0] == 1 && rests[1] == 1 && rests[2] == 1, "every pair once, every club rests once");
@@ -186,6 +192,10 @@ static void t_tiebreaks(void)
 static void t_real(void)
 {
     static const struct { const char *ed, *nm[3]; int h1, a1, g[6], md2h, md2a, md3h, md3a, win; } R[] = {
+        { "2019", { "VIRTUS ENTELLA", "PORDENONE", "JUVE STABIA" }, 0, 1, { 0, 0, 2, 2, 3, 0 }, 2, 0, 1, 2, 1 },
+        { "2021", { "PERUGIA", "COMO", "TERNANA" }, 0, 1, { 2, 1, 1, 3, 1, 0 }, 1, 2, 2, 0, 2 },
+        { "2022", { "BARI", "SUDTIROL", "MODENA" }, 0, 1, { 1, 2, 3, 3, 0, 2 }, 2, 0, 1, 2, 2 },
+        { "2023", { "CATANZARO", "FERALPISALO", "REGGIANA" }, 0, 1, { 2, 1, 3, 1, 2, 2 }, 1, 2, 2, 0, 0 },
         { "2024", { "MANTOVA", "JUVE STABIA", "CESENA" }, 0, 2, { 1, 2, 1, 4, 2, 2 }, 1, 0, 2, 1, 2 },
         { "2025", { "PADOVA", "AVELLINO", "VIRTUS ENTELLA" }, 1, 0, { 0, 1, 1, 1, 0, 1 }, 2, 1, 0, 2, 2 },
         { "2026", { "VICENZA", "AREZZO", "BENEVENTO" }, 1, 0, { 2, 5, 1, 0, 1, 4 }, 2, 1, 0, 2, 2 },
@@ -272,9 +282,11 @@ static void t_swc(const char *path)
                     m[0].played = 1; m[0].hg = drawn ? 1 : 2; m[0].ag = 1;
                     CHECK(sr_mini_sched(g->teams, g->legs, SR_SCHED_WINNER_RESTS, seed, m, 1, 3) == 3, "md2 + md3");
                     const int r2 = drawn ? a1 : h1;                      /* md1 won at home: h1 rests; drawn: a1 */
-                    CHECK(m[1].md == 1 && m[1].home == rest && m[1].away == 3 - rest - r2, "swc md2 (%s): %d v %d",
+                    const int md2h = drawn ? rest : a1, md2a = drawn ? h1 : rest;   /* each hosts once */
+                    const int md3h = drawn ? a1 : rest, md3a = drawn ? rest : h1;
+                    CHECK(m[1].md == 1 && m[1].home == md2h && m[1].away == md2a, "swc md2 (%s): %d v %d",
                           drawn ? "drawn" : "won at home", m[1].home, m[1].away);
-                    CHECK(m[2].md == 2 && m[2].home == r2 && m[2].away == rest, "swc md3: %d v %d", m[2].home, m[2].away);
+                    CHECK(m[2].md == 2 && m[2].home == md3h && m[2].away == md3a, "swc md3: %d v %d", m[2].home, m[2].away);
                     m[1].played = m[2].played = 1; m[1].hg = 0; m[1].ag = 0; m[2].hg = 2; m[2].ag = 2;
                     sr_srow t[3];
                     CHECK(sr_rr_table(g->teams, m, 3, cp->win, cp->draw, cp->loss, tb, seed, t) == 3, "the table from the file's codes");
