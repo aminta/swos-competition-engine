@@ -25,6 +25,11 @@ _Static_assert(sizeof(SwcOutcome) == 10, "outcome");
 _Static_assert(sizeof(SwcReg) == 4, "reg");
 _Static_assert(sizeof(SwcMeta) == 8, "meta");
 _Static_assert(sizeof(SwcFixed) == 6, "fixed");
+_Static_assert(sizeof(SwcSplit) == 28, "split");
+_Static_assert(sizeof(SwcSplitSection) == 6, "split section");
+_Static_assert(sizeof(SwcWeeks) == 8, "weeks");
+_Static_assert(sizeof(SwcAverage) == 14, "average");
+_Static_assert(sizeof(SwcAvgHist) == 14, "average history");
 
 /* ---- growable buffers -------------------------------------------------------------------------------------------- */
 typedef struct { uint8_t *p; size_t n, cap; } Buf;
@@ -75,6 +80,7 @@ typedef struct {
     /* output */
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, tols, prnt, sect, secf;
     Buf gdrw, prot, kent;       /* v1.5 */
+    Buf splt, spsc, spby, week, avrg, avhi; /* v1.9 */
     uint32_t arena;
     int engine_min;             /* 2 when a v1.5 draw construct is compiled (GDRW, KENT, a round's avoid), 3 for v1.6 max_per_group 2, 4 for v1.7 unavoidable, else 1 */
 } C;
@@ -92,9 +98,10 @@ static void diag(C *c, JNode *at, int error, const char *path, const char *fmt, 
     bput(&c->diag, line, (size_t)(k < (int)sizeof line ? k : (int)sizeof line - 1));
     if (error) c->errors++; else c->warnings++;
 }
-#define SWC_MINOR 8         /* the schema's minor version: swc/1.8 (1.5 = 1.4 + draws, compiled entrants, round avoid;
+#define SWC_MINOR 9         /* the schema's minor version: swc/1.8 (1.5 = 1.4 + draws, compiled entrants, round avoid;
                                1.6 = 1.5 + a draw's max_per_group; 1.7 = 1.6 + a draw's unavoidable: fewest;
-                               1.8 = 1.7 + a league's slot4, milestone C: swcc slot4) */
+                               1.8 = 1.7 + a league's slot4, milestone C: swcc slot4;
+                               1.9 = 1.8 + S4: split stages, fixed round robins, aggregate / average tables, weeks) */
 #define ERR(at, path, ...)  diag(c, at, 1, path, __VA_ARGS__)
 #define WARN(at, path, ...) diag(c, at, 0, path, __VA_ARGS__)
 
@@ -1265,12 +1272,358 @@ static int join_item(C *c, JNode *it, const char *rp, int ci, StageInfo *all_st,
     return n;
 }
 
+/* ---- swc/1.9 (S4 (b) 5): splits, fixture stages, aggregate and average tables ------------------------------------
+   Checked here; their sections are written by s4_emit (proposal s4-swc19-proposal.md). A league competition's
+   stages in order: a round robin (generated: its 'legs' are the Mod's 'games'; or fixed: a fixture list), then split /
+   fixed stages, each after the one before; an aggregate_table of every banked stage; an average_table. */
+static const char *const S4_HOMES[] = { "seeded", "balance", "reverse1", "reverse3" };
+static const char *const S4_CARRY[] = { "full", "half_up", "half_down", "reset", "h2h_half" };
+typedef struct {
+    int day;                    /* match days so far (the next stage's 'after') */
+    int days_known;             /* 0: a split's days are left to the engine (sr_split_entry) */
+    int bank_used;              /* bit k: slot k taken */
+    int nbanked, banked[8];     /* stage indexes (all_st) with a bank, in order */
+    int bank_rec[8];            /* their SPLT records */
+    int has_annual, annual_at;
+    const char *annual_id;      /* the aggregate_table's id, NULL none */
+    int nsplit;                 /* split / fixed stages */
+} S4Comp;
+
+/* "dd/mm" or "dd/mm+1" -> the career calendar's week byte (split.py week_of: 8 a month from January of the season's
+   first year, a year 96); -1 not a date */
+static int s4_week(const char *s)
+{
+    static const int MD[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    int d = 0, m = 0, y = 0, i = 0;
+    for (; s[i] >= '0' && s[i] <= '9' && i < 2; i++) d = d * 10 + s[i] - '0';
+    if (i < 1 || s[i++] != '/') return -1;
+    { int j = i; for (; s[i] >= '0' && s[i] <= '9' && i - j < 2; i++) m = m * 10 + s[i] - '0'; if (i == j) return -1; }
+    if (s[i] == '+') { if (s[i + 1] != '1' || s[i + 2]) return -1; y = 1; }
+    else if (s[i]) return -1;
+    if (m < 1 || m > 12 || d < 1 || d > MD[m - 1]) return -1;
+    return 96 * y + 8 * (m - 1) + (d - 1) * 8 / MD[m - 1];
+}
+
+static int s4_club(JNode *ids, const char *id)  /* index in the participants' clubs, -1 none */
+{
+    int i = 0;
+    for (JNode *m = ids ? ids->child : NULL; m; m = m->next, i++)
+        if (m->type == J_STR && !strcmp(m->str, id)) return i;
+    return -1;
+}
+
+static void s4_common(C *c, JNode *st, const char *sp, S4Comp *q, int self, SwcSplit *r)
+{
+    JNode *v;
+    long k = 0;
+    if ((v = opt(c, st, "reset", J_BOOL, sp)) && v->b) r->flags |= SWC_SP_RESET;
+    r->bank = 0xFF; r->routine = SWC_SP_NONE;
+    if ((v = opt(c, st, "bank", J_NUM, sp)) && int_in(c, v, "bank", sp, 0, SR_STAGE_TABLES - 1, &k)) {
+        if (q->bank_used & 1 << k) ERR(v, sp, "bank %ld: one stage a slot", k);
+        q->bank_used |= 1 << k;
+        r->bank = (uint8_t)k;
+        if (q->nbanked < 8) { q->bank_rec[q->nbanked] = (int)(c->splt.n / sizeof(SwcSplit)); q->banked[q->nbanked++] = self; }
+    }
+    if ((v = opt(c, st, "after_routine", J_STR, sp))) {
+        const char *x = v->str;
+        int ok = *x && strlen(x) <= 32;
+        for (; *x; x++) if (!((*x >= 'a' && *x <= 'z') || (*x >= '0' && *x <= '9') || *x == '_')) ok = 0;
+        if (!ok) ERR(v, sp, "after_routine \"%s\": 1..32 of a-z 0-9 _ (the host's routine name)", v->str);
+        else r->routine = str_add(c, v->str);
+    }
+    r->stage = (uint16_t)self;
+    if (c->engine_min < 5) c->engine_min = 5;
+}
+
+static uint32_t s4_bytes(C *c, const uint8_t *p, size_t n)    /* n bytes into SPBY: their offset */
+{
+    uint32_t at = (uint32_t)c->spby.n;
+    bput(&c->spby, p, n);
+    return at;
+}
+
+/* a fixed round robin (schedule "fixed") */
+static void s4_fixed(C *c, JNode *st, const char *sp, JNode *ids, int teams, S4Comp *q, int self)
+{
+    JNode *fx = need(c, st, "fixtures", J_ARR, sp), *zs, *v, *tb;
+    long a = -1;
+    char used[256];
+    uint8_t zone[256], day[1 + 2 * 128];
+    Buf fb = { 0 };
+    SwcSplit r;
+    memset(&r, 0, sizeof r);
+    r.src = 0xFFFF; r.fix = r.perm = r.zones = SWC_SP_NONE; r.flags = SWC_SP_FIXED;
+    need_minor(c, st, sp, 9, "a fixed round robin");
+    if ((v = opt(c, st, "after", J_NUM, sp)) && int_in(c, v, "after", sp, 0, SR_SPLIT_DAYS, &a) && a != q->day && q->days_known)
+        ERR(v, sp, "after %ld: the stage before ends after day %d", a, q->day);
+    if (q->nsplit == 0 && q->day == 0 && !v) ERR(st, sp, "a fixed round robin needs 'after' (0: from the first day)");
+    if (fx && (!fx->n || q->day + fx->n > SR_SPLIT_DAYS))
+        ERR(fx, sp, "fixtures: 1..%d days in the season, %d here after day %d", SR_SPLIT_DAYS, fx->n, q->day);
+    for (JNode *d = fx ? fx->child : NULL; d; d = d->next) {
+        memset(used, 0, sizeof used);
+        int np = 0;
+        if (d->type != J_ARR || !d->n || d->n > teams / 2) { ERR(d, sp, "fixtures: each day a list of 1..%d [home, away]", teams / 2); continue; }
+        for (JNode *pr = d->child; pr; pr = pr->next) {
+            int h, w;
+            if (pr->type != J_ARR || pr->n != 2 || pr->child->type != J_STR || pr->child->next->type != J_STR) {
+                ERR(pr, sp, "fixtures: a match is [home club, away club]"); continue;
+            }
+            h = s4_club(ids, pr->child->str); w = s4_club(ids, pr->child->next->str);
+            if (h < 0 || w < 0) { ERR(pr, sp, "fixtures: \"%s\" is not one of the competition's clubs", h < 0 ? pr->child->str : pr->child->next->str); continue; }
+            if (h == w || used[h] || used[w]) ERR(pr, sp, "fixtures: a club plays once a day");
+            used[h] = used[w] = 1;
+            if (np < 128) { day[1 + 2 * np] = (uint8_t)h; day[2 + 2 * np] = (uint8_t)w; np++; }
+        }
+        day[0] = (uint8_t)np;
+        bput(&fb, day, 1 + 2 * (size_t)np);
+    }
+    if ((zs = opt(c, st, "zones", J_ARR, sp))) {
+        int n = 0;
+        memset(used, 0, sizeof used);
+        if (zs->n < 2 || zs->n > 4) ERR(zs, sp, "zones: 2..4 lists");
+        int zi = 0;
+        for (JNode *z = zs->child; z; z = z->next, zi++)
+            for (JNode *m = z->type == J_ARR ? z->child : NULL; m; m = m->next) {
+                int i = m->type == J_STR ? s4_club(ids, m->str) : -1;
+                if (i < 0 || used[i]) { ERR(m, sp, "zones: each of the competition's clubs once"); continue; }
+                used[i] = 1; zone[i] = (uint8_t)zi; n++;
+            }
+        if (n != teams) ERR(zs, sp, "zones: %d clubs listed, the competition has %d", n, teams);
+        else r.zones = s4_bytes(c, zone, (size_t)teams);
+    }
+    if ((tb = json_get(st, "tiebreakers")) && tb->type == J_ARR && tb->n >= 2 && tb->child->next->type == J_STR &&
+        !strcmp(tb->child->next->str, "wins"))
+        r.flags |= SWC_SP_WINS;
+    s4_common(c, st, sp, q, self, &r);
+    if (a >= 0) q->day = (int)a;                /* (after a split: its 'after', the engine's days unknown here) */
+    r.after = (uint8_t)q->day;
+    q->days_known = 1;
+    if (fx) {
+        r.fix = s4_bytes(c, fb.p, fb.n);
+        r.ndays = (uint8_t)fx->n;
+        q->day += fx->n;
+    }
+    free(fb.p);
+    bput(&c->splt, &r, sizeof r);
+    c->arena += (uint32_t)sizeof r + 4u;        /* (decoded SPLT; SPBY stays in the buffer) */
+    q->nsplit++;
+}
+
+/* a split: the table after 'after_stage' into sections of consecutive places */
+static void s4_split(C *c, JNode *st, const char *sp, StageInfo *all_st, int first_stage, int nall, int teams, S4Comp *q,
+                     int self)
+{
+    JNode *as = need(c, st, "after_stage", J_STR, sp), *se = need(c, st, "sections", J_ARR, sp), *v, *pl;
+    long a = 0;
+    int from = 1, nsec = 0, sz[4] = { 0 }, h;
+    uint8_t perm[256];
+    SwcSplit r;
+    memset(&r, 0, sizeof r);
+    r.fix = r.perm = r.zones = SWC_SP_NONE;
+    r.first_sect = (uint16_t)(c->spsc.n / sizeof(SwcSplitSection));
+    need_minor(c, st, sp, 9, "a split stage");
+    if (as) {
+        int ix = stage_index(all_st + first_stage, nall - first_stage, as->str);
+        if (ix < 0) ERR(as, sp, "after_stage \"%s\": an earlier stage of this competition", as->str);
+        else if (first_stage + ix != nall - 1) ERR(as, sp, "after_stage \"%s\": the stage just before", as->str);
+        else r.src = (uint16_t)(first_stage + ix);
+    }
+    if ((v = need(c, st, "after", J_NUM, sp)) && int_in(c, v, "after", sp, 1, SR_SPLIT_DAYS, &a) && q->days_known && a != q->day)
+        ERR(v, sp, "after %ld: the stage before ends after day %d", a, q->day);
+    h = enum_member(c, opt(c, st, "home", J_STR, sp), "home", sp, S4_HOMES, NE(S4_HOMES));
+    r.home = (uint8_t)(h == 3 ? 4 : h == 2 ? 2 : h == 1 ? 1 : 0);   /* (seeded 0, balance 1, reverseK 1 + K) */
+    for (JNode *g = se ? se->child : NULL; g; g = g->next, nsec++) {
+        char gp[360];
+        long rr = 1;
+        int p0 = 0, p1 = 0;
+        JNode *pos;
+        pathf(gp, sizeof gp, "%s.sections[%d]", sp, nsec);
+        if (g->type != J_OBJ) { ERR(g, gp, "a section is an object"); continue; }
+        pos = need(c, g, "positions", J_STR, gp);
+        if (pos && (!positions(pos->str, &p0, &p1) || p0 != from || p1 <= p0 || p1 > teams))
+            ERR(pos, gp, "positions \"%s\": consecutive places from %d (\"%d-M\", M <= %d)", pos->str, from, from, teams);
+        if (pos) from = p1 + 1;
+        if (nsec < 4) sz[nsec] = p1 - p0 + 1;
+        int_in(c, opt(c, g, "rounds", J_NUM, gp), "rounds", gp, 0, 4, &rr);
+        {
+            int cy = enum_member(c, opt(c, g, "carry", J_STR, gp), "carry", gp, S4_CARRY, NE(S4_CARRY));
+            JNode *nt = opt(c, g, "neutral", J_BOOL, gp);
+            SwcSplitSection x = { (uint8_t)p0, (uint8_t)p1, (uint8_t)rr, (uint8_t)(cy > 0 ? cy : 0),
+                                  (uint8_t)(nt && nt->b), 0 };
+            bput(&c->spsc, &x, sizeof x);
+        }
+        opt(c, g, "names", J_OBJ, gp);
+        unknown_keys(c, g, gp);
+    }
+    r.nsect = (uint8_t)nsec;
+    if (se && (nsec < 1 || nsec > 4 || from != teams + 1))
+        ERR(se, sp, "sections: 1..4 covering places 1-%d (%d sections end at %d)", teams, nsec, from - 1);
+    if ((pl = json_get(st, "places"))) {
+        if (pl->type == J_STR) {
+            int ok = 1;
+            if (strcmp(pl->str, "snake")) { ERR(pl, sp, "places: \"snake\" or one list of places per section"); ok = 0; }
+            else for (int i = 1; i < nsec && i < 4; i++) if (sz[i] != sz[0]) { ERR(pl, sp, "places \"snake\": equal sections"); ok = 0; break; }
+            if (ok && nsec >= 1 && nsec <= 4 && from == teams + 1) {   /* (mkseason places_snake: 1 2 .. g g .. 1) */
+                int k = 0;
+                for (int x = 0; x < nsec; x++)
+                    for (int b = 0, p = 1; b < teams / nsec; b++)
+                        for (int y = 0; y < nsec; y++, p++)
+                            if ((b % 2 == 0 ? y : nsec - 1 - y) == x) perm[k++] = (uint8_t)(p - 1);
+                r.perm = s4_bytes(c, perm, (size_t)teams);
+            }
+        } else if (pl->type == J_ARR) {
+            char seen[256];
+            int i = 0;
+            memset(seen, 0, sizeof seen);
+            if (pl->n != nsec) ERR(pl, sp, "places: one list per section (%d)", nsec);
+            int k = 0, ok = pl->n == nsec;
+            for (JNode *l = pl->child; l; l = l->next, i++) {
+                if (l->type != J_ARR || (i < 4 && l->n != sz[i])) { ERR(l, sp, "places[%d]: a list of the section's %d places", i, i < 4 ? sz[i] : 0); ok = 0; continue; }
+                for (JNode *m = l->child; m; m = m->next) {
+                    long x = 0;
+                    if (!int_in(c, m, "places[]", sp, 1, teams, &x)) { ok = 0; continue; }
+                    if (seen[x]) { ERR(m, sp, "places: place %ld twice", x); ok = 0; }
+                    seen[x] = 1;
+                    if (k < 256) perm[k++] = (uint8_t)(x - 1);
+                }
+            }
+            if (ok && k == teams) r.perm = s4_bytes(c, perm, (size_t)teams);
+        } else ERR(pl, sp, "places: \"snake\" or one list of places per section");
+    }
+    if ((v = opt(c, st, "keep", J_STR, sp))) {
+        if (strcmp(v->str, "opening")) ERR(v, sp, "keep: \"opening\" (the table before it, kept)");
+        else r.flags |= SWC_SP_KEEP;
+    }
+    if ((v = opt(c, st, "tiebreak_rounding", J_STR, sp))) {
+        if (strcmp(v->str, "points_before_rounding")) ERR(v, sp, "tiebreak_rounding: \"points_before_rounding\"");
+        else r.flags |= SWC_SP_ROUNDING;
+    }
+    s4_common(c, st, sp, q, self, &r);
+    r.after = (uint8_t)a;
+    bput(&c->splt, &r, sizeof r);
+    c->arena += (uint32_t)sizeof r + (uint32_t)nsec * (uint32_t)sizeof(SwcSplitSection) + 8u;   /* (SPLT, SPSC decoded) */
+    q->day = (int)a;
+    q->days_known = 0;                          /* (a split's days: the engine's schedule) */
+    q->nsplit++;
+}
+
+static void s4_aggregate(C *c, JNode *st, const char *sp, StageInfo *all_st, int first_stage, int nall, S4Comp *q)
+{
+    JNode *of = need(c, st, "of", J_ARR, sp), *mode = need(c, st, "mode", J_STR, sp);
+    int i = 0;
+    need_minor(c, st, sp, 9, "an aggregate_table");
+    if (mode && strcmp(mode->str, "sum")) ERR(mode, sp, "mode \"%s\": \"sum\" (the engine's annual table)", mode->str);
+    if (q->has_annual++) ERR(st, sp, "one aggregate_table a competition");
+    if (json_get(st, "id") && json_get(st, "id")->type == J_STR) q->annual_id = json_get(st, "id")->str;
+    for (JNode *m = of ? of->child : NULL; m; m = m->next, i++) {
+        int ix = m->type == J_STR ? stage_index(all_st + first_stage, nall - first_stage, m->str) : -1;
+        if (ix < 0) { ERR(m, sp, "of: an earlier stage of this competition"); continue; }
+        if (i >= q->nbanked || q->banked[i] != first_stage + ix)
+            ERR(m, sp, "of: every stage with a 'bank', in order (the annual table sums them all)");
+    }
+    if (of && i != q->nbanked) ERR(of, sp, "of: %d stages, %d have a 'bank'", i, q->nbanked);
+    if (q->bank_used & 4) ERR(st, sp, "an aggregate_table writes bank 2: no stage of it may use bank 2");
+    if (of && q->nbanked < 2) ERR(of, sp, "of: at least two banked stages");
+    q->annual_at = q->nbanked ? q->banked[q->nbanked - 1] : -1;
+    if (q->nbanked && (size_t)(q->bank_rec[q->nbanked - 1] + 1) * sizeof(SwcSplit) <= c->splt.n) ((SwcSplit *)c->splt.p)[q->bank_rec[q->nbanked - 1]].flags |= SWC_SP_ANNUAL;
+}
+
+
+/* the average_table: points per match over seasons; its relegation the AFA's (rules sr_average_*, the Mod's promedio) */
+static const char *const S4_NEWCOMER[] = { "current_only", "fill_with" };
+static void s4_average(C *c, JNode *cp, JNode *st, const char *sp, int ci, int teams, StageInfo *all_st, int first_stage,
+                       int self, S4Comp *q)
+{
+    JNode *of = need(c, st, "of", J_ARR, sp), *v, *h, *outs = json_get(cp, "outcomes"), *sid = json_get(st, "id");
+    long seasons = 3, matches = 0;
+    int nc, to = -1, n_own = 0, n_table = 0;
+    const char *table_id = q->annual_id ? q->annual_id : all_st[first_stage].id;
+    SwcAverage r;
+    memset(&r, 0, sizeof r);
+    need_minor(c, st, sp, 9, "an average_table");
+    if (of && (of->n != 1 || of->child->type != J_STR || find_comp(c, of->child->str) != ci))
+        ERR(of, sp, "of: [this competition] (its own seasons; several competitions are not supported)");
+    int_in(c, need(c, st, "seasons", J_NUM, sp), "seasons", sp, 2, 5, &seasons);
+    if ((v = need(c, st, "metric", J_STR, sp)) && strcmp(v->str, "points_per_match"))
+        ERR(v, sp, "metric \"%s\": \"points_per_match\"", v->str);
+    nc = enum_member(c, need(c, st, "newcomer", J_STR, sp), "newcomer", sp, S4_NEWCOMER, NE(S4_NEWCOMER));
+    if (nc == 1) ERR(json_get(st, "newcomer"), sp, "newcomer \"fill_with\": not compiled until a league's rule needs it "
+                     "(the engine has it, sr_average_sums)");
+    int_in(c, need(c, st, "matches", J_NUM, sp), "matches", sp, 1, 255, &matches);
+    r.hist = (uint16_t)(c->avhi.n / sizeof(SwcAvgHist));
+    if ((h = opt(c, st, "history", J_ARR, sp))) {
+        int i = 0;
+        if (h->n > SR_PROMEDIO_CLUBS) ERR(h, sp, "history: at most %d clubs", SR_PROMEDIO_CLUBS);
+        for (JNode *e = h->child; e; e = e->next, i++) {
+            char hp[360];
+            JNode *cl, *ss;
+            SwcAvgHist x;
+            int k = 0;
+            memset(&x, 0, sizeof x);
+            pathf(hp, sizeof hp, "%s.history[%d]", sp, i);
+            if (e->type != J_OBJ) { ERR(e, hp, "an entry is {club, seasons}"); continue; }
+            cl = need(c, e, "club", J_STR, hp);
+            ss = need(c, e, "seasons", J_ARR, hp);
+            if (cl) {
+                int ix = find_club(c, cl->str);
+                if (ix < 0) ERR(cl, hp, "club \"%s\" is not in 'clubs'", cl->str);
+                for (JNode *o = h->child; o != e; o = o->next)
+                    if (o->type == J_OBJ && json_get(o, "club") && json_get(o, "club")->type == J_STR &&
+                        !strcmp(json_get(o, "club")->str, cl->str)) { ERR(cl, hp, "club \"%s\" twice", cl->str); break; }
+                x.club = (uint16_t)(ix < 0 ? 0 : ix);
+            }
+            if (ss && ss->n != seasons - 1) ERR(ss, hp, "seasons: %ld (the seasons before this one), oldest first", seasons - 1);
+            for (JNode *y = ss ? ss->child : NULL; y; y = y->next, k++) {
+                long pp = 0, mm = 0;
+                if (y->type != J_ARR || y->n != 2) { ERR(y, hp, "a season is [points, matches]"); continue; }
+                if (!int_in(c, y->child, "points", hp, 0, 65535, &pp) || !int_in(c, y->child->next, "matches", hp, 0, 255, &mm)) continue;
+                if (k < seasons - 1 && k < 4) { x.p[4 - (seasons - 1) + k] = (uint16_t)pp; x.m[4 - (seasons - 1) + k] = (uint8_t)mm; }
+            }
+            unknown_keys(c, e, hp);
+            bput(&c->avhi, &x, sizeof x);
+            r.nhist++;
+        }
+    }
+    for (JNode *o = outs && outs->type == J_ARR ? outs->child : NULL; o; o = o->next) {   /* the relegation: AFA's pair */
+        JNode *os = json_get(o, "stage"), *tg = json_get(o, "tag"), *ps = json_get(o, "positions"), *ot = json_get(o, "to");
+        int a = 0, b = 0, own;
+        if (!os || os->type != J_STR || !sid || sid->type != J_STR) continue;
+        own = !strcmp(os->str, sid->str);
+        if (!own && strcmp(os->str, table_id)) continue;
+        if (!tg || tg->type != J_STR || strcmp(tg->str, "relegated")) {
+            if (own) ERR(o, sp, "an average_table's outcome: \"relegated\" (its last)");
+            continue;
+        }
+        if (!ps || ps->type != J_STR || !positions(ps->str, &a, &b) || a != b || pos_res(a, teams) != teams) {
+            ERR(o, sp, "an average_table's relegation: one club, the last (positions \"%d\")", teams);
+            continue;
+        }
+        if (own) n_own++; else n_table++;
+        if (ot && ot->type == J_STR) {
+            int t = find_comp(c, ot->str);
+            if (to >= 0 && t != to) ERR(ot, sp, "the average_table and the table \"%s\" relegate to one competition", table_id);
+            to = t;
+        }
+    }
+    if (n_own != 1 || n_table != 1)
+        ERR(st, sp, "an average_table relegates its last and the table \"%s\"'s last apart from it (AFA): one outcome "
+                    "each, \"relegated\", the same 'to'", table_id);
+    r.stage = (uint16_t)self; r.comp = (uint16_t)ci; r.to = (uint16_t)(to < 0 ? 0 : to);
+    r.seasons = (uint8_t)seasons; r.newcomer = (uint8_t)(nc > 0 ? nc : 0); r.metric = 1; r.matches = (uint8_t)matches;
+    bput(&c->avrg, &r, sizeof r);
+    c->arena += (uint32_t)sizeof r + (uint32_t)r.nhist * (uint32_t)sizeof(SwcAvgHist) + 8u;
+    if (c->engine_min < 5) c->engine_min = 5;
+}
+
 static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
 {
     JNode *cp = c->comps[ci], *id, *names, *kind, *country, *parts, *points, *stages, *outcomes, *modes, *level, *v;
     char path[256], p2[300];
     SwcComp rec;
     int k, teams = 0, first_stage = *nall, qbyes = -1;
+    S4Comp s4q;
+    memset(&s4q, 0, sizeof s4q);
+    s4q.days_known = 1;
     long x;
     memset(&rec, 0, sizeof rec);
     rec.entr = (uint16_t)(c->entr.n / 2);
@@ -1292,6 +1645,26 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
         rec.country = str_add(c, country->str);
     }
     if ((level = opt(c, cp, "level", J_NUM, path)) && int_in(c, level, "level", path, 1, 32, &x)) rec.level = (uint8_t)x;
+    if ((v = opt(c, cp, "weeks", J_ARR, path))) {       /* v1.9: every match day's date, "dd/mm" (+1: a year on) */
+        int last = -1, i = 0, ok = 1;
+        uint8_t wk[SR_SPLIT_DAYS];
+        need_minor(c, v, path, 9, "a competition's 'weeks'");
+        if (!kind || strcmp(kind->str, "league")) ERR(v, path, "'weeks' is a league's");
+        for (JNode *m = v->child; m; m = m->next, i++) {
+            int w = m->type == J_STR ? s4_week(m->str) : -1;
+            if (w < 0) { ERR(m, path, "weeks[%d]: \"dd/mm\" or \"dd/mm+1\" (a year on)", i); ok = 0; continue; }
+            if (w < last) { ERR(m, path, "weeks[%d]: \"%s\" before the day before", i, m->str); ok = 0; }
+            last = w;
+            if (i < SR_SPLIT_DAYS) wk[i] = (uint8_t)w;
+        }
+        if (!v->n || v->n > SR_SPLIT_DAYS) { ERR(v, path, "weeks: 1..%d match days", SR_SPLIT_DAYS); ok = 0; }
+        if (ok) {
+            SwcWeeks r = { (uint16_t)ci, (uint8_t)v->n, 0, s4_bytes(c, wk, (size_t)v->n) };
+            bput(&c->week, &r, sizeof r);
+            c->arena += (uint32_t)sizeof r + 4u;
+            if (c->engine_min < 5) c->engine_min = 5;
+        }
+    }
     if ((v = opt(c, cp, "slot4", J_OBJ, path))) {       /* v1.8: the slot-4 windows' data (swcc slot4); no .SWC bytes */
         char e[200] = "";
         need_minor(c, v, path, 8, "'slot4'");
@@ -1504,7 +1877,21 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             }
             if (t == SWC_ST_ROUND_ROBIN || t == SWC_ST_GROUPS) {
                 int per;
-                if (!legs) ERR(st, sp, "a %s stage needs 'legs' (meetings per pair)", STYPES[t]);
+                JNode *sched = t == SWC_ST_ROUND_ROBIN ? opt(c, st, "schedule", J_STR, sp) : NULL;
+                int fixed = sched && !strcmp(sched->str, "fixed");
+                if (sched) {
+                    need_minor(c, sched, sp, 9, "'schedule'");
+                    if (!fixed && strcmp(sched->str, "generated")) ERR(sched, sp, "schedule \"%s\": \"generated\" or \"fixed\"", sched->str);
+                }
+                if (fixed) {
+                    if (legs) ERR(legs, sp, "a fixed round robin has its 'fixtures', no 'legs'");
+                    s4_fixed(c, st, sp, json_get(json_get(cp, "participants"), "clubs"), teams, &s4q, *nall);
+                } else {
+                    if (!legs) ERR(st, sp, "a %s stage needs 'legs' (meetings per pair)", STYPES[t]);
+                    if (t == SWC_ST_ROUND_ROBIN && si == 0 && legs && legs->type == J_NUM)  /* (the days before a split) */
+                        s4q.day = teams < 2 ? 0 : teams * (teams - 1) / 2 / (teams / 2) * (int)legs->num;
+                    else s4q.days_known = 0;
+                }
                 tb = need(c, st, "tiebreakers", J_ARR, sp);
                 s.tieb = code_list(c, &c->tieb, tb, "tie-breaker", sp, TIEBS, NE(TIEBS), &ntb);
                 if (tb && !ntb) ERR(tb, sp, "tiebreakers: at least one criterion");
@@ -1839,6 +2226,9 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 cur_numbers = 0;
                 cur_zones = 0;
             }
+            if (t == SWC_ST_SPLIT) s4_split(c, st, sp, all_st, first_stage, *nall, teams, &s4q, *nall);
+            else if (t == SWC_ST_AGGREGATE) s4_aggregate(c, st, sp, all_st, first_stage, *nall, &s4q);
+            else if (t == SWC_ST_AVERAGE) s4_average(c, cp, st, sp, ci, teams, all_st, first_stage, *nall, &s4q);
             json_get(st, "long_table");
             json_get(st, "per_group");
             if (t != SWC_ST_GROUPS && json_get(st, "draw")) ERR(json_get(st, "draw"), sp, "'draw' goes on a groups stage");
@@ -2896,7 +3286,8 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
         { SWC_S_ROUN, &c->roun }, { SWC_S_OUTC, &c->outc }, { SWC_S_REG, &c->reg }, { SWC_S_META, &c->meta },
         { SWC_S_FIXT, &c->fixt }, { SWC_S_GRPS, &c->grps }, { SWC_S_SRCE, &c->srce }, { SWC_S_TOLS, &c->tols },
         { SWC_S_PRNT, &c->prnt }, { SWC_S_SECT, &c->sect }, { SWC_S_SECF, &c->secf }, { SWC_S_GDRW, &c->gdrw },
-        { SWC_S_PROT, &c->prot }, { SWC_S_KENT, &c->kent } };
+        { SWC_S_PROT, &c->prot }, { SWC_S_KENT, &c->kent }, { SWC_S_SPLT, &c->splt }, { SWC_S_SPSC, &c->spsc },
+        { SWC_S_SPBY, &c->spby }, { SWC_S_WEEK, &c->week }, { SWC_S_AVRG, &c->avrg }, { SWC_S_AVHI, &c->avhi } };
     int ns = (int)(sizeof sec / sizeof sec[0]), i;
     while (ns > 13 && !sec[ns - 1].b->n) ns--;           /* sections added after the first release: only when used */
     Buf out = { 0 };
@@ -2981,8 +3372,9 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
                 else if (!strcmp(v->str, "swc/1.6")) c->minor = 6;
                 else if (!strcmp(v->str, "swc/1.7")) c->minor = 7;
                 else if (!strcmp(v->str, "swc/1.8")) c->minor = 8;
+                else if (!strcmp(v->str, "swc/1.9")) c->minor = 9;
                 else
-                    ERR(v, "", "schema \"%s\": this compiler reads \"swc/1\" (= 1.1, the M1 schema), \"swc/1.1\", \"swc/1.2\", \"swc/1.3\", \"swc/1.4\", \"swc/1.5\", \"swc/1.6\", \"swc/1.7\" and \"swc/1.8\"", v->str);
+                    ERR(v, "", "schema \"%s\": this compiler reads \"swc/1\" (= 1.1, the M1 schema), \"swc/1.1\", \"swc/1.2\", \"swc/1.3\", \"swc/1.4\", \"swc/1.5\", \"swc/1.6\", \"swc/1.7\", \"swc/1.8\" and \"swc/1.9\"", v->str);
             }
             if ((v = need(c, c->root, "id", J_STR, "")) && !id_ok(v->str, NULL)) ERR(v, "", "world id \"%s\": lower-case words joined by '.', '-' or '_'", v->str);
             int_in(c, opt(c, c->root, "host_world", J_NUM, ""), "host_world", "", 0, 65535, &world);

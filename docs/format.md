@@ -64,6 +64,12 @@ into this binary; an engine decodes it once when it opens a world (reference rea
 | `GDRW` | stage, pots (1 access order, 2 coefficient), separate (bit 0 association; v1.6 bit 1: two at most per group, engine_min 3; v1.7 bit 2: the fewest unless unavoidable, engine_min 4), first PROT pair, PROT pairs: a groups stage's draw (v1.5) | `21122` |
 | `PROT` | country, country (CLUB.country's dense indices, a < b): clubs never drawn together -- pairs, not merged classes (v1.5) | `22` |
 | `KENT` | stage, source stage, kind (1 places, 2 best of), group (0xFF all), from, to: a stage's entrants in seeding order (v1.5) | `221111` |
+| `SPLT` | stage, src (the stage it follows, 0xFFFF a fixed round robin), after (match days before it), home (0 seeded, 1 balance, 1 + K reverseK), flags (1 reset, 2 keep opening, 4 annual, 8 wins, 16 fixed, 32 points_before_rounding), bank (0..3, 0xFF none), routine (STRS offset of the host's after-stage routine name), fix / perm / zones (SPBY offsets), first SPSC, SPSC count, days (fixed): a split or fixed round robin (v1.9, S4; engine_min 5) | `2211114444211` |
+| `SPSC` | from, to (places, 1-based), rounds (0..4), carry (0 full, 1 half_up, 2 half_down, 3 reset, 4 h2h_half), flags (bit 0 neutral), pad: a split's section (v1.9) | `111111` |
+| `SPBY` | bytes: permutations (new place k = old place perm[k], 0-based), zones (a byte a club, ENTR order), fixture days (a pair count, then home, away ENTR indexes), weeks (v1.9) | `1` |
+| `WEEK` | competition, count, pad, SPBY offset: a league's match days as career weeks (96 y + 8 (m - 1) + (d - 1) 8 / days of m; v1.9) | `2114` |
+| `AVRG` | stage, competition, to (COMP), first AVHI, AVHI count, seasons (2..5), newcomer (0 current_only, 1 fill_with), metric (1 points per match), matches: an average table (v1.9) | `222221111` |
+| `AVHI` | club, points[4], matches[4]: an average table's seed, oldest season first (v1.9) | `222221111` |
 
 Unknown tags are skipped (a newer compiler may add sections a reader can ignore); a format that changes a layout
 bumps `format`. A section an older engine must not ignore (GDRW, KENT, a non-zero ROUN avoid: they change a draw)

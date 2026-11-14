@@ -1,0 +1,342 @@
+{
+ "_expect": "missing 'matches'",
+ "schema": "swc/1.9",
+ "id": "test.v19-average",
+ "host_world": 9,
+ "languages": [
+  "it",
+  "en",
+  "fr",
+  "de"
+ ],
+ "countries": {
+  "TST": {
+   "names": {
+    "it": "TEST",
+    "en": "TEST",
+    "fr": "TEST",
+    "de": "TEST"
+   }
+  }
+ },
+ "clubs": [
+  {
+   "id": "club:tst.alfa",
+   "name": "TST ALFA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 0
+   }
+  },
+  {
+   "id": "club:tst.beta",
+   "name": "TST BETA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 1
+   }
+  },
+  {
+   "id": "club:tst.gamma",
+   "name": "TST GAMMA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 2
+   }
+  },
+  {
+   "id": "club:tst.delta",
+   "name": "TST DELTA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 3
+   }
+  },
+  {
+   "id": "club:tst.epsilon",
+   "name": "TST EPSILON",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 4
+   }
+  },
+  {
+   "id": "club:tst.zeta",
+   "name": "TST ZETA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 5
+   }
+  },
+  {
+   "id": "club:tst.eta",
+   "name": "TST ETA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 6
+   }
+  },
+  {
+   "id": "club:tst.theta",
+   "name": "TST THETA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 7
+   }
+  },
+  {
+   "id": "club:tst.iota",
+   "name": "TST IOTA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 8
+   }
+  },
+  {
+   "id": "club:tst.kappa",
+   "name": "TST KAPPA",
+   "country": "TST",
+   "host": {
+    "file": 60,
+    "ordinal": 9
+   }
+  }
+ ],
+ "competitions": [
+  {
+   "id": "tst.d1",
+   "kind": "league",
+   "country": "TST",
+   "level": 1,
+   "names": {
+    "it": [
+     "DIV",
+     "DIV"
+    ],
+    "en": [
+     "DIV",
+     "DIV"
+    ],
+    "fr": [
+     "DIV",
+     "DIV"
+    ],
+    "de": [
+     "DIV",
+     "DIV"
+    ]
+   },
+   "participants": {
+    "count": 6,
+    "clubs": [
+     "club:tst.alfa",
+     "club:tst.beta",
+     "club:tst.gamma",
+     "club:tst.delta",
+     "club:tst.epsilon",
+     "club:tst.zeta"
+    ]
+   },
+   "points": {
+    "win": 3,
+    "draw": 1,
+    "loss": 0
+   },
+   "stages": [
+    {
+     "id": "table",
+     "type": "round_robin",
+     "legs": 2,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for",
+      "draw_lots"
+     ]
+    },
+    {
+     "id": "promedio",
+     "type": "average_table",
+     "of": [
+      "tst.d1"
+     ],
+     "seasons": 3,
+     "metric": "points_per_match",
+     "newcomer": "current_only",
+     "history": [
+      {
+       "club": "club:tst.alfa",
+       "seasons": [
+        [
+         40,
+         30
+        ],
+        [
+         35,
+         30
+        ]
+       ]
+      },
+      {
+       "club": "club:tst.beta",
+       "seasons": [
+        [
+         43,
+         30
+        ],
+        [
+         36,
+         30
+        ]
+       ]
+      },
+      {
+       "club": "club:tst.gamma",
+       "seasons": [
+        [
+         46,
+         30
+        ],
+        [
+         37,
+         30
+        ]
+       ]
+      },
+      {
+       "club": "club:tst.delta",
+       "seasons": [
+        [
+         49,
+         30
+        ],
+        [
+         38,
+         30
+        ]
+       ]
+      },
+      {
+       "club": "club:tst.epsilon",
+       "seasons": [
+        [
+         52,
+         30
+        ],
+        [
+         39,
+         30
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "table",
+     "positions": "1",
+     "tag": "champion"
+    },
+    {
+     "stage": "promedio",
+     "positions": "6",
+     "tag": "relegated",
+     "to": "tst.d2",
+     "season": "next"
+    },
+    {
+     "stage": "table",
+     "positions": "6",
+     "tag": "relegated",
+     "to": "tst.d2",
+     "season": "next"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset"
+   ]
+  },
+  {
+   "id": "tst.d2",
+   "kind": "league",
+   "country": "TST",
+   "level": 2,
+   "names": {
+    "it": [
+     "DIV",
+     "DIV"
+    ],
+    "en": [
+     "DIV",
+     "DIV"
+    ],
+    "fr": [
+     "DIV",
+     "DIV"
+    ],
+    "de": [
+     "DIV",
+     "DIV"
+    ]
+   },
+   "participants": {
+    "count": 4,
+    "clubs": [
+     "club:tst.eta",
+     "club:tst.theta",
+     "club:tst.iota",
+     "club:tst.kappa"
+    ]
+   },
+   "points": {
+    "win": 3,
+    "draw": 1,
+    "loss": 0
+   },
+   "stages": [
+    {
+     "id": "table",
+     "type": "round_robin",
+     "legs": 2,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for",
+      "draw_lots"
+     ]
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "table",
+     "positions": "1",
+     "tag": "champion"
+    },
+    {
+     "stage": "table",
+     "positions": "1-2",
+     "tag": "promoted",
+     "to": "tst.d1",
+     "season": "next"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset"
+   ]
+  }
+ ]
+}

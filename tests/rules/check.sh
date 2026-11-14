@@ -272,5 +272,38 @@ if [ -f "$S4MOD/tools/split.py" ] && [ -f "$S4MOD/orig/ITALIAN.EXE" ] && [ -n "$
 else
     echo "SKIP: S4 split (needs the Mod's tools/split.py, orig/ITALIAN.EXE and a world: WORLDS=<world dirs>)"
 fi
+# S4 (b) 5, swc/1.9: the same splits and Argentina's promedio through a compiled spec -- the Mod's pack data ->
+# tests/rules/s4emit.py (swc/1.9 JSON) -> swcc -> .SWC -> sr_split_from_swc / sr_average_from_swc -- against split.py's
+# entry() (s4split.py --callbacks) and the Mod's kind-7 bytes and GP_PROM_TAB (s4avgswc.py). Every world in WORLDS
+# (2026-11-14, all buildable world5tm-*: 3324 / 3324 divisions, 99 / 99 promedios). A world with no split or no
+# promedio reports SKIP for it, never PASS. split.CALLBACKS is filled as mkseason meets the routines: the world's own.
+if [ -f "$S4MOD/tools/split.py" ] && [ -f "$S4MOD/orig/ITALIAN.EXE" ] && [ -n "$WORLDS" ]; then
+    $C -DSWCC_DEFAULT_PROFILE="\"$PWD/profiles/swos9697.json\"" -o "$OUT/swcc19" swcc/swcc.c swcc/json.c swcc/slot4.c \
+        rules/sr_port.c swcc/swcc_main.c format/swc_format.c || exit 1
+    $C -Irules -Iformat -o "$OUT/s4swc" $T/s4swc.c rules/sr_swc.c rules/sr_split.c format/swc_format.c || exit 1
+    $C -Irules -Iformat -o "$OUT/s4avgswc" $T/s4avgswc.c rules/sr_swc.c rules/sr_split.c format/swc_format.c || exit 1
+    for w in $WORLDS; do
+        [ -d "$w" ] || continue
+        b=$(basename "$w"); e="$OUT/s4e-$b"
+        if ! python3 -I $T/s4split.py "$S4MOD" "$w" --callbacks > "$OUT/s4c.txt" 2> "$OUT/s4.err"; then
+            echo "SKIP: S4 swc/1.9 on $b (the Mod's mkseason refuses this world: $(tail -1 "$OUT/s4.err" | cut -c1-120))"
+            continue
+        fi
+        python3 -I $T/s4emit.py "$S4MOD" "$w" "$e" > /dev/null 2> "$OUT/s4.err" || { echo "FAIL: s4emit.py on $b"; tail -3 "$OUT/s4.err"; exit 1; }
+        for j in "$e"/*.json; do
+            [ -f "$j" ] || continue
+            "$OUT/swcc19" compile "$j" -o "${j%.json}.swc" > /dev/null || { echo "FAIL: swcc refuses $j"; exit 1; }
+        done
+        r=0; "$OUT/s4swc" "$OUT/s4c.txt" "$e" > "$OUT/s4.res" || r=1
+        sed "s|^|$b: |" "$OUT/s4.res"
+        [ $r = 0 ] || exit 1
+        python3 -I $T/s4avgswc.py "$S4MOD" "$w" "$e" > "$OUT/s4a.txt" 2> "$OUT/s4.err" || { echo "FAIL: s4avgswc.py on $b"; tail -3 "$OUT/s4.err"; exit 1; }
+        r=0; "$OUT/s4avgswc" "$e" "$OUT/s4a.txt" > "$OUT/s4.res" || r=1
+        sed "s|^|$b: |" "$OUT/s4.res"
+        [ $r = 0 ] || exit 1
+    done
+else
+    echo "SKIP: S4 swc/1.9 (needs the Mod's tools/split.py, orig/ITALIAN.EXE and a world: WORLDS=<world dirs>)"
+fi
 # 4.2: the fixture port's levels are gplay.c's LV_* (the slot-4 contest byte's), from this checkout, never retyped
 OUT="$OUT" MOD="$MOD" sh $T/port_lv.sh "$CC"

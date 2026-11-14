@@ -103,6 +103,11 @@ const char *swc_layout(uint32_t tag)
     case SWC_S_GDRW: return "21122";
     case SWC_S_PROT: return "22";
     case SWC_S_KENT: return "221111";
+    case SWC_S_SPLT: return "2211114444211";
+    case SWC_S_SPSC: return "111111";
+    case SWC_S_WEEK: return "2114";
+    case SWC_S_AVRG: return "222221111";
+    case SWC_S_AVHI: return "222221111";
     default:         return 0;
     }
 }
@@ -208,6 +213,12 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
     SEC(SWC_S_GDRW, SwcDraw, gdrw, ngdrw, 0)
     SEC(SWC_S_PROT, SwcProtect, prot, nprot, 0)
     SEC(SWC_S_KENT, SwcKoEntrant, kent, nkent, 0)
+    SEC(SWC_S_SPLT, SwcSplit, splt, nsplt, 0)
+    SEC(SWC_S_SPSC, SwcSplitSection, spsc, nspsc, 0)
+    SEC(SWC_S_SPBY, uint8_t, spby, nspby, 0)
+    SEC(SWC_S_WEEK, SwcWeeks, week, nweek, 0)
+    SEC(SWC_S_AVRG, SwcAverage, avrg, navrg, 0)
+    SEC(SWC_S_AVHI, SwcAvgHist, avhi, navhi, 0)
 #undef SEC
     if (!s->nstrs || s->strs[s->nstrs - 1]) return SWC_E_TRUNC;       /* the string table ends with a NUL */
     for (i = 0; i < s->ncomps; i++) {                                  /* cross-references in range */
@@ -248,6 +259,35 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         if (s->prot[i].a >= s->prot[i].b) return SWC_E_TRUNC;
     for (i = 0; i < s->nkent; i++)                                     /* (entrants from an earlier stage only) */
         if (s->kent[i].stage >= s->nstages || s->kent[i].src >= s->kent[i].stage) return SWC_E_TRUNC;
+    for (i = 0; i < s->nsplt; i++) {                                   /* (v1.9: every reference and byte run inside) */
+        const SwcSplit *p = &s->splt[i];
+        uint32_t n, k, at;
+        if (p->stage >= s->nstages || (p->src != 0xFFFF && p->src >= p->stage) || (p->bank != 0xFF && p->bank > 3) ||
+            (p->routine != SWC_SP_NONE && p->routine >= s->nstrs) || (uint32_t)p->first_sect + p->nsect > s->nspsc)
+            return SWC_E_TRUNC;
+        n = s->comps[s->stages[p->stage].comp].nentr;
+        if ((p->perm != SWC_SP_NONE && (p->perm > s->nspby || s->nspby - p->perm < n)) ||
+            (p->zones != SWC_SP_NONE && (p->zones > s->nspby || s->nspby - p->zones < n)))
+            return SWC_E_TRUNC;
+        for (k = 0, at = p->fix; p->fix != SWC_SP_NONE && k < p->ndays; k++) {
+            if (at >= s->nspby || s->nspby - at - 1 < 2u * s->spby[at]) return SWC_E_TRUNC;
+            at += 1u + 2u * s->spby[at];
+        }
+        if ((p->flags & SWC_SP_FIXED) ? (p->fix == SWC_SP_NONE || p->nsect || p->perm != SWC_SP_NONE)
+                                      : (p->fix != SWC_SP_NONE || p->zones != SWC_SP_NONE || !p->nsect))
+            return SWC_E_TRUNC;
+    }
+    for (i = 0; i < s->nweek; i++)
+        if (s->week[i].comp >= s->ncomps || s->week[i].at > s->nspby || s->nspby - s->week[i].at < s->week[i].n)
+            return SWC_E_TRUNC;
+    for (i = 0; i < s->navrg; i++) {
+        const SwcAverage *v = &s->avrg[i];
+        if (v->stage >= s->nstages || v->comp >= s->ncomps || v->to >= s->ncomps || (uint32_t)v->hist + v->nhist > s->navhi ||
+            v->seasons < 2 || v->seasons > 5 || v->newcomer > 1 || v->metric != 1 || !v->matches)
+            return SWC_E_TRUNC;
+    }
+    for (i = 0; i < s->navhi; i++)
+        if (s->avhi[i].club >= s->nclubs) return SWC_E_TRUNC;
     return SWC_OK;
 }
 

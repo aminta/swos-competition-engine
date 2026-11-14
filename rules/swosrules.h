@@ -63,6 +63,31 @@ typedef struct { uint16_t glob, p[2]; uint8_t m[2]; } sr_promedio_club;
 typedef struct { uint8_t init, n, pad[2]; sr_promedio_club c[SR_PROMEDIO_CLUBS]; } sr_promedio;
 typedef struct { uint16_t glob, points2, points1; uint8_t matches2, matches1; } sr_promedio_seed;
 
+/* S4 average_table (rules/sr_gplay.c; the Mod's promedio, generalised): points per match over this season and
+ * up to SR_AVG_HIST before. A club's history: p[k], m[k] its points and matches k seasons before the end of the
+ * array -- p[SR_AVG_HIST - 1] last season --, 0 / 0 a season not in the league. newcomer, for a season a club has
+ * no history of: current_only -- it counts only the seasons it has (AFA's promedio: a promoted club's own top-flight
+ * seasons); fill_with -- this season's points and matches stand in for it (a promoted club's season counted for
+ * each it lacks). seasons: 2 .. SR_AVG_HIST + 1, this one included. */
+#define SR_AVG_HIST 4
+enum { SR_NEWCOMER_CURRENT_ONLY = 0, SR_NEWCOMER_FILL_WITH = 1 };
+typedef struct { uint16_t glob, p[SR_AVG_HIST]; uint8_t m[SR_AVG_HIST]; } sr_avg_club;
+/* Each club of this season's table a (annual or final, n clubs) -> P[i], M[i]: its points and matches over the
+ * seasons counted (mnow: this season's matches, 1..255). Returns n, -1 refused. */
+int32_t sr_average_sums(int32_t seasons, int32_t newcomer, const sr_avg_club *h, int32_t nh, const sr_row *a,
+                        int32_t n, int32_t mnow, uint32_t *P, uint32_t *M);
+/* The last of the promedios (the Mod's choice: level, the later in a's order); *level = the next worst when it is
+ * level with it (a play-off match between them), else -1. Returns its index, -1 for n < 1. */
+int32_t sr_average_last(int32_t n, const uint32_t *P, const uint32_t *M, int32_t *level);
+/* The whole table: ord[0 .. n) indexes into a, the best promedio first, level ones in a's order (ord[n - 1] is
+ * sr_average_last's club). Returns n, -1 for n outside 1..SR_CLUBS. */
+int32_t sr_average_rank(int32_t n, const uint32_t *P, const uint32_t *M, uint8_t *ord);
+/* Next season's history: every club of a but skip1 / skip2 (the relegated; -1 none), in a's order, its history
+ * shifted one season (the oldest of the seasons - 1 dropped) and this season last. out must not be h. Returns the
+ * clubs written (at most room), -1 refused. */
+int32_t sr_average_next(int32_t seasons, const sr_avg_club *h, int32_t nh, const sr_row *a, int32_t n, int32_t mnow,
+                        int32_t skip1, int32_t skip2, sr_avg_club *out, int32_t room);
+
 /* The SEASON WINNERS page's last season (gplay.c WN_ST), written for the career club's league:
  * 'M' the division the club played in, 'L' each division's 1st, 'K' each play-off's winner,
  * 0x80 | play-off: a title play-off's last three ties' winners (idx: the tie); team words. */
@@ -217,7 +242,7 @@ typedef struct sr_state {
         sr_stage_bank *ssb, no_bank;
         const sr_season *se;
         sr_gs    ps[64], ms[SR_CLUBS];
-        sr_promedio_club nx[SR_PROMEDIO_CLUBS];
+        sr_avg_club ph[SR_PROMEDIO_CLUBS], nx[SR_PROMEDIO_CLUBS];   /* (promedio: the history as sr_average's, the next) */
         int32_t  ce_club[64], ce_n; /* the last contest's entrants (sr_contest_entrants) */
         int32_t  lvl;               /* 42-s3shape: this play-off ranks a level of groups (place, then the record) */
         int32_t  scroll_div, scroll_from;   /* its cup place's scroll: that division's places from it move up one */

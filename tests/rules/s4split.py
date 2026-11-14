@@ -2,6 +2,8 @@
 the Mod's own split.py entry() -- the SP_TAB entry the exe gets -- written with its spec as a stream of numbers for
 tests/rules/s4split.c, which compiles the same spec with sr_split_entry and compares the bytes.
    python3 tests/rules/s4split.py <mod checkout> <world dir> > out.txt     (read-only: nothing in the Mod is written)
+   python3 tests/rules/s4split.py <mod checkout> <world dir> --callbacks    (first line: the Mod's split.CALLBACKS,
+                                                                            "count name ...", for tests/rules/s4swc.c)
    python3 tests/rules/s4split.py <mod checkout> --orient 2 3 ... > o.txt  (_orient alone: tests/rules/s4orient.txt)
 The pair tables are the game's (dseg_11F356, as the Mod patches them: oddtables), from the Mod's orig/ITALIAN.EXE."""
 import os
@@ -22,6 +24,8 @@ sys.path.insert(0, os.path.join(MOD, 'tools'))
 os.chdir(os.path.join(MOD, 'tools'))
 _out = sys.stdout
 sys.stdout = sys.stderr                                 # (the Mod's tools print progress)
+import complist                                         # noqa: E402
+complist.check_titles = lambda *a, **k: []             # (club names' charset -- 4.1.2 refuses '&' --: no split input)
 import lepatch, oddtables, split, mkseason              # noqa: E402
 
 p = lepatch.LEPatch(os.path.join(MOD, 'orig', 'ITALIAN.EXE'))
@@ -58,4 +62,5 @@ for world, file, div, n, spec in entries:
             x += [0]
     x += [len(body)] + list(body)
     w.append(' '.join(str(v) for v in x))
-_out.write(f'{len(w)}\n' + '\n'.join(w) + '\n')
+head = f'{len(split.CALLBACKS)} ' + ' '.join(split.CALLBACKS) + '\n' if sys.argv[3:] == ['--callbacks'] else ''
+_out.write(head + f'{len(w)}\n' + '\n'.join(w) + '\n')
