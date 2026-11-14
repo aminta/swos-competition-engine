@@ -20,8 +20,6 @@ static int is_human(const SmWorld *w, uint32_t club)
     return (w->human && club == w->human - 1u) || (w->human2 && club == w->human2 - 1u);
 }
 
-static int32_t floor_shr8(int32_t x) { return x >= 0 ? x >> 8 : -((-x + 255) >> 8); }
-
 static void stream(SwcRng *r, const SmWorld *w, const char *purpose, uint32_t id)
 {
     uint8_t b[16];
@@ -324,7 +322,7 @@ static int make_player(SmWorld *w, SmClub *c, int youth, int role, int why, SmMo
     med = xi_median(w, c);
     if (youth) {
         int32_t ly = w->level_youth[c->level] >= 0 ? w->level_youth[c->level] : med;
-        int32_t ym = (((256 - SM_YOUTH_MIX256) * med + SM_YOUTH_MIX256 * ly) >> 8) - SM_YOUTH_BELOW16
+        int32_t ym = sm_asr((256 - SM_YOUTH_MIX256) * med + SM_YOUTH_MIX256 * ly, 8) - SM_YOUTH_BELOW16
                      - SM_YOUTH_FEEDBACK * w->drift;
         q = ym + ih(&r, SM_YOUTH_K);
         age = SM_YOUTH_AGE0 + (int32_t)swc_rng_below(&r, SM_YOUTH_AGEN);
@@ -1217,7 +1215,7 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
             gms[t[i].rows[3 * k]] = t[i].rows[3 * k + 2];
             c->place = (uint16_t)k; c->nplace = (uint16_t)nn;
             c->streak = k == 0 ? (uint8_t)(c->streak < 255 ? c->streak + 1 : 255) : 0;
-            b = floor_shr8((int32_t)c->brand * SM_BRAND_KEEP256) + (int32_t)((2u * SM_BRAND_SUCC * (d - k)) / d) - SM_BRAND_SUCC;
+            b = sm_asr((int32_t)c->brand * SM_BRAND_KEEP256, 8) + (int32_t)((2u * SM_BRAND_SUCC * (d - k)) / d) - SM_BRAND_SUCC;
             c->brand = (int16_t)b;
         }
     }
