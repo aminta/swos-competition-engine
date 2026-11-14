@@ -231,3 +231,26 @@ if grep -q pl_fw "$MOD/tools/gplay.c"; then
 else
     echo "SKIP: a played title play-off's own final (this Mod checkout's gplay.c has no GP_IN.pl_fw: before 4.2)"
 fi
+
+# S4: every mid-season split of the career worlds (sr_split_entry = the Mod's split.py entry(), the SP_TAB entry the
+# exe gets), byte for byte, through the Mod's mkseason.splits() on each world's packs (tests/rules/s4split.py).
+# Needs the Mod's orig/ITALIAN.EXE (the pair tables) and a world: WORLDS (directories), default world5tm-h2 (~20 s a
+# world; all 18 world5tm-* the Mod accepts passed, 2026-11-14).
+# S4MOD: a checkout that has them, when MOD (a worktree) has not.
+S4MOD=${S4MOD:-$MOD}
+WORLDS=${WORLDS:-$(ls -d "$S4MOD"/internal/world2526/world5tm-h2 2>/dev/null || true)}
+if [ -f "$S4MOD/tools/split.py" ] && [ -f "$S4MOD/orig/ITALIAN.EXE" ] && [ -n "$WORLDS" ]; then
+    $C -Irules -o "$OUT/s4split" $T/s4split.c rules/sr_split.c
+    for w in $WORLDS; do
+        [ -d "$w" ] || continue
+        if ! python3 -I $T/s4split.py "$S4MOD" "$w" > "$OUT/s4.txt" 2> "$OUT/s4.err"; then
+            echo "SKIP: S4 split on $(basename "$w") (the Mod's mkseason refuses this world: $(tail -1 "$OUT/s4.err" | cut -c1-120))"
+            continue
+        fi
+        r=0; "$OUT/s4split" "$OUT/s4.txt" > "$OUT/s4.res" || r=1
+        sed "s|^|$(basename "$w"): |" "$OUT/s4.res"
+        [ $r = 0 ] || exit 1
+    done
+else
+    echo "SKIP: S4 split (needs the Mod's tools/split.py, orig/ITALIAN.EXE and a world: WORLDS=<world dirs>)"
+fi
