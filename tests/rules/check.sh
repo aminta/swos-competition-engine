@@ -212,6 +212,24 @@ else
     exit 1
 fi
 
+# S4 aggregate_table: a fixture stage's end (sr_stage_end = gplay.c gp_stage): random stage ends into one bank --
+# tables 0..3 (and refused ones), annual or not, clubs from a wider pool, now and then a club twice or sums past
+# 65535 -- the bank after each, whole. Also as the Mod's GPLAY_FORCE=3 test builds (the career club moved).
+SP="-DGP_SPST=0 -DGP_SPGRP=0 -DGP_SPPRE=0 -DGP_SPMAGIC=0"   # (split's DIY offsets: unused by gp_stage)
+for F in 0 3; do
+    $MC -I$T -DGP_FORCE=$F $SP -DGPLAY_C="\"$MOD/tools/gplay.c\"" -o "$OUT/smod" $T/stage_mod.c
+    $C -I$T -Irules -DGP_FORCE=$F -o "$OUT/sours" $T/stage_ours.c rules/sr_gplay.c rules/sr_dplay.c rules/sr_check.c
+    "$OUT/smod" "$N" > "$OUT/s_mod.txt"
+    "$OUT/sours" "$N" > "$OUT/s_ours.txt"
+    if cmp -s "$OUT/s_mod.txt" "$OUT/s_ours.txt"; then
+        echo "PASS: the stage tables and the annual table (force $F), $N cases, $(wc -l < "$OUT/s_mod.txt" | tr -d ' ') stage ends the Mod's gp_stage"
+    else
+        echo "FAIL: the stage tables (force $F): the first stage end that differs (Mod, then the library):"
+        diff "$OUT/s_mod.txt" "$OUT/s_ours.txt" | head -4 | cut -c1-200
+        exit 1
+    fi
+done
+
 # 4.2 (RC3 world_title_mlt): a played title play-off keeps its own final (gplay.c GP_IN.pl_fw / pl_fl, the library's
 # host played_title), though the season end's re-run seeds it otherwise -- Malta's decider, the Final Four seasons.
 if grep -q pl_fw "$MOD/tools/gplay.c"; then
