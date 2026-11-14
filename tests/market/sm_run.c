@@ -504,6 +504,7 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
     BAD("np past cap", n, (b[44] = 0xFF, b[45] = 0xFF, b[46] = 0xFF), 1);
     BAD("a section size", n, b[76 + 4 * 5]++, 1);
     BAD("reserved bytes", n, b[120] = 1, 1);
+    BAD("another mode (a later form)", n, b[112] = 1, 1);
     BAD("open = 3", n, b[23] = 3, 1);
     BAD("a player's role", n, b[128 + 4 * SM_MKT_HPID + 3 * SM_MKT_NCO + 8 * (b[26] | b[27] << 8) + 14] = 9, 1);
     BAD("players not ascending", n, memcpy(b + cl0 - 16, b + cl0 - 32, 4), 1);

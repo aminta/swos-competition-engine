@@ -9,13 +9,13 @@
              'MK' byte's copy  +22 u8 profile  +23 u8 open  +24 u8 lg_open  +25 u8 ageing  +26 u16 nkeys  +28 u16 nc
              +30 u16 human  +32 u16 human2  +34 u16 start_year  +36 u32 season  +40 next_pid  +44 np  +48 freed
              +52 nlog  +56 u64 seed  +64 i32 q0  +68 drift  +72 base_min  +76 u32 x 9 the sections' sizes
-             +112..127 0
+             +112 u8 mode (SM_MKT_MODE_FULL 0: the full state; MC 14/11, reserved for a later form)  +113..127 0
      sections  hpid: 32 x u32 (host: the human squad's record -> pid)   c6: u8 x 256 per country the career season
                of its last season end + u16 x 256 its year counter (C6 point 5, MC 13/11: reserved, 0 until C6)
                levels: level_base, level_youth (i32 x nkeys each)   players: SmPlayer x np (16 B)
                clubs: per club SmClub's 32-B head + its n player indices (u32)   win: SM_WIN_SAVE(nc, nkeys)
                se: SM_SE_SAVE(nkeys)   lg: SM_LG_SAVE(nc)   log: SmMove x nlog (the CPU moves not shown yet)
-   The reader refuses (SM_E_ARG) another tag / format / rules version, a size that is not exactly what the header's
+   The reader refuses (SM_E_ARG) another tag / format / rules version / mode, a size that is not exactly what the header's
    counts give, any field out of range, bytes after the end, a truncated file, a bad FNV; past its first error every
    call returns it. The world it reads into is the shipped snapshot's (sm_smw: pl[cap], cl[nc], co, dv, lv; nc and
    nkeys must match); after an error it is undefined (the host restarts from the snapshot: the market-off path). */
@@ -128,7 +128,8 @@ __attribute__((noinline)) static int head(SmMkt *s)
     const uint8_t *b = s->b;
     void *rec[5] = { w, s->h, s->win, s->se, s->lg };
     uint32_t i, z[9], sum = 132, np = rd(b + 44), nlog = rd(b + 52);
-    for (i = 112; i < 128; i++) if (b[i]) return SM_E_ARG;
+    if (b[112] != SM_MKT_MODE_FULL) return SM_E_ARG;              /* (a later form: not this reader's) */
+    for (i = 113; i < 128; i++) if (b[i]) return SM_E_ARG;
     if (rd(b) != MK_MAGIC || rd(b + 4) != (1u | SM_RULES_VERSION << 16) || pack(s->b, rec, f_head, NF(f_head), 1))
         return SM_E_ARG;                                        /* (pack also checks nkeys, nc, start_year) */
     if (b[22] > 1 || b[23] > 2 || b[24] > 1 || b[25] > 1 || (b[30] | b[31] << 8) > w->nc || (b[32] | b[33] << 8) > w->nc
@@ -210,6 +211,7 @@ int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const
     sizes(w, clubs, log->n, s.z);
     for (i = 0; i < 9; i++) wr(s.b + 76 + 4 * i, s.z[i]), total += s.z[i];
     wr(s.b, MK_MAGIC), wr(s.b + 4, 1u | SM_RULES_VERSION << 16), wr(s.b + 8, total), wr(s.b + 52, log->n);
+    s.b[112] = SM_MKT_MODE_FULL;                                 /* (the form: the full state, MC 14/11) */
     pack(s.b, rec, f_head, NF(f_head), 0);
     for (s.ph = PH_HEAD; s.ph < PH_FNV; next(&s)) {
         if (s.ph == PH_WINH || s.ph == PH_SEH || s.ph == PH_LGH) {
