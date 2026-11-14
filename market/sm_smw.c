@@ -166,11 +166,50 @@ int sm_smw_begin(SmSmw *s, SmWorld *w, void *mem, uint32_t size, uint32_t cap)
     return SM_OK;
 }
 
+/* the fast path (MC 14/11, the load's split: the byte path is 64% of a market load on a 486): at a field boundary of
+   a player record or a club's list entry, the whole records in the chunk decoded in one loop - every record but a
+   section's / club's last (put() keeps every state change); the same checks and, on a bad value, the same error at
+   the same record, with the state put() would leave (f 1, the field's bytes taken). Returns the bytes taken. */
+static uint32_t fast(SmSmw *s, const uint8_t *p, uint32_t n)
+{
+    const uint8_t *q = p;
+    uint32_t v;
+    if (s->ph == PH_PL) {
+        while (n >= 9 && s->i + 1 < s->np) {
+            SmPlayer *pl = &s->w->pl[s->i];
+            if (q[0] >= SM_ROLES) { s->f = 1, s->ph = PH_BAD, s->err = SM_E_ARG; return 1; }
+            pl->role = q[0];
+            pl->nat = (uint16_t)(q[1] | q[2] << 8);
+            pl->born = (uint16_t)(q[3] | q[4] << 8);
+            pl->q = (uint16_t)(q[5] | q[6] << 8);
+            pl->club = (int16_t)(q[7] | q[8] << 8);
+            pl->pid = s->i++;
+            q += 9, n -= 9;
+        }
+    } else if (s->ph == PH_CP) {
+        SmClub *c = &s->w->cl[s->i];
+        while (n >= 4 && s->j + 1u < c->n) {
+            v = q[0] | (uint32_t)q[1] << 8 | (uint32_t)q[2] << 16 | (uint32_t)q[3] << 24;
+            if (v >= s->np) { s->f = 1, s->ph = PH_BAD, s->err = SM_E_ARG; return 4; }
+            c->players[s->j++] = v;
+            q += 4, n -= 4;
+        }
+    }
+    return (uint32_t)(q - p);
+}
+
 int sm_smw_feed(SmSmw *s, const uint8_t *p, uint32_t n)
 {
     int e;
     if (!s || s->ph == PH_BAD) return s ? s->err : SM_E_ARG;
-    while (n--) {
+    while (n) {
+        if (!s->k && !s->f && (s->ph == PH_PL || s->ph == PH_CP)) {
+            uint32_t m = fast(s, p, n);
+            if (s->ph == PH_BAD) return s->err;
+            p += m, n -= m;
+            if (!n) break;
+        }
+        n--;
         if (s->ph == PH_DONE) { s->ph = PH_BAD; return s->err = SM_E_ARG; }    /* (bytes after the snapshot) */
         s->acc |= (uint32_t)*p++ << 8 * s->k;
         if (++s->k < width(s)) continue;

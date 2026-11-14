@@ -157,19 +157,98 @@ static void squads_check(const SmWorld *w, const char *what, uint32_t s)
 /* SM_RUN_SMW_TEST=1: the SMW1 stream (sm_smw.c) fed in chunks of 1, 7, 8192 bytes and whole gives the same world
    (sm_init's hashes), and a bad stream is refused - a wrong tag / version, a bad role, bytes after the snapshot, a
    truncated one, np past cap, mem too small - with the error kept for every later call. */
-static int smw_parse(SmWorld *w, const unsigned char *b, size_t n, size_t chunk, uint32_t cap, uint32_t msize,
-                     unsigned char *mem)
+static uint32_t smw_rng;                 /* (chunk 0: random chunk sizes from this LCG - the fuzz) */
+static size_t smw_chunk(size_t chunk)
+{
+    if (chunk) return chunk;
+    smw_rng = smw_rng * 1664525u + 1013904223u;
+    switch (smw_rng >> 30) {                    /* (short chunks, record-sized ones, window-sized ones) */
+    case 0:  return 1 + (smw_rng >> 8) % 8;
+    case 1:  return 1 + (smw_rng >> 8) % 40;
+    case 2:  return 1 + (smw_rng >> 8) % 4096;
+    default: return 1 + (smw_rng >> 8) % 65536;
+    }
+}
+
+static int smw_parse_s(SmWorld *w, const unsigned char *b, size_t n, size_t chunk, uint32_t cap, uint32_t msize,
+                       unsigned char *mem, SmSmw *out, uint32_t *used)
 {
     SmSmw sw;
-    size_t at;
+    size_t at, c;
     int e;
     if ((e = sm_smw_begin(&sw, w, mem, msize, cap))) return e;
-    for (at = 0; at < n; at += chunk)
-        if ((e = sm_smw_feed(&sw, b + at, (uint32_t)(n - at < chunk ? n - at : chunk)))) {
+    for (at = 0; at < n; at += c) {
+        c = smw_chunk(chunk);
+        if ((e = sm_smw_feed(&sw, b + at, (uint32_t)(n - at < c ? n - at : c)))) {
+            if (out) *out = sw;
             if (sm_smw_feed(&sw, b, 1) != e || sm_smw_end(&sw, 0) != e) die("smw test: the error not kept");
             return e;
         }
-    return sm_smw_end(&sw, 0);
+    }
+    if (out) *out = sw;
+    return sm_smw_end(&sw, used);
+}
+
+static int smw_parse(SmWorld *w, const unsigned char *b, size_t n, size_t chunk, uint32_t cap, uint32_t msize,
+                     unsigned char *mem)
+{
+    return smw_parse_s(w, b, n, chunk, cap, msize, mem, 0, 0);
+}
+
+static int smw_ne(const SmSmw *a, const SmSmw *b)  /* (field by field: a struct copy need not keep the padding;
+                                                       w: each parse's own SmWorld) */
+{
+    return a->mem != b->mem || a->size != b->size || a->at != b->at || a->cap != b->cap
+        || a->np != b->np || a->nc != b->nc || a->nco != b->nco || a->ndv != b->ndv || a->i != b->i || a->j != b->j
+        || a->acc != b->acc || a->ph != b->ph || a->f != b->f || a->k != b->k || a->err != b->err;
+}
+
+/* MC 14/11, the feed's fast path (whole player records / club list entries): >= 1000 random splits of the stream
+   (seeded) give the byte path's world (chunks of 1: every field through put()) byte for byte - mem, SmWorld, the
+   parse state - and a bad player role / club list entry at a random record the same error with the same state */
+static void smw_fuzz(const unsigned char *b0, size_t n, uint32_t cap, uint32_t msize, unsigned char *al, unsigned char *b)
+{
+    unsigned char *ref = malloc(msize);
+    SmWorld w, w1;
+    SmSmw s0, s1;
+    uint32_t k, used = 0, splits = 0, nbad[2] = { 0, 0 }, e0, e1, np, off, c, at;
+    if (!ref) die("memory");
+    if (smw_parse_s(&w1, b0, n, 1, cap, msize, al, &s1, &used)) die("smw fuzz: the byte path refused");
+    memcpy(ref, al, used);
+    for (k = 0, smw_rng = 0x5EED; k < 1000; k++) {
+        memset(al, 0xA5, used);
+        if (smw_parse_s(&w, b0, n, 0, cap, msize, al, &s0, 0)) die("smw fuzz: a good stream refused");
+        if (memcmp(al, ref, used) || memcmp(&w, &w1, sizeof w) || smw_ne(&s0, &s1))
+            die("smw fuzz: a split changed the world");
+        splits++;
+    }
+    np = w1.np;
+    for (k = 0; k < 200; k++) {               /* the error cases: a role (players) or a list entry (clubs) */
+        memcpy(b, b0, n);
+        smw_rng = smw_rng * 1664525u + 1013904223u;
+        if (k & 1) {
+            b[off = (uint32_t)n - 9u * (np - (smw_rng >> 8) % np)] = SM_ROLES;
+        } else {                              /* (the clubs start after header, countries + levels, divisions) */
+            for (at = 26u + 6u * w1.nco + 6u * w1.nlv + 8u * w1.ndv, c = 0, off = 0; c < w1.nc; c++) {
+                at += 10u;
+                if (w1.cl[c].n && (smw_rng >> 8) % 7 == c % 7 && !off) off = at + 4u * ((smw_rng >> 4) % w1.cl[c].n);
+                at += 4u * w1.cl[c].n;
+            }
+            if (!off) continue;
+            b[off] = 0xFF, b[off + 1] = 0xFF, b[off + 2] = 0xFF, b[off + 3] = 0x7F;
+        }
+        memset(al, 0xA5, used);
+        e1 = (uint32_t)smw_parse_s(&w1, b, n, 1, cap, msize, al, &s1, 0);
+        memcpy(ref, al, used);
+        memset(al, 0xA5, used);
+        e0 = (uint32_t)smw_parse_s(&w, b, n, 0, cap, msize, al, &s0, 0);
+        if (e0 != e1 || !e0 || memcmp(al, ref, used) || memcmp(&w, &w1, sizeof w) || smw_ne(&s0, &s1))
+            die("smw fuzz: an error differs from the byte path's");
+        nbad[k & 1]++;
+    }
+    printf("market smw fast path: %u random splits = the byte path (mem %u B, world, state); %u bad roles + %u bad "
+           "club list entries, random splits: the byte path's error and state\n", splits, used, nbad[1], nbad[0]);
+    free(ref);
 }
 
 static void smw_test(const unsigned char *b0, size_t n, uint32_t cap, uint64_t seed, int profile)
@@ -190,6 +269,7 @@ static void smw_test(const unsigned char *b0, size_t n, uint32_t cap, uint64_t s
         if (!k) h0[0] = h[0], h0[1] = h[1];
         else if (h[0] != h0[0] || h[1] != h0[1]) die("smw test: a chunk size changed the world");
     }
+    smw_fuzz(b0, n, cap, msize, al, b);
 #define SMW_BAD(what, len, cp, ms, edit, want) do { memcpy(b, b0, n); edit; \
         if (smw_parse(&w, b, len, 7, cp, ms, al) != (want)) die("smw test: not refused: " what); bad++; } while (0)
     SMW_BAD("tag", n, cap, msize, b[0] ^= 1, SM_E_ARG);
