@@ -368,14 +368,17 @@ static void gaps(void)
 /* rule 6 (probe Q6, MC's review fixport-r6): no port fixture in a slot-4 reserved window [B, E] of either club's
    division -- statically at add / check and live at poll (a club change, a window known late); a refused due tie
    simulated, one not yet due left queued (no result before its date), slot 4 left to the exe's user */
-static uint16_t WJ[2][2] = { { 20, 22 }, { 30, SR_PORT_NONE } }, WN[1][2];  /* Juventus: Coppa D 20-22, season end L 30 */
+static uint16_t WJ[2][2] = { { 20, 22 }, { 30, SR_PORT_NONE } }, WN[64][2];  /* Juventus: Coppa D 20-22, season end L 30 */
 static int nwn;
 static int32_t wins(void *c, uint16_t team, uint16_t (*out)[2], int32_t max)
 {
     (void)c;
     int32_t n = 0;
     if (team == JUV) for (; n < 2 && n < max; n++) out[n][0] = WJ[n][0], out[n][1] = WJ[n][1];
-    if (team == NAP) for (; n < nwn && n < max; n++) out[n][0] = WN[n][0], out[n][1] = WN[n][1];
+    if (team == NAP) {
+        for (; n < nwn && n < max; n++) out[n][0] = WN[n][0], out[n][1] = WN[n][1];
+        return nwn;                     /* (the count, as a host that has more than max says it) */
+    }
     return n;
 }
 static void windows(void)
@@ -425,7 +428,17 @@ static void windows(void)
     x = fx(0x906, 31, 31, NAP, PRO, 1, SR_PORT_LV_PENS, 0);
     EQ(sr_port_add(&P, &H, &x), SR_PORT_E_SLOT4_RESERVED, "s4first 30, a tie at 31");
     EQ(SR_PORT_E_SEASON_END, SR_PORT_E_SLOT4_RESERVED, "the season-end alias"); EQ(SR_PORT_E_R6, SR_PORT_E_SLOT4_RESERVED, "R6");
-    cases += 4;
+    /* a Serie D division: its season end + 12 Coppa D rounds = 13 windows (World 2026-27); the 13th must count */
+    x = fx(0x907, 90, 90, NAP, PRO, 1, SR_PORT_LV_PENS, 0);
+    for (nwn = 0; nwn < 12; nwn++) WN[nwn][0] = (uint16_t)(40 + 4 * nwn), WN[nwn][1] = (uint16_t)(41 + 4 * nwn);
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &E, &bad), 0, "12 windows, a tie at 90 outside them all");
+    WN[12][0] = 89; WN[12][1] = 90; nwn = 13;
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &E, &bad), SR_PORT_E_SLOT4_RESERVED, "the 13th window [89, 90]: refused");
+    for (nwn = 0; nwn < SR_PORT_WINDOWS; nwn++) WN[nwn][0] = 200, WN[nwn][1] = 201;
+    WN[nwn][0] = 89; WN[nwn][1] = 90; nwn++;                        /* the one window past what fits covers it */
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &E, &bad), SR_PORT_E_SLOT4_RESERVED, "more windows than SR_PORT_WINDOWS: refused, never unread");
+    nwn = 0;
+    cases += 7;
 }
 
 int main(void)
