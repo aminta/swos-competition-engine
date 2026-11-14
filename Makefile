@@ -2,7 +2,7 @@
 CC      ?= clang
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -Wno-missing-field-initializers
 FORMAT   = format/swc_format.c
-SWCC     = swcc/swcc.c swcc/json.c
+SWCC     = swcc/swcc.c swcc/json.c swcc/slot4.c
 OUT      = build
 PROFILE  = $(CURDIR)/profiles/swos9697.json
 RULES    = $(wildcard rules/*.c)
@@ -14,7 +14,7 @@ all: $(OUT)/swcc $(OUT)/libswcc.so test
 $(OUT):
 	mkdir -p $(OUT)
 
-$(OUT)/swcc: $(SWCC) swcc/swcc_main.c $(FORMAT) format/swc_format.h swcc/swcc.h swcc/json.h | $(OUT)
+$(OUT)/swcc: $(SWCC) swcc/swcc_main.c swcc/slot4.c swcc/slot4.h $(FORMAT) format/swc_format.h swcc/swcc.h swcc/json.h | $(OUT)
 	$(CC) $(CFLAGS) -DSWCC_DEFAULT_PROFILE='"$(PROFILE)"' -o $@ $(SWCC) swcc/swcc_main.c $(FORMAT)
 
 $(OUT)/libswcc.so: $(SWCC) $(FORMAT) format/swc_format.h | $(OUT)
@@ -255,6 +255,10 @@ test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/draw15 30000
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/draw16 30000
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/s4split --orient tests/rules/s4orient.txt
+	sh tests/slot4/run.sh $(OUT)/swcc
+	$(OUT)/swcc compile tests/specs/ok/v18_slot4.json -o $(OUT)/s4_with.swc >/dev/null
+	$(OUT)/swcc compile tests/specs/ok/v18_no_slot4.json -o $(OUT)/s4_without.swc >/dev/null
+	cmp $(OUT)/s4_with.swc $(OUT)/s4_without.swc && echo "PASS: a league's slot4 (swc/1.8) adds no .SWC bytes"
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/draw17 20000
 	for s in v15_stage_cup v15_protect_chain v16_caf_cup v17_acl2_region; do $(OUT)/swcc compile tests/specs/ok/$$s.json -o $(OUT)/$$s.swc >/dev/null && \
 	    ASAN_OPTIONS=detect_leaks=0 $(OUT)/stage15 $(OUT)/$$s.swc 1000 || exit 1; done

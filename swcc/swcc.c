@@ -5,6 +5,7 @@
    Every diagnostic is "file:line:col: error|warning: <json path>: message". */
 #include "swcc.h"
 #include "json.h"
+#include "slot4.h"
 #include "../format/swc_format.h"
 
 #include <stdarg.h>
@@ -90,8 +91,9 @@ static void diag(C *c, JNode *at, int error, const char *path, const char *fmt, 
     bput(&c->diag, line, (size_t)(k < (int)sizeof line ? k : (int)sizeof line - 1));
     if (error) c->errors++; else c->warnings++;
 }
-#define SWC_MINOR 7         /* the schema's minor version: swc/1.6 (1.5 = 1.4 + draws, compiled entrants, round avoid;
-                               1.6 = 1.5 + a draw's max_per_group; 1.7 = 1.6 + a draw's unavoidable: fewest) */
+#define SWC_MINOR 8         /* the schema's minor version: swc/1.8 (1.5 = 1.4 + draws, compiled entrants, round avoid;
+                               1.6 = 1.5 + a draw's max_per_group; 1.7 = 1.6 + a draw's unavoidable: fewest;
+                               1.8 = 1.7 + a league's slot4, milestone C: swcc slot4) */
 #define ERR(at, path, ...)  diag(c, at, 1, path, __VA_ARGS__)
 #define WARN(at, path, ...) diag(c, at, 0, path, __VA_ARGS__)
 
@@ -1289,6 +1291,19 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
         rec.country = str_add(c, country->str);
     }
     if ((level = opt(c, cp, "level", J_NUM, path)) && int_in(c, level, "level", path, 1, 32, &x)) rec.level = (uint8_t)x;
+    if ((v = opt(c, cp, "slot4", J_OBJ, path))) {       /* v1.8: the slot-4 windows' data (swcc slot4); no .SWC bytes */
+        char e[200] = "";
+        need_minor(c, v, path, 8, "'slot4'");
+        if (!kind || strcmp(kind->str, "league")) ERR(v, path, "'slot4' is a league's");
+        else if (swcc_slot4_check(v, e, sizeof e)) {
+            int l = v->line, col = v->col;
+            const char *m = e;
+            if (sscanf(e, "%d:%d:", &l, &col) == 2) m = strchr(strchr(e, ':') + 1, ':') + 2;
+            JNode at = *v;
+            at.line = l; at.col = col;
+            ERR(&at, path, "%s", m);
+        }
+    }
     if ((v = opt(c, cp, "refill", J_STR, path))) {
         if (strcmp(v->str, "pool")) ERR(v, path, "refill must be \"pool\" (clubs that leave the world are replaced from an off-world pool)");
         rec.flags |= 1;
@@ -2757,7 +2772,7 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
         if (c->root->type != J_OBJ) ERR(c->root, "", "the spec is a JSON object");
         else {
             c->minor = SWC_MINOR;
-            c->schema = "swc/1.7";
+            c->schema = "swc/1.8";
             if ((v = need(c, c->root, "schema", J_STR, ""))) {
                 c->schema = v->str;
                 if (!strcmp(v->str, "swc/1") || !strcmp(v->str, "swc/1.1")) c->minor = 1;
@@ -2767,8 +2782,9 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
                 else if (!strcmp(v->str, "swc/1.5")) c->minor = 5;
                 else if (!strcmp(v->str, "swc/1.6")) c->minor = 6;
                 else if (!strcmp(v->str, "swc/1.7")) c->minor = 7;
+                else if (!strcmp(v->str, "swc/1.8")) c->minor = 8;
                 else
-                    ERR(v, "", "schema \"%s\": this compiler reads \"swc/1\" (= 1.1, the M1 schema), \"swc/1.1\", \"swc/1.2\", \"swc/1.3\", \"swc/1.4\", \"swc/1.5\", \"swc/1.6\" and \"swc/1.7\"", v->str);
+                    ERR(v, "", "schema \"%s\": this compiler reads \"swc/1\" (= 1.1, the M1 schema), \"swc/1.1\", \"swc/1.2\", \"swc/1.3\", \"swc/1.4\", \"swc/1.5\", \"swc/1.6\", \"swc/1.7\" and \"swc/1.8\"", v->str);
             }
             if ((v = need(c, c->root, "id", J_STR, "")) && !id_ok(v->str, NULL)) ERR(v, "", "world id \"%s\": lower-case words joined by '.', '-' or '_'", v->str);
             int_in(c, opt(c, c->root, "host_world", J_NUM, ""), "host_world", "", 0, 65535, &world);

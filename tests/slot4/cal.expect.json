@@ -1,0 +1,121 @@
+{
+ "aaa": {
+  "unresolved": "no club count for the league"
+ },
+ "bbb": {},
+ "ccc": {
+  "0": [
+   [
+    30,
+    65535,
+    "title:t",
+    null
+   ]
+  ]
+ },
+ "ita": {
+  "0": [
+   [
+    25,
+    30,
+    "stage:ap",
+    null
+   ],
+   [
+    30,
+    5,
+    "supercup:zz",
+    "entrant"
+   ],
+   [
+    30,
+    31,
+    "supercup:uefa",
+    "entrant"
+   ],
+   [
+    108,
+    124,
+    "supercup:ita",
+    "entrant"
+   ]
+  ],
+  "1": [
+   [
+    30,
+    65535,
+    "dplay",
+    null
+   ],
+   [
+    30,
+    65535,
+    "promotion:b_po",
+    null
+   ]
+  ],
+  "10": [
+   [
+    48,
+    50,
+    "cupd:First Round",
+    "alive"
+   ],
+   [
+    108,
+    65535,
+    "dplay",
+    null
+   ]
+  ],
+  "11": [
+   [
+    48,
+    50,
+    "cupd:First Round",
+    "alive"
+   ],
+   [
+    89,
+    95,
+    "cupd:Final 2-leg_x",
+    "alive"
+   ],
+   [
+    108,
+    65535,
+    "dplay",
+    null
+   ]
+  ],
+  "2": [
+   [
+    25,
+    30,
+    "stage:ap",
+    null
+   ],
+   [
+    30,
+    32,
+    "stage:ap2",
+    null
+   ],
+   [
+    250,
+    252,
+    "stage:cl",
+    null
+   ],
+   [
+    252,
+    254,
+    "stage:cl2",
+    null
+   ]
+  ],
+  "unresolved": [
+   "tt"
+  ]
+ }
+}

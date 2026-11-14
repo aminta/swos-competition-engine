@@ -1,0 +1,154 @@
+{
+ "ita": {
+  "first": 30,
+  "last": 12,
+  "divisions": [
+   {
+    "days": 38
+   },
+   {
+    "days": 1
+   },
+   {
+    "weeks": [
+     20,
+     22,
+     25,
+     25,
+     40,
+     250,
+     254
+    ]
+   },
+   {
+    "days": 30
+   },
+   {
+    "days": 30
+   },
+   {
+    "days": 30
+   },
+   {
+    "days": 30
+   },
+   {
+    "days": 30
+   },
+   {
+    "days": 30
+   },
+   {
+    "days": 30
+   },
+   {
+    "days": 34
+   },
+   {
+    "days": 34
+   }
+  ],
+  "season_end": [
+   {
+    "user": "dplay",
+    "divs": [
+     1,
+     10,
+     11
+    ]
+   },
+   {
+    "user": "promotion:b_po",
+    "divs": [
+     1,
+     99
+    ]
+   }
+  ],
+  "stages": [
+   {
+    "div": 2,
+    "week_index": 2,
+    "chain": [
+     {
+      "user": "stage:ap",
+      "days": 4,
+      "divs": [
+       2,
+       0
+      ]
+     },
+     {
+      "user": "stage:ap2",
+      "days": 1,
+      "divs": [
+       2
+      ]
+     }
+    ]
+   },
+   {
+    "div": 2,
+    "week_index": 5,
+    "chain": [
+     {
+      "user": "stage:cl",
+      "days": 1,
+      "divs": [
+       2
+      ]
+     },
+     {
+      "user": "stage:cl2",
+      "days": 1,
+      "divs": [
+       2
+      ]
+     }
+    ]
+   }
+  ],
+  "supercups": [
+   {
+    "user": "supercup:",
+    "date": 120,
+    "final": 124,
+    "early": false
+   },
+   {
+    "user": "supercup:uefa",
+    "date": 31,
+    "final": null,
+    "early": true
+   },
+   {
+    "user": "supercup:zz",
+    "date": 5,
+    "final": null,
+    "early": false
+   }
+  ],
+  "cupd": [
+   {
+    "user": "cupd:First Round",
+    "divs": [
+     10,
+     11
+    ],
+    "week1": 50,
+    "week2": null
+   },
+   {
+    "user": "cupd:Final 2-leg_x",
+    "divs": [
+     11
+    ],
+    "week1": 90,
+    "week2": 95
+   }
+  ],
+  "unresolved": [
+   "tt"
+  ]
+ }
+}
