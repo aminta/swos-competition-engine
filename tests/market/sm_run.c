@@ -440,52 +440,6 @@ static void fapick_test(const SmWorld *w0, SwcArena *a)
     fprintf(stderr, "sm_run: fapick test (the closing's free agent: a tie on q -> the lower index; a SM_F_NEW best -> the scan; kept and arena lists): ok\n");
 }
 
-/* SM_RUN_R2SCOPE_TEST=1 (MC 15/11, R2C condition 1): R2C counts a seller's SM_F_MOVED arrivals against its
-   sold_starters, so both must be the same window's. A summer window on the world (AGEING NO), all of it; then, outside
-   the window, a human-style move of an unlisted player from CPU club X to CPU club Y (Y gets a SM_F_MOVED arrival, X a
-   sold starter). The winter window's begin must clear every SM_F_MOVED and zero every sold_starters together: the
-   arrival from the summer no longer counts for Y, X's sale no longer counts against it. */
-static void r2scope_test(const SmWorld *w0, SwcArena *a)
-{
-    SmWorld A = *w0;
-    SmWin wn;
-    SmMoves mv;
-    uint32_t i, k, pi = 0xFFFFFFFFu, nmoved = 0;
-    int32_t X = -1, Y = -1;
-    int e;
-    memset(&wn, 0, sizeof wn);
-    A.pl = malloc(w0->cap * sizeof *w0->pl); A.cl = malloc(w0->nc * sizeof *w0->cl); A.lst = 0; A.lst_np = 0;
-    wn.order = malloc(2u * w0->nc); wn.cap = malloc(4u * w0->nkeys); wn.need = malloc(4u * SM_NEED_MAX);
-    mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
-    if (!A.pl || !A.cl || !wn.order || !wn.cap || !wn.need || !mv.m) die("memory");
-    memcpy(A.pl, w0->pl, w0->np * sizeof *w0->pl); memcpy(A.cl, w0->cl, w0->nc * sizeof *w0->cl);
-    A.human = A.human2 = 0;
-    A.ageing = SM_AGEING_NO;
-    check(sm_window_begin(&A, &wn, 0, 2u * A.season, a), "r2scope test: summer begin");
-    while ((e = sm_window_step(&A, &wn, 0, &mv, a)) == SM_MORE) mv.n = 0;
-    check(e, "r2scope test: the summer");
-    for (i = 0; i < A.nc && (X < 0 || Y < 0); i++) {
-        if (X < 0 && A.cl[i].n > SM_SQUAD_MIN + 2) X = (int32_t)i;
-        else if (Y < 0 && A.cl[i].n < SM_SQUAD_CAP - 2) Y = (int32_t)i;
-    }
-    if (X < 0 || Y < 0) die("r2scope test: no clubs");
-    for (k = 0; k < A.cl[X].n && pi == 0xFFFFFFFFu; k++)
-        if (!(A.pl[A.cl[X].players[k]].flags & (SM_F_LISTED | SM_F_MOVED))) pi = A.cl[X].players[k];
-    if (pi == 0xFFFFFFFFu) die("r2scope test: no unlisted player at X");
-    k = A.cl[X].sold_starters;
-    check(sm_note_move(&A, A.pl[pi].pid, Y, 0, X, 0), "r2scope test: the move");
-    if (!(A.pl[pi].flags & SM_F_MOVED) || A.pl[pi].club != Y || A.cl[X].sold_starters != k + 1u)
-        die("r2scope test: the move did not count (SM_F_MOVED / sold_starters)");
-    for (i = 0; i < A.np; i++) nmoved += (A.pl[i].flags & SM_F_MOVED) != 0;
-    check(sm_window_begin(&A, &wn, 1, 2u * A.season + 1u, a), "r2scope test: winter begin");
-    for (i = 0; i < A.np; i++) if (A.pl[i].flags & SM_F_MOVED) die("r2scope test: an SM_F_MOVED from the summer left");
-    for (i = 0; i < A.nc; i++) if (A.cl[i].sold_starters) die("r2scope test: a sold_starters from the summer left");
-    if (A.pl[pi].club != Y) die("r2scope test: the moved player left Y");
-    free(A.pl); free(A.cl); free(wn.order); free(wn.cap); free(wn.need); free(mv.m);
-    fprintf(stderr, "sm_run: r2scope test (%u summer arrivals with SM_F_MOVED, a sold starter at X: the winter's begin "
-            "clears both together): ok\n", nmoved);
-}
-
 /* the season end being run (C6: an 'E' event of the SMT2 file): its countries (bits), career season, native flag */
 static uint8_t e_cset[SM_MKT_NCO / 8];
 static uint32_t e_cs;
@@ -1409,7 +1363,6 @@ int main(int argc, char **argv)
     check(sm_init(&w, seed, (uint8_t)profile, start, &a), "sm_init");
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
     if (getenv("SM_RUN_FAPICK_TEST") && *getenv("SM_RUN_FAPICK_TEST") == '1') fapick_test(&w, &a);
-    if (getenv("SM_RUN_R2SCOPE_TEST") && *getenv("SM_RUN_R2SCOPE_TEST") == '1') r2scope_test(&w, &a);
     if (getenv("SM_RUN_NNEW_TEST") && *getenv("SM_RUN_NNEW_TEST") == '1') nnew_test(&w, &a);
     if (getenv("SM_RUN_AGEING_TEST") && *getenv("SM_RUN_AGEING_TEST") == '1') ageing_test(seed);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {

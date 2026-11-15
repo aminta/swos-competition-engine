@@ -194,15 +194,6 @@ snapshot without the table is the world as before. The sample's `rv-` run (`worl
 synthetic `revenue-sample.tsv`: AAA 9 of 10 clubs switched, BBB 7 of 8 not switched, CCC clamped at
 both ends) is exact; the smw test checks the table's placement and 6 bad tables.
 
-R2C (Davide "Ok r2", MC 15/11; `SM_R2_REPLACE`, off until the rebaseline): with AGEING NO a CPU club
-sells an unlisted player of role r and level q only while it has more arrivals of role r at least as
-good (its players with `SM_F_MOVED`, that role, q' >= q) than starters sold so far (`sold_starters`):
-it sells a regular only after signing one as good. AGEING YES: off (the sample's AGEING YES runs are
-byte-identical with it on). Both counts are the window's: `sm_window_begin` clears every `SM_F_MOVED`
-and zeroes every `sold_starters` in the same call, past its last failure point; a human's move counts
-as a CPU one. The r2scope test (`market r2scope test`) checks that a summer arrival and a summer sale
-no longer count once the winter window begins.
-
 The real world is not in the repo (it is the Mod's data). `make market-world` regenerates its
 goldens with the Mod's oracle and runs the same check (several minutes: the oracle is Python):
 
