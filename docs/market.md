@@ -203,17 +203,19 @@ SM_RUN_DUMP=19:DIR build/sm_run world.smw tables-realistic-s1.smt realistic 1 /d
 cp build/market-dos/BENCH.* DIR/ && sh tests/market/dos/run.sh DIR 26800
 ```
 
-World 2026-27, realistic, season 19 (np 65,094), DOSBox-X core normal, cputype 486,
-`cycles=fixed 26800` (the usual DOSBox equivalent of a 486DX2-66), exact:
+World 2026-27, realistic, season 19 (np 65,172), DOSBox-X core normal, cputype 486,
+`cycles=fixed 26800` (the usual DOSBox equivalent of a 486DX2-66), exact (measured 15/11 on
+eb5f77d, C6, `-Os`, STATE.BIN `SMB2`: the dump carries `w->ageing`; an `SMB1` dump left it 0 and
+ran the season end without ageing, so any figure from one is void):
 
 | step | moves | time |
 |---|---|---|
-| summer window | 10,853 | 24.2 s |
-| winter window | 3,060 | 4.4 s |
-| season end | 12,928 | 3.5 s |
+| summer window | 10,735 | 25.2 s |
+| winter window | 3,132 | 4.4 s |
+| season end | 13,134 | 4.2 s |
 
 DOSBox cycles count instructions, not a real 486's clocks, so these are estimates. The summer
-window is dominated by v3i's own work: 27,292 `find`s, 26,335 of them drawing Floyd's 160
+window is dominated by v3i's own work (counted 12/11): 27,292 `find`s, 26,335 of them drawing Floyd's 160
 candidates (4.2M draws) and checking up to 6.2M candidates.
 
 ### The window in slices
@@ -233,11 +235,14 @@ The same state, the same moves and hashes as the one call, on the i486 (2,113 bu
 
 | budget | slices | begin | slowest slice @26800 | @13400 | whole window @26800 |
 |---|---|---|---|---|---|
-| 1 | 2,114 | 1.27 s | 19 ms | 38 ms | 25.4 s |
-| 16 | 133 | 1.27 s | 0.22 s | 0.44 s | 24.2 s |
-| 32 | 67 | 1.27 s | 0.42 s | 0.84 s | 24.2 s |
-| **64** (`SM_WIN_BUDGET`) | 34 | 1.27 s | 0.82 s | 1.64 s | 24.2 s |
-| 128 | 17 | 1.27 s | 1.63 s | 3.26 s | 24.1 s |
+| 1 | 2,114 | 1.27 s | 41 ms | 83 ms | 26.5 s |
+| 16 | 133 | 1.27 s | 0.23 s | 0.45 s | 25.2 s |
+| 32 | 67 | 1.27 s | 0.44 s | 0.89 s | 25.2 s |
+| **64** (`SM_WIN_BUDGET`) | 34 | 1.27 s | 0.87 s | 1.74 s | 25.2 s |
+| 128 | 17 | 1.27 s | 1.70 s | 3.41 s | 25.2 s |
+
+The budget-1 slice (the host's idle slice, mercato-integration's <= 40 ms a frame at 13400) is
+83 ms at 13400 on 15/11: over that target (12/11's figure, 38 ms, was before C6).
 
 13400 cycles is a first guess at the MiSTer's ao486 (half the DX2-66); the real MiSTer is checked at
 integration.
@@ -262,12 +267,15 @@ All three on the i486, season 19, the same moves and hashes as the one call for 
 
 | step | one call @26800 / @13400 | begin @26800 / @13400 | default budget | slices | slowest slice @26800 / @13400 |
 |---|---|---|---|---|---|
-| summer window | 24.1 s / 48.3 s | 1.27 s / 2.54 s | 64 buyers | 34 | 0.82 s / 1.64 s |
-| winter window | 4.4 s / 8.7 s | 1.28 s / 2.56 s | 64 buyers | 20 | 0.23 s / 0.46 s |
-| season end | 3.6 s / 7.2 s | 0.03 s / 0.06 s | 16384 units (`SM_SE_BUDGET`) | 20 | 0.49 s / 0.98 s |
+| summer window | 25.2 s / 50.4 s | 1.27 s / 2.55 s | 64 buyers | 34 | 0.87 s / 1.74 s |
+| winter window | 4.4 s / 8.8 s | 1.28 s / 2.57 s | 64 buyers | 20 | 0.20 s / 0.40 s |
+| season end | 4.2 s / 8.5 s | 0.03 s / 0.06 s | 16384 units (`SM_SE_BUDGET`) | 199 | 0.29 s / 0.59 s |
 
-The season end's slowest single item (the lists rebuild or the medians) is 98 ms / 196 ms, so
-its slices can be made as small as the host likes. The windows' begin (the level caps, the transfer
+Since C6 every country is its own season-end group, and each group's medians are one item costed
+24 units for every club of the world (53k units, over the default budget): a step stops at least
+twice a country, hence 199 slices and the sliced season end at 4.8 s / 9.6 s against 4.2 s / 8.5 s
+in one call. The season end's slowest single item (at budget 256) is 180 ms / 362 ms (12/11:
+98 ms / 196 ms). The windows' begin (the level caps, the transfer
 lists, the buyers' draw) is one block of 1.3 s / 2.6 s.
 
 A host that has fewer game days than slices takes `budget = ceil((nbuy - next) / days_left)`
@@ -305,10 +313,10 @@ On the i486, World 2026-27 season 19, every division driven (30,444 matches, 134
 
 | | @26800 | @13400 |
 |---|---|---|
-| both legs + tables in one call each | 0.54 s | 1.08 s |
-| one leg's begin (the strengths) | 133 ms | 266 ms |
+| both legs + tables in one call each | 0.54 s | 1.09 s |
+| one leg's begin (the strengths) | 134 ms | 269 ms |
 | slowest step at `SM_LG_BUDGET` 4096 (8 steps a season) | 38 ms | 77 ms |
-| the tables | 15 ms | 30 ms |
+| the tables | 15 ms | 31 ms |
 
 A leg in one call is ~0.27 s / ~0.54 s, so the driver needs no place in the season end's slices: the
 host runs each leg on the first game day after its window (in steps of 4096 matches, or whole).
