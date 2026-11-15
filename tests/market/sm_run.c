@@ -632,6 +632,8 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
 /* SM_RUN_SE_BUDGET=N (default: SM_RUN_BUDGET): every season end in slices of N units (sm_season_end_begin /
    _step); SM_RUN_FULLTEST: the begin and the first step with one record short too */
 static uint32_t se_budget, se_slices;
+static int prof;                         /* SM_RUN_PROF=1: every window / season-end slice on stderr: where it began and
+                                            ended (buyers; phase/group/next), its moves and its host time */
 
 static void full_se(SmWorld *w, SmMoves *mv, SwcArena *a, int begin, const SmTable *t, uint32_t nt)
 {
@@ -670,7 +672,13 @@ static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, Swc
         if (full && first) full_se(w, mv, a, 0, t, nt);
         first = 0;
         se_slices++;
-        e = sm_season_end_step(w, &se, se_budget, mv, a);
+        {
+            uint32_t p0 = se.phase, g0 = se.grp, n0 = se.next, m0 = mv->n;
+            clock_t t0 = clock();
+            e = sm_season_end_step(w, &se, se_budget, mv, a);
+            if (prof) fprintf(stderr, "prof se %u: %u/%u/%u .. %u/%u/%u moves %u %.3f ms\n", e_cs, p0, g0, n0, se.phase, se.grp,
+                              se.next, mv->n - m0, (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC);
+        }
         if (e == SM_MORE && first_more) { first_more = 0; open_test(w, a); }
         if (e == SM_MORE && mkt_test) mkt_rt(w, a, mv, 0);
     } while (e == SM_MORE);
@@ -743,7 +751,13 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
             win_room = sm_room(w, what);
         }
         nslices++;
-        e = sm_window_step(w, &win, b, mv, a);
+        {
+            uint32_t n0 = win.next, m0 = mv->n;
+            clock_t t0 = clock();
+            e = sm_window_step(w, &win, b, mv, a);
+            if (prof) fprintf(stderr, "prof w%u buyers %u..%u/%u moves %u %.3f ms\n", wno, n0, win.next, win.nbuy,
+                              mv->n - m0, (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC);
+        }
         if (e != SM_MORE) { if (!e && w->open) die("window done, w->open set"); return e; }
         if (mkt_test) mkt_rt(w, a, mv, 0);
         if (win.next == 1 || win.next == win.nbuy) open_test(w, a);
@@ -1081,6 +1095,7 @@ int main(int argc, char **argv)
     if (!plain && !(w.lst = calloc(w.cap, sizeof *w.lst))) die("memory");
     if ((mkt_test || getenv("SM_RUN_MKT_OUT")) && !lg.row && (!(lg.row = calloc(4u * nc + 1, 2)) || !(lg.str = calloc(nc + 1u, 2)))) die("memory");
     w.ageing = !(getenv("SM_RUN_FROZEN") && *getenv("SM_RUN_FROZEN") == '1');   /* SI; SM_RUN_FROZEN=1: NO (--frozen) */
+    prof = getenv("SM_RUN_PROF") && *getenv("SM_RUN_PROF") == '1';
     if (getenv("SM_RUN_PIDMAP") && *getenv("SM_RUN_PIDMAP")) pidmap_test(&w, getenv("SM_RUN_PIDMAP"));
     {                                           /* the budget table's limits: refused before anything changes */
         SmWorld t = w;

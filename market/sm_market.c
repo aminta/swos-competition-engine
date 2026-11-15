@@ -1426,29 +1426,56 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             break;
         }
         if (s->phase == SE_AGE && s->next == w->nc) {      /* the native group's free agents, canonical order */
-            uint32_t *fa = swc_alloc(a, 4u * (w->np ? w->np : 1u)), nfa = 0, par = s->cs & 1u;
-            if (!fa) { e = SM_E_NOMEM; goto out; }
+            uint32_t *fa, nfa = 0, nsub, par = s->cs & 1u, quota;
+            if (budget && done && done + 1u > budget) { e = SM_MORE; goto out; }
+            if (!(fa = swc_alloc(a, 4u * (w->np ? w->np : 1u)))) { e = SM_E_NOMEM; goto out; }
             for (i = 0; i < w->np; i++)
                 if (w->pl[i].club == SM_FA && ((w->pl[i].flags & SM_F_AGED) ? 1u : 0u) != par) fa[nfa++] = i;
-            hsort(fa, nfa, cmp_fa, w);
-            for (k = 0; k < nfa; k++) {
+            quota = budget ? budget - done : nfa;    /* (the aged ones are out: the rest is the order's tail) */
+            nsub = nfa;
+            if (quota < nfa) {                   /* only the first `quota` of the order: born <= the cutoff year, sorted
+                                                    (the same prefix as the whole sort, without it at every slice) */
+                uint32_t bmin = 0xFFFFu, bmax = 0, cum = 0, cut, *cnt;
+                for (k = 0; k < nfa; k++) {
+                    uint32_t b = w->pl[fa[k]].born;
+                    if (b < bmin) bmin = b;
+                    if (b > bmax) bmax = b;
+                }
+                if (bmax - bmin < 256u && (cnt = swc_alloc(a, 4u * 256u))) {
+                    for (k = 0; k < 256u; k++) cnt[k] = 0;
+                    for (k = 0; k < nfa; k++) cnt[w->pl[fa[k]].born - bmin]++;
+                    for (cut = 0; cum + cnt[cut] < quota; cut++) cum += cnt[cut];
+                    for (k = nsub = 0; k < nfa; k++) if (w->pl[fa[k]].born - bmin <= cut) fa[nsub++] = fa[k];
+                }
+            }
+            hsort(fa, nsub, cmp_fa, w);
+            for (k = 0; k < nsub; k++) {
                 if (budget && done && done + 1u > budget) { e = SM_MORE; goto out; }
                 done++;
                 if ((e = age_one(w, s, fa[k], o))) goto out;
             }
+            if (nsub < nfa) { e = SM_MORE; goto out; }
             swc_reset(a, mark);
             s->next = w->nc + 1u;
             continue;
         }
         if (s->phase == SE_MEDIANS) {            /* the squad-value medians of the group's levels (cs + 1's ages) */
-            uint16_t *key = swc_alloc(a, 2u * w->nc);
-            int32_t *v = swc_alloc(a, 4u * w->nc);
-            uint32_t n = 0;
-            cost = SM_SE_W_MEDIANS * w->nc;
+            uint16_t *key, g = s->grp;
+            int32_t *v;
+            uint32_t n = 0, lo = w->nc, hi = 0;
+            for (i = 0; i < w->nc; i++)          /* (the group's clubs, inline: se_club in SE_MEDIANS) */
+                if (g != SM_SE_NATIVE ? w->cl[i].lcountry == g : w->cl[i].lcountry >= w->nco) {
+                    if (i < lo) lo = i;
+                    hi = i + 1u; n++;
+                }
+            cost = SM_SE_W_MEDIANS * (n ? n : 1u);
             if (budget && done && done + cost > budget) { e = SM_MORE; goto out; }
             done += cost;
+            key = swc_alloc(a, 2u * (n ? n : 1u));
+            v = swc_alloc(a, 4u * (n ? n : 1u));
             if (!key || !v) { e = SM_E_NOMEM; goto out; }
-            for (i = 0; i < w->nc; i++)
+            n = 0;
+            for (i = lo; i < hi; i++)
                 if (se_club(w, s, &w->cl[i])) { key[n] = w->cl[i].level; v[n++] = squad_value_s(w, &w->cl[i], s->cs + 1u); }
             if ((e = level_medians(w, key, v, n, s->smed, a, 0, 0))) goto out;
             for (i = 0; i < w->nkeys; i++) if (s->smed[i] <= 0) s->smed[i] = 1;
@@ -1458,12 +1485,26 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             stream_s(&s->rng[1], w, s->cs, "mkpl", s->grp);
             continue;
         }
+        if (s->phase == SE_CONTRACT && !w->ageing) { s->next = w->nc; continue; }   /* (no contract ends) */
+        if (s->phase != SE_AGE || s->grp != SM_SE_NATIVE) {   /* the group's next club, inline (se_club): a group no
+                                                                 longer pays a full trip a club of the world */
+            uint32_t x = s->next, g = s->grp;
+            if (g != SM_SE_NATIVE) while (x < w->nc && w->cl[x].lcountry != g) x++;
+            else while (x < w->nc && w->cl[x].lcountry < w->nco) x++;
+            if (x != s->next) { s->next = x; continue; }
+        }
         i = s->next;                             /* a club of phases 1, 2, 4 */
-        if (!se_club(w, s, &w->cl[i]) || (s->phase != SE_AGE && is_human(w, i)) || (s->phase == SE_CONTRACT && !w->ageing)) {
+        if (!se_club(w, s, &w->cl[i]) || (s->phase != SE_AGE && is_human(w, i))) {
             s->next++;
             continue;
         }
-        cost = s->phase == SE_AGE ? (w->cl[i].n ? w->cl[i].n : 1u) : SM_SE_W_CLUB;
+        if (s->phase == SE_AGE && s->grp == SM_SE_NATIVE && w->cl[i].lcountry < w->nco) {   /* (an ended country's
+                                                    club, again: only its movers not aged yet cost) */
+            uint32_t par = s->cs & 1u;
+            cost = 0;
+            for (j = 0; j < w->cl[i].n; j++) cost += ((w->pl[w->cl[i].players[j]].flags & SM_F_AGED) ? 1u : 0u) != par;
+            if (!cost) cost = 1;
+        } else cost = s->phase == SE_AGE ? (w->cl[i].n ? w->cl[i].n : 1u) : SM_SE_W_CLUB;
         if (budget && done && done + cost > budget) { e = SM_MORE; goto out; }
         done += cost;
         s->next++;

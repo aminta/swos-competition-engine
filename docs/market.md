@@ -212,7 +212,7 @@ ran the season end without ageing, so any figure from one is void):
 |---|---|---|
 | summer window | 10,735 | 25.2 s |
 | winter window | 3,132 | 4.4 s |
-| season end | 13,134 | 4.2 s |
+| season end | 13,134 | 3.4 s |
 
 DOSBox cycles count instructions, not a real 486's clocks, so these are estimates. The summer
 window is dominated by v3i's own work (counted 12/11): 27,292 `find`s, 26,335 of them drawing Floyd's 160
@@ -269,13 +269,15 @@ All three on the i486, season 19, the same moves and hashes as the one call for 
 |---|---|---|---|---|---|
 | summer window | 25.2 s / 50.4 s | 1.27 s / 2.55 s | 64 buyers | 34 | 0.87 s / 1.74 s |
 | winter window | 4.4 s / 8.8 s | 1.28 s / 2.57 s | 64 buyers | 20 | 0.20 s / 0.40 s |
-| season end | 4.2 s / 8.5 s | 0.03 s / 0.06 s | 16384 units (`SM_SE_BUDGET`) | 199 | 0.29 s / 0.59 s |
+| season end | 3.4 s / 6.7 s | 0.03 s / 0.06 s | 16384 units (`SM_SE_BUDGET`) | 22 | 0.55 s / 1.11 s |
 
-Since C6 every country is its own season-end group, and each group's medians are one item costed
-24 units for every club of the world (53k units, over the default budget): a step stops at least
-twice a country, hence 199 slices and the sliced season end at 4.8 s / 9.6 s against 4.2 s / 8.5 s
-in one call. The season end's slowest single item (at budget 256) is 180 ms / 362 ms (12/11:
-98 ms / 196 ms). The windows' begin (the level caps, the transfer
+Since C6 every country is its own season-end group. A group costs and scans only its own clubs
+(the medians: 24 units a club of the group; the skip to the group's next club is one tight loop;
+the native round's second visit of an ended country's club costs its movers not aged yet), and the
+free agents' canonical order is cut at the slice's quota by their birth year before the sort, so a
+slice never sorts the whole pool (15/11; before it: 199 slices, 4.2 s / 8.5 s). The season end's
+slowest single item (at budget 256) is 90 ms / 180 ms; sliced in 16384 units it takes 3.4 s /
+6.8 s. The windows' begin (the level caps, the transfer
 lists, the buyers' draw) is one block of 1.3 s / 2.6 s.
 
 A host that has fewer game days than slices takes `budget = ceil((nbuy - next) / days_left)`
