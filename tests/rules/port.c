@@ -441,6 +441,53 @@ static void windows(void)
     cases += 7;
 }
 
+/* MC 15/11 (Motore's world_fport_ld_win): rules 1 and 6 read live data (the league's matches, the slot-4 windows), so a
+   PLAYED fixture is never failed by them when that data changes after it; revalidation reports EVERY failing fixture
+   (sr_port_revalidate_all), never only the first that could mask the others; sr_port_check_queue is that check */
+static void revalidate_played(void)
+{
+    const sr_port_host E = { plays, sim, done, 0, wins, 0 };
+    sr_port P;
+    const sr_port_fixture y = fx(0x903, 18, 18, JUV, NAP, 1, SR_PORT_LV_ET_PENS, 0),
+                          x = fx(0x902, 24, 26, JUV, BOC, 2, SR_PORT_LV_AWAY_PENS, 0);
+    int32_t bad = -1, nb = -1;
+    uint32_t ids[4] = { 0, 0, 0, 0 };
+    nlg = 0; nwn = 0;
+    sr_port_init(&P, JUV, 0, 30, 1);
+    EQ(sr_port_add(&P, &E, &y), 0, "a one-leg tie at 18, before the Coppa D window 20-22");
+    EQ(sr_port_add(&P, &E, &x), 0, "a two-leg tie 24-26, after it");
+    P.state[0] = SR_PORT_PLAYED;
+    WJ[0][0] = 16;                                      /* (the window now known from 16: over the played tie) */
+    EQ(sr_port_revalidate_all(&P, &E, &bad, &nb, ids, 4), 0, "REVAL 0: a played tie under a new window");
+    EQ(nb, 0, "none failing");
+    EQ(sr_port_revalidate(&P, &E, &bad), 0, "the same through sr_port_revalidate");
+    nlg = 1; lg[0].team = NAP; lg[0].unit = 18;
+    EQ(sr_port_revalidate(&P, &E, &bad), 0, "REVAL 0: a league match moved onto the played tie's unit");
+    P.state[0] = SR_PORT_QUEUED;                        /* the control: the same tie not played yet */
+    EQ(sr_port_revalidate(&P, &E, &bad), SR_PORT_E_SLOT4_RESERVED, "control: queued, the window refuses it");
+    nlg = 2; lg[1].team = BOC; lg[1].unit = 26;         /* and Boca's league match on the other tie's leg 2 */
+    bad = -1;
+    EQ(sr_port_revalidate_all(&P, &E, &bad, &nb, ids, 4), SR_PORT_E_SLOT4_RESERVED, "two failing: the first's code");
+    EQ(bad, 0, "the first's index"); EQ(nb, 2, "both reported");
+    EQ(ids[0], 0x903, "the first's id"); EQ(ids[1], 0x902, "the second's id (rule 1)");
+    ids[1] = 0;
+    EQ(sr_port_revalidate_all(&P, &E, &bad, &nb, ids, 1), SR_PORT_E_SLOT4_RESERVED, "one id slot");
+    EQ(nb, 2, "the count still 2"); EQ(ids[1], 0, "past max_ids: untouched");
+    EQ(sr_port_revalidate(&P, &E, &bad), SR_PORT_E_SLOT4_RESERVED, "sr_port_revalidate: the first only");
+    EQ(sr_port_revalidate_all(&P, &E, &bad, 0, ids, 4), SR_PORT_E_ARGS, "no count: refused");
+    EQ(sr_port_revalidate_all(&P, &E, &bad, &nb, 0, 4), SR_PORT_E_ARGS, "ids room without ids: refused");
+    EQ(sr_port_check_queue(P.f, P.n, P.n, P.state, P.unit, P.s4first, &E, &bad), SR_PORT_E_SLOT4_RESERVED,
+       "check_queue = revalidate's check");
+    P.state[0] = SR_PORT_PLAYED;
+    EQ(sr_port_check_queue(P.f, P.n, P.n, P.state, P.unit, P.s4first, &E, &bad), SR_PORT_E_R1, "played: only Boca's");
+    EQ(bad, 1, "the second tie");
+    EQ(sr_port_check_queue(P.f, P.n, 0, P.state, 20, P.s4first, &E, &bad), SR_PORT_E_R2, "from 0: rule 2 for all");
+    EQ(sr_port_check_queue(P.f, P.n, P.n + 1, P.state, 0, P.s4first, &E, &bad), SR_PORT_E_ARGS, "from past n");
+    WJ[0][0] = 20;
+    nlg = nsim = ndone = 0;
+    cases += 4;
+}
+
 int main(void)
 {
     SUP = fx(0x101, 2, 2, INT, NAP, 1, SR_PORT_LV_PENS, 1);
@@ -450,7 +497,7 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change(); gaps(); windows();
+    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
            "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
