@@ -254,11 +254,18 @@ static void smw_fuzz(const unsigned char *b0, size_t n, uint32_t cap, uint32_t m
 static void smw_test(const unsigned char *b0, size_t n, uint32_t cap, uint64_t seed, int profile)
 {
     static const size_t chunks[4] = { 1, 7, 8192, 0 };
-    uint32_t msize = 64u << 20, h[2], h0[2] = { 0, 0 }, np = (uint32_t)(b0[8] | b0[9] << 8 | b0[10] << 16), k, bad = 0;
-    unsigned char *mem = malloc(msize + 15u), *al, *b = malloc(n + 1);
+    uint32_t np = (uint32_t)(b0[8] | b0[9] << 8 | b0[10] << 16), nc = (uint32_t)(b0[12] | b0[13] << 8 | b0[14] << 16),
+             nco = (uint32_t)(b0[16] | b0[17] << 8), ndv = (uint32_t)(b0[18] | b0[19] << 8), h[2], h0[2] = { 0, 0 }, k, bad = 0;
+    /* the main run's formula on the cap (no fixed 64 MB: blobhost's bump heap gives 192 MB and never frees - the
+       fuzz's reference copy took a second 64 MB, then sm_init's arena failed: "sm_run: memory" under the blob) */
+    uint32_t msize = cap * (uint32_t)sizeof(SmPlayer) + nc * (uint32_t)sizeof(SmClub) + nco * (uint32_t)sizeof(SmCountry)
+                   + ndv * (uint32_t)(sizeof(SmDiv) + sizeof(SmLevel)) + 5u * 16u;
+    unsigned char *mem, *al, *b = malloc(n + 1);
     SmWorld w;
     SwcArena a;
-    if (!mem || !b || !(a.base = malloc(a.size = 64u << 20))) die("memory");
+    if (cap < np || msize / sizeof(SmPlayer) < cap) die("smw test: the cap");   /* (no silent truncation) */
+    mem = malloc(msize + 15u);
+    if (!mem || !b || !(a.base = malloc(a.size = SM_ARENA_MAX))) die("memory");
     al = mem + ((16u - ((uintptr_t)mem & 15u)) & 15u);
     for (k = 0; k < 4; k++) {
         if (smw_parse(&w, b0, n, chunks[k] ? chunks[k] : n, cap, msize, al)) die("smw test: a good stream refused");

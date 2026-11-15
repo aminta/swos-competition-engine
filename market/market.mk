@@ -17,15 +17,16 @@ $(OUT)/market_i486/%.o: market/%.c $(MARKET_H) | $(OUT)
 market: $(OUT)/sm_run $(MARKET_I486)
 
 market-check: market $(OUT)/swc_i486.o
-	SM_RUN_FULLTEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market
-	@SM_RUN_PIDMAP=tests/market/sample/PIDMAP.W5:tests/market/sample/PIDMAP-v2.W5 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 2>&1 | grep '^sm_run: pidmap' | sed 's/^sm_run: /market /'
-	@SM_RUN_SMW_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
-	@SM_RUN_UNDO_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 2>&1 | grep '^sm_run: undo test' | sed 's/^sm_run: /market /'
-	SM_RUN_PLAIN=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-plain | tail -1 | sed 's/^market:/market (plain: no kept lists, no compaction):/'
-	SM_RUN_FULLTEST=1 SM_RUN_BUDGET=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b1 | tail -1 | sed 's/^market:/market (windows, season ends and league legs in slices of 1):/'
-	SM_RUN_BUDGET=7 SM_RUN_LG_BUDGET=50 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b7 | tail -1 | sed 's/^market:/market (slices of 7, league legs of 50 matches):/'
-	SM_RUN_PLAIN=1 SM_RUN_BUDGET=13 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-p13 | tail -1 | sed 's/^market:/market (plain, slices of 13):/'
-	SM_RUN_MKT_TEST=1 SM_RUN_MKT_EVERY=37 SM_RUN_BUDGET=7 SM_RUN_LG_BUDGET=50 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-mkt | tail -1 | sed 's/^market:/market (NAME.MKT: saved, read into a fresh world and played on, at every step and 1 slice in 37):/'
+	@sh tests/market/expect.sh --selftest
+	@SM_RUN_FULLTEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' '' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market
+	@SM_RUN_PIDMAP=tests/market/sample/PIDMAP.W5:tests/market/sample/PIDMAP-v2.W5 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: pidmap' 'market pidmap' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
+	@SM_RUN_SMW_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market smw stream' '' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
+	@SM_RUN_UNDO_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: undo test' 'market undo test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
+	@SM_RUN_PLAIN=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market (plain: no kept lists, no compaction):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-plain
+	@SM_RUN_FULLTEST=1 SM_RUN_BUDGET=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market (windows, season ends and league legs in slices of 1):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b1
+	@SM_RUN_BUDGET=7 SM_RUN_LG_BUDGET=50 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market (slices of 7, league legs of 50 matches):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b7
+	@SM_RUN_PLAIN=1 SM_RUN_BUDGET=13 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market (plain, slices of 13):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-p13
+	@SM_RUN_MKT_TEST=1 SM_RUN_MKT_EVERY=37 SM_RUN_BUDGET=7 SM_RUN_LG_BUDGET=50 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market (NAME.MKT: saved, read into a fresh world and played on, at every step and 1 slice in 37):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-mkt
 	@sh tests/market/arena.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-arena
 	@nm $(MARKET_I486) | awk '$$1 == "U" { print $$2 }' | sort -u > $(OUT)/market_u.txt
 	@nm $(MARKET_I486) $(OUT)/swc_i486.o | awk 'NF == 3 && $$2 ~ /[TDBRC]/ { print $$3 }' | sort -u > $(OUT)/market_d.txt
