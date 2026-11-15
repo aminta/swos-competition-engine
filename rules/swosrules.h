@@ -381,4 +381,62 @@ typedef struct {
  * the lowest level. 0; -1 a league past the limits above (nothing changed). */
 int32_t sr_pg_season(const sr_pg_league *pg, const int8_t *old_off, int8_t *new_off, const uint8_t *entering);
 
+
+/* ---- Groups redrawn by geography at every season end (sr_redraw.c: groups.redraw_geo, the Mod
+ * 4.2's Serie C 3 x 20 and Serie D 9 x 18, tools/s7geo.c s7rd_*; Mod 42-redrawc 5e94552) ---- */
+
+#define SR_RD_CLUBS  168            /* a level's clubs (s7geo.c S7RD_MAXN) */
+#define SR_RD_GROUPS 9              /* its groups (S7RD_MAXG) */
+#define SR_RD_SECOND 4              /* its second teams (S7RD_MAXSEC) */
+
+/* The caller's work area (no globals): sr_rd_rule uses the first part, sr_rd_level all of it. */
+typedef struct {
+    int32_t u[SR_RD_CLUBS + 1], v[SR_RD_CLUBS + 1], minv[SR_RD_CLUBS + 1];
+    int16_t p[SR_RD_CLUBS + 1], way[SR_RD_CLUBS + 1], fr[SR_RD_CLUBS];
+    int16_t d[SR_RD_CLUBS][SR_RD_GROUPS];
+    uint8_t used[SR_RD_CLUBS + 1], slot[SR_RD_CLUBS];
+    int16_t la[SR_RD_CLUBS], lo[SR_RD_CLUBS], pla[2 * SR_RD_CLUBS], plo[2 * SR_RD_CLUBS];
+    uint8_t sec[SR_RD_CLUBS];
+} sr_rd_work;
+
+/* A club's travel point: an island club travels from its mainland port (Sardinia: Civitavecchia
+ * 42.09 N 11.80 E; Sicily: the Messina strait 38.19 N 15.57 E); lat / lon in 0.01 degree. */
+void sr_rd_travel(int32_t *lat, int32_t *lon);
+
+/* The draw's seed (the Mod 4.2's s7swap.c run): the career club's team word and the season byte. */
+uint32_t sr_rd_seed(uint32_t word, uint32_t season);
+
+/* The anchors: per group g < ng, the integer mean (truncated) of the travel points of the n clubs
+ * whose grp[i] == g (grp[i] >= ng: none); a group with no club keeps 0, 0. */
+void sr_rd_centroid(int32_t n, const int16_t *lat, const int16_t *lon, const uint8_t *grp, int32_t ng, int32_t *alat, int32_t *alon);
+
+/* The rule. n clubs in the order that breaks ties (the Mod: registry ident ascending), their travel
+ * points; last[i] the group they played in last season at this level (0xFF none) -- the stability
+ * bonus --, prev[i] the group a second team may not get again, second[i] nonzero for a second team
+ * (U23 / Next Gen / Futuro). ng groups of cap[g] clubs (sum n), anchored at alat / alon. The
+ * second teams first: one per group, none in prev; the allowed arrangements (the groups'
+ * permutations, lexicographic) counted and seed % count picked. Then the rest: the minimum total
+ * cost isqrt(16 dlat^2 + 9 dlon^2) - 540 for a club's last group, over the groups' places.
+ * out[i] = club i's group. 0; -1 (inputs past the limits, caps not summing to n, more second teams
+ * than groups or no allowed arrangement): out untouched (the Mod keeps today's placement). */
+int32_t sr_rd_rule(int32_t n, const int16_t *lat, const int16_t *lon, const uint8_t *last, const uint8_t *prev, const uint8_t *second,
+                   int32_t ng, const uint8_t *cap, const int32_t *alat, const int32_t *alon, uint32_t seed, uint8_t *out, sr_rd_work *w);
+
+/* One level's redraw from town coordinates (s7geo.c s7rd_level): next season's n members (lat /
+ * lon of their towns, 0.01 degree, lat 0 = no town; last[i] as above, also their prev),
+ * last season's nl members (llat / llon / lgroup, leavers included: the anchors are their
+ * centroids), second[] counted only with use_second (the Mod: Serie C yes, Serie D no). */
+typedef struct {
+    int32_t        n, nl, groups, use_second;
+    const int16_t *lat, *lon;
+    const uint8_t *last, *second;
+    const int16_t *llat, *llon;
+    const uint8_t *lgroup, *size;
+    uint32_t       seed;
+} sr_rd_level_in;
+
+/* out[i] = club i's new group, *moved (if given) the clubs with a last group that changed group.
+ * 0; -1 the rule's refusal or a level past the limits; -2 a club with no town (nothing written). */
+int32_t sr_rd_level(const sr_rd_level_in *in, uint8_t *out, int32_t *moved, sr_rd_work *w);
+
 #endif

@@ -181,3 +181,38 @@ else
     diff "$OUT/d_mod.txt" "$OUT/d_ours.txt" | head -4 | cut -c1-200
     exit 1
 fi
+
+# The groups redrawn by geography (sr_rd_level = s7geo.c s7rd_rule / s7rd_centroid / s7rd_travel in
+# s7rd_level's order, the Mod 4.2's Serie C / D): random season chains (redraw_cases.h), every
+# club's new group, every refusal, the Mod's. Pinned to the Mod 42-redrawc 5e94552: s7geo.c and the
+# goldens (tests/rules/specs/redraw_golden.txt, made by redraw_corpus.py) by md5 -- another md5 is
+# a changed rule: re-run the corpus, re-pin. A Mod without s7rd_rule (before 4.2's redraw): skipped.
+RD_GEO=c4a96ab161819d39d81b3a9f237fda88
+RD_GOLD=024966ff326fa83a058513bf5c512125
+md5of() { if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | cut -d' ' -f1; else md5 -q "$1"; fi; }
+if [ ! -f "$MOD/tools/s7geo.c" ] || ! grep -q 's7rd_rule' "$MOD/tools/s7geo.c"; then
+    echo "SKIP: the redraw: this Mod checkout has no s7geo.c s7rd_rule (pinned: 42-redrawc 5e94552)"
+else
+    if [ "$(md5of "$MOD/tools/s7redraw_golden.json")" != "$RD_GOLD" ]; then
+        echo "FAIL: the redraw: the Mod's s7redraw_golden.json is not the pinned one ($RD_GOLD): python3 $T/redraw_corpus.py \$MOD > $T/specs/redraw_golden.txt, then re-pin"
+        exit 1
+    fi
+    $MC -I$T -DS7GEO_C="\"$MOD/tools/s7geo.c\"" -o "$OUT/rmod" $T/redraw_mod.c
+    $C -Irules -I$T -o "$OUT/rours" $T/redraw_ours.c rules/sr_redraw.c
+    $C -DSR_RD_STAY_TEST=0 -Irules -I$T -o "$OUT/rmut" $T/redraw_ours.c rules/sr_redraw.c
+    RN=$((N / 10))
+    "$OUT/rmod" "$RN" > "$OUT/r_mod.txt"
+    "$OUT/rours" "$RN" > "$OUT/r_ours.txt"
+    "$OUT/rmut" "$RN" > "$OUT/r_mut.txt"
+    pin="s7geo.c md5 the pinned one"
+    [ "$(md5of "$MOD/tools/s7geo.c")" = "$RD_GEO" ] || pin="s7geo.c md5 $(md5of "$MOD/tools/s7geo.c"), NOT the pinned $RD_GEO: the same groups still -- re-pin"
+    if ! cmp -s "$OUT/r_mod.txt" "$OUT/r_ours.txt"; then
+        echo "FAIL: the redraw: the first season end that differs (Mod, then the library; $pin):"
+        diff "$OUT/r_mod.txt" "$OUT/r_ours.txt" | head -4 | cut -c1-200
+        exit 1
+    elif cmp -s "$OUT/r_mod.txt" "$OUT/r_mut.txt"; then
+        echo "FAIL: the redraw: the mutant with no stability bonus gives the Mod's groups (the chains do not test it)"
+        exit 1
+    fi
+    echo "PASS: the redraw, $RN chains of 6 season ends: $(awk '$2 == 0' "$OUT/r_ours.txt" | wc -l | tr -d ' ') redraws ($(awk '$2 == 0 { m += $3 } END { print m }' "$OUT/r_ours.txt") clubs moved) and $(awk '$2 != 0' "$OUT/r_ours.txt" | wc -l | tr -d ' ') refusals, every one the Mod's; the no-bonus mutant caught ($pin)"
+fi

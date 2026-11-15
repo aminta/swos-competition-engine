@@ -124,6 +124,7 @@ World 2026-27. Field names follow the proposal's schema.
 | `table.size_unlimited` | no 24-club limit | Argentina LPF and MLS, 30 clubs | `longtable.py` |
 | `groups.parallel` | `"type": "groups", "level": 3, "allocation": "geographic"` | Serie C 3x20, Serie D 9 groups, El Salvador zones, Primera Nacional 2x18 | `pgroups.py` |
 | `groups.geographic_move` | promoted/relegated clubs join the group of their `area` | "promoted and relegated clubs join the group of their area" | `pgroups.py` + clubs `area` |
+| `groups.redraw_geo` | every season end each group redrawn by town: anchors = last season's centroids, minimum total distance (isqrt(16 dlat^2 + 9 dlon^2), islands from their port), -540 for a club's last group; second teams one per group, never last season's, the arrangement drawn by the seed | Serie C 3x20, Serie D 9x18 (4.2) | `s7geo.c` `s7rd_*` (library: `sr_rd_level`) |
 | `groups.conferences` | groups that only define the table, the calendar crosses them | MLS East/West | `split.py` (stage fixtures) |
 | `groups.cross_blocks` | `"cross": k`: clubs in k blocks play only the other blocks | Paranaense, Catarinense | `statespec.py` |
 | `points` | `{win, draw, loss}`; `points.shootout_win` for drawn matches decided on penalties | MLS 1997 (win 3, shoot-out win 1, loss 0), see §7 | `mls97.py` |

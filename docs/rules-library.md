@@ -69,6 +69,7 @@ career club played itself comes back through `sr_host`'s callbacks (all optional
 | `sr_b_teams` | `gplay.c` `sec_post` | the B-team rules alone (in levels, a level of groups counting as one; the Mod's division deltas are the same moves) |
 | `sr_spec_check`, `sr_league_check`, `sr_season_check` | -- | untrusted input, checked once: a spec written by hand, a damaged save (§3a) |
 | `sr_pg_season` | `gplay.c` `pg_season` (4.0.5; 4.0.6's `pg_a2` guard) | a league with parallel groups at the season end: each move one level, into a level of groups by the club's 1st / 2nd choice of group, a full group making room (schema/v1.md, "Parallel leagues by area") |
+| `sr_rd_level`, `sr_rd_rule`, `sr_rd_centroid`, `sr_rd_travel`, `sr_rd_seed` | `s7geo.c` `s7rd_level`, `s7rd_rule`, `s7rd_centroid`, `s7rd_travel`; `s7swap.c` `run`'s seed (4.2, 42-redrawc 5e94552) | a level of groups redrawn by geography at every season end (Serie C 3 x 20, Serie D 9 x 18): the anchors are last season's centroids, the minimum total distance with a bonus for a club's last group, the second teams first (one per group, never last season's, the arrangement drawn by the seed) |
 | `sr_knockouts` | `gplay.c` `gp_season` | every pack's knockouts, whole: each kind and entrant, group rounds, the drawn pot, the promedio; titles, continental places and stage titles in `st.gp.res` / `st.gp.sres`; the SEASON WINNERS page |
 
 ### 3a. Untrusted input (`rules/sr_check.c`)
@@ -122,6 +123,7 @@ says how to make that game's word from them.
 | 5 | The cups' clubs from the second season | `gplay.c` `cf_build` (`CF_SEED` 1) | Italy 2026-27's two cups over 20,000 random seasons (moves, last season's places, career clubs): both lists the Mod's |
 | 6 | The Coppa Italia Serie D's later seasons | `gplay.c` `cd_rank`, `cd_season`, `cd_make` | 20,000 random season ends of Italy 2026-27: every later season's first two rounds the Mod's |
 | 11 | The parallel groups | `gplay.c` `pg_season`, `pg_make_room` | each league with groups (Italy, Argentina, Australia, El Salvador: `specs/<code>.pg`, the Mod's `pgroups.table_bytes`), 2,000 random season ends each -- clubs entering from below on odd seasons, every fourth season all of one area --: every club in the Mod's group. `make test`: 4.0.6's `pg_a2` guard (built cases, under the sanitizers) |
+| 12 | Groups redrawn by geography | `s7geo.c` `s7rd_rule`, `s7rd_centroid`, `s7rd_travel` (4.2; pinned by md5 to 42-redrawc 5e94552, skipped with an older Mod) | 2,000 random chains of 6 season ends (Serie C's shape with second teams, Serie D's, random shapes; members leaving and arriving; island towns): every club's new group and every refusal the Mod's; the no-bonus mutant must differ. `make test`: the Mod's 27 oracle goldens (`specs/redraw_golden.txt`, numbers only, from `redraw_corpus.py`), the seed live, travel / centroid / refusals under the sanitizers |
 
 ### 4a. The Mod 4.0.5 (pull request 7)
 

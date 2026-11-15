@@ -53,7 +53,15 @@ $(OUT)/groups_guard: tests/rules/groups_guard.c $(RULES) rules/swosrules.h | $(O
 	$(CC) -std=c99 -O1 -g -Wall -Wextra -Wno-missing-field-initializers $(SANITIZE) -Irules -o $@ \
 	    tests/rules/groups_guard.c rules/sr_groups.c
 
-test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec_check $(OUT)/team_order $(OUT)/groups_guard
+# the redraw against the Mod's goldens (the oracle's groups, 27 cases), and its no-bonus mutant that must miss some
+$(OUT)/redraw_golden: tests/rules/redraw_golden.c rules/sr_redraw.c rules/swosrules.h | $(OUT)
+	$(CC) -std=c99 -O1 -g -Wall -Wextra -Wno-missing-field-initializers $(SANITIZE) -Irules -o $@ \
+	    tests/rules/redraw_golden.c rules/sr_redraw.c
+$(OUT)/redraw_mutant: tests/rules/redraw_golden.c rules/sr_redraw.c rules/swosrules.h | $(OUT)
+	$(CC) -std=c99 -O1 -DSR_RD_STAY_TEST=0 -Irules -o $@ tests/rules/redraw_golden.c rules/sr_redraw.c
+
+test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec_check $(OUT)/team_order $(OUT)/groups_guard \
+      $(OUT)/redraw_golden $(OUT)/redraw_mutant
 	$(OUT)/swcc compile packs/sample/world.json -o $(OUT)/sample.swc >/dev/null
 	$(OUT)/test_format $(OUT)/sample.swc
 	sh tests/run_specs.sh $(OUT)/swcc
@@ -67,6 +75,8 @@ test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/spec_check tests/rules/specs/*.spec
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/team_order
 	ASAN_OPTIONS=detect_leaks=0 $(OUT)/groups_guard
+	ASAN_OPTIONS=detect_leaks=0 $(OUT)/redraw_golden tests/rules/specs/redraw_golden.txt
+	$(OUT)/redraw_mutant tests/rules/specs/redraw_golden.txt mutant
 	@if grep -n '(const Swc[A-Za-z]* \*)\|(const uint16_t \*)\|(const uint32_t \*)' format/*.c; then echo "the reader reads the spec buffer through a cast (big-endian rule: BE accessors only)"; exit 1; fi
 	@echo "reader: no casts over the spec buffer (BE accessors only)"
 
