@@ -80,6 +80,10 @@ test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec
 	@if grep -n '(const Swc[A-Za-z]* \*)\|(const uint16_t \*)\|(const uint32_t \*)' format/*.c; then echo "the reader reads the spec buffer through a cast (big-endian rule: BE accessors only)"; exit 1; fi
 	@echo "reader: no casts over the spec buffer (BE accessors only)"
 
+# the redraw's mutants (sr_redraw.c SR_RD_*_TEST): each must be killed by the goldens or the dual chains (MOD= for the dual)
+redraw-mutants:
+	CC=$(CC) sh tests/rules/redraw_mutants.sh
+
 # the rules library against the Mod's own C (MOD=<a swos-9697-mod checkout>; skipped without)
 rules-check:
 	CC=$(CC) sh tests/rules/check.sh $(SEASONS)

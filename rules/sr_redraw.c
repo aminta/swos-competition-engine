@@ -14,8 +14,43 @@
  */
 #include "swosrules.h"
 
+/* Test switches (mutants: tests/rules/redraw_mutants.sh builds each and reports the test that kills it). The release
+ * values are the defaults; a build that sets one is not the rule. */
 #ifndef SR_RD_STAY_TEST
-#define SR_RD_STAY_TEST 540             /* (tests: the mutant with no stability bonus is built with 0) */
+#define SR_RD_STAY_TEST 540             /* the stability bonus (mutant: 0) */
+#endif
+#ifndef SR_RD_KLAT_TEST
+#define SR_RD_KLAT_TEST 16              /* (4 dlat)^2: the latitude's weight (mutant: 9) */
+#endif
+#ifndef SR_RD_KLON_TEST
+#define SR_RD_KLON_TEST 9               /* (3 dlon)^2: the longitude's weight (mutant: 16) */
+#endif
+#ifndef SR_RD_TIE_TEST
+#define SR_RD_TIE_TEST 0                /* 1: the Hungarian's ties taken last (<=) instead of first (<) */
+#endif
+#ifndef SR_RD_SEED_TEST
+#define SR_RD_SEED_TEST 0               /* 1: the arrangement seed % count + 1; 2: sr_rd_seed's ^ as + */
+#endif
+#ifndef SR_RD_ALT_TEST
+#define SR_RD_ALT_TEST 0                /* 1: no alternation (a second team may keep last season's group) */
+#endif
+#ifndef SR_RD_TRAVEL_TEST
+#define SR_RD_TRAVEL_TEST 0             /* 1: no travel (islands at their towns); 2: the boxes' edges exclusive */
+#endif
+#ifndef SR_RD_CENT_TEST
+#define SR_RD_CENT_TEST 0               /* 1: the centroid rounded to nearest instead of truncated */
+#endif
+#if SR_RD_TRAVEL_TEST == 2
+#define RD_GE(a, b) ((a) > (b))
+#define RD_LE(a, b) ((a) < (b))
+#else
+#define RD_GE(a, b) ((a) >= (b))
+#define RD_LE(a, b) ((a) <= (b))
+#endif
+#if SR_RD_TIE_TEST
+#define RD_LT(a, b) ((a) <= (b))
+#else
+#define RD_LT(a, b) ((a) < (b))
 #endif
 
 static int32_t rd_isqrt(uint32_t x)     /* floor(sqrt(x)) */
@@ -31,12 +66,19 @@ static int32_t rd_isqrt(uint32_t x)     /* floor(sqrt(x)) */
 
 void sr_rd_travel(int32_t *lat, int32_t *lon)
 {
-    if (*lat >= 3880 && *lat <= 4140 && *lon >= 800 && *lon <= 990) { *lat = 4209; *lon = 1180; return; }      /* Sardinia */
-    if (*lat >= 3650 && *lat <= 3840 && *lon >= 1230 && *lon <= 1570) { *lat = 3819; *lon = 1557; }           /* Sicily */
+#if SR_RD_TRAVEL_TEST == 1
+    (void)lat; (void)lon;
+    return;
+#endif
+    if (RD_GE(*lat, 3880) && RD_LE(*lat, 4140) && RD_GE(*lon, 800) && RD_LE(*lon, 990)) { *lat = 4209; *lon = 1180; return; }      /* Sardinia */
+    if (RD_GE(*lat, 3650) && RD_LE(*lat, 3840) && RD_GE(*lon, 1230) && RD_LE(*lon, 1570)) { *lat = 3819; *lon = 1557; }           /* Sicily */
 }
 
 uint32_t sr_rd_seed(uint32_t word, uint32_t season)
 {
+#if SR_RD_SEED_TEST == 2
+    return word * 2654435761u + season * 0x9E3779B9u;
+#endif
     return word * 2654435761u ^ season * 0x9E3779B9u;
 }
 
@@ -46,7 +88,11 @@ void sr_rd_centroid(int32_t n, const int16_t *lat, const int16_t *lon, const uin
     for (int32_t g = 0; g < ng && g < SR_RD_GROUPS; g++) { alat[g] = alon[g] = 0; c[g] = 0; }
     for (int32_t i = 0; i < n; i++)
         if (grp[i] < ng && grp[i] < SR_RD_GROUPS) { alat[grp[i]] += lat[i]; alon[grp[i]] += lon[i]; c[grp[i]]++; }
+#if SR_RD_CENT_TEST
+    for (int32_t g = 0; g < ng && g < SR_RD_GROUPS; g++) if (c[g]) { alat[g] = (alat[g] + c[g] / 2) / c[g]; alon[g] = (alon[g] + c[g] / 2) / c[g]; }
+#else
     for (int32_t g = 0; g < ng && g < SR_RD_GROUPS; g++) if (c[g]) { alat[g] /= c[g]; alon[g] /= c[g]; }
+#endif
 }
 
 /* the next permutation (lexicographic over 0..ng-1, length k) after a[]; 0 when a[] was the last */
@@ -73,6 +119,10 @@ static int32_t rd_nextperm(uint8_t *a, int32_t k, int32_t ng)
 
 static int32_t rd_allowed(const uint8_t *a, int32_t k, const uint8_t *sp)
 {
+#if SR_RD_ALT_TEST
+    (void)a; (void)k; (void)sp;
+    return 1;
+#endif
     for (int32_t i = 0; i < k; i++) if (sp[i] == a[i]) return 0;
     return 1;
 }
@@ -96,6 +146,9 @@ int32_t sr_rd_rule(int32_t n, const int16_t *lat, const int16_t *lon, const uint
         do cnt += (uint32_t)rd_allowed(a, k, sp); while (rd_nextperm(a, k, ng));
         if (!cnt) return -1;
         pick = seed % cnt;
+#if SR_RD_SEED_TEST == 1
+        pick = (pick + 1) % cnt;
+#endif
         for (int32_t i = 0; i < k; i++) a[i] = (uint8_t)i;
         for (;;) {
             if (rd_allowed(a, k, sp)) { if (!pick) break; pick--; }
@@ -116,7 +169,7 @@ int32_t sr_rd_rule(int32_t n, const int16_t *lat, const int16_t *lon, const uint
         int32_t i = w->fr[r];
         for (int32_t g = 0; g < ng; g++) {
             int32_t dla = lat[i] - alat[g], dlo = lon[i] - alon[g];
-            w->d[r][g] = (int16_t)rd_isqrt((uint32_t)(16 * dla * dla + 9 * dlo * dlo));
+            w->d[r][g] = (int16_t)rd_isqrt((uint32_t)(SR_RD_KLAT_TEST * dla * dla + SR_RD_KLON_TEST * dlo * dlo));
         }
     }
     /* Hungarian (1-based, column 0 the dummy) */
@@ -133,8 +186,8 @@ int32_t sr_rd_rule(int32_t n, const int16_t *lat, const int16_t *lon, const uint
                 if (w->used[j]) continue;
                 int32_t g = w->slot[j - 1];
                 int32_t cur = w->d[i0 - 1][g] - (last[ci] == g ? SR_RD_STAY_TEST : 0) - w->u[i0] - w->v[j];
-                if (cur < w->minv[j]) { w->minv[j] = cur; w->way[j] = (int16_t)j0; }
-                if (w->minv[j] < delta) { delta = w->minv[j]; j1 = j; }
+                if (RD_LT(cur, w->minv[j])) { w->minv[j] = cur; w->way[j] = (int16_t)j0; }
+                if (RD_LT(w->minv[j], delta)) { delta = w->minv[j]; j1 = j; }
             }
             for (int32_t j = 0; j <= m; j++) {
                 if (w->used[j]) { w->u[w->p[j]] += delta; w->v[j] -= delta; }
