@@ -56,8 +56,8 @@ static const Fld f_win[] = {
 static const Fld f_se[] = { F(0, 1, 3, SmSeasonEnd, phase), F(1, 1, 3, SmSeasonEnd, native), F(2, 2, 3, SmSeasonEnd, cs),
                             F(4, 2, 3, SmSeasonEnd, grp), F(6, 2, 3, SmSeasonEnd, pad), F(8, 4, 3, SmSeasonEnd, next),
                             F(12, 32, 3, SmSeasonEnd, rng), F(44, 32, 3, SmSeasonEnd, cset) };   /* (SM_SE_HEAD 76, C6) */
-static const Fld f_lg[] = { F(0, 1, 4, SmLeague, phase), F(1, 1, 4, SmLeague, leg), F(2, 1, 4, SmLeague, done),
-                            F(4, 2, 4, SmLeague, next) };
+static const Fld f_lg[] = { F(0, 1, 4, SmLeague, phase), F(1, 1, 4, SmLeague, leg), F(4, 2, 4, SmLeague, next),
+                            F(8, 32, 4, SmLeague, cset), F(40, 64, 4, SmLeague, done) };   /* (SM_LG_HEAD 104, C6) */
 #undef F
 
 /* dir 0: the records' fields -> b; 1: b -> the records (the +8 ones: compared, 1 = they differ) */
@@ -113,7 +113,7 @@ __attribute__((noinline)) static uint8_t *region(SmMkt *s, uint32_t *n)         
     case PH_WINO: p = (uint8_t *)s->win->order, *n = 2u * w->nc; break;
     case PH_WINC: p = (uint8_t *)s->win->cap, *n = 4u * w->nkeys; break;
     case PH_SEH:  p = s->b, *n = SM_SE_HEAD; break;
-    case PH_LGH:  p = s->b, *n = 8; break;
+    case PH_LGH:  p = s->b, *n = SM_LG_HEAD; break;
     case PH_SES:  p = (uint8_t *)s->se->smed, *n = 4u * w->nkeys; break;
     case PH_LGR:  p = (uint8_t *)s->lg->row, *n = 8u * w->nc; break;
     case PH_LGS:  p = (uint8_t *)s->lg->str, *n = 2u * w->nc; break;
@@ -180,7 +180,17 @@ __attribute__((noinline)) static int done(SmMkt *s)                             
                || s->se->next > (uint32_t)w->nc + 1u ? SM_E_ARG : SM_OK;
     case PH_LGH:
         pack(s->b, rec, f_lg, NF(f_lg), 1);
-        return b[0] > 1 || b[1] > 1 || b[2] > 3 || b[3] || b[6] || b[7] || s->lg->next > w->ndv ? SM_E_ARG : SM_OK;
+        if (b[0] > 1 || b[1] > 1 || b[2] || b[3] || b[6] || b[7] || s->lg->next > w->ndv) return SM_E_ARG;
+        {   /* (countries < nco only; a country's leg 1 only after its leg 0; an open leg has countries) */
+            uint32_t i, any = 0;
+            for (i = 0; i < SM_MKT_NCO; i++) {
+                uint32_t m = 1u << (i & 7u), x = (s->lg->cset[i >> 3] | s->lg->done[0][i >> 3] | s->lg->done[1][i >> 3]) & m;
+                if (x && i >= w->nco) return SM_E_ARG;
+                if ((s->lg->done[1][i >> 3] & m) && !(s->lg->done[0][i >> 3] & m)) return SM_E_ARG;
+                any |= s->lg->cset[i >> 3] & m;
+            }
+            return b[0] && !any ? SM_E_ARG : SM_OK;
+        }
     case PH_FNV:
         return rd(b) != s->fnv ? SM_E_ARG : SM_OK;
     default:

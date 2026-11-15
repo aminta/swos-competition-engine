@@ -535,29 +535,56 @@ static uint32_t lg_goals(SwcRng *r, uint32_t lam16, uint32_t p0)  /* SeasonI.goa
     return k;
 }
 
-int sm_league_begin(SmWorld *w, SmLeague *L, int leg)
+static int bit_(const uint8_t *b, uint32_t i) { return (b[i >> 3] >> (i & 7u)) & 1; }
+
+/* the countries of a leg / of the tables: cset (NULL: every country), checked against nco; SM_E_ARG if empty */
+static int lg_cset(const SmWorld *w, const uint8_t *cset, uint8_t *bits)
 {
+    uint32_t i, n = 0;
+    if (w->nco > SM_MKT_NCO) return SM_E_ARG;
+    for (i = 0; i < SM_MKT_NCO / 8; i++) bits[i] = 0;
+    for (i = 0; i < SM_MKT_NCO; i++) {
+        int in = cset ? bit_(cset, i) : i < w->nco;
+        if (!in) continue;
+        if (i >= w->nco) return SM_E_ARG;
+        bits[i >> 3] |= (uint8_t)(1u << (i & 7u));
+        n++;
+    }
+    return n ? SM_OK : SM_E_ARG;
+}
+
+int sm_league_begin(SmWorld *w, SmLeague *L, int leg, const uint8_t *cset)
+{
+    uint8_t bits[SM_MKT_NCO / 8];
     uint32_t i;
     if (!w || !L || !L->played || !L->row || !L->str || (leg != 0 && leg != 1)) return SM_E_ARG;
     if (w->open) return SM_E_OPEN;
-    if (L->phase || w->lg_open || (leg == 1 && L->done != 1u)) return SM_E_STATE;   /* (leg 1 once, after leg 0) */
-    if (leg == 0) { for (i = 0; i < 4u * w->nc; i++) L->row[i] = 0; L->done = 0; }
-    for (i = 0; i < w->nc; i++) {                /* the strengths: the squads as they are now */
+    if (L->phase || w->lg_open) return SM_E_STATE;
+    if (lg_cset(w, cset, bits)) return SM_E_ARG;
+    for (i = 0; i < w->nco; i++)                 /* (a country's leg 1 once, after its leg 0) */
+        if (bit_(bits, i) && leg == 1 && (!bit_(L->done[0], i) || bit_(L->done[1], i))) return SM_E_STATE;
+    for (i = 0; i < SM_MKT_NCO / 8; i++) {
+        if (leg == 0) { L->done[0][i] &= (uint8_t)~bits[i]; L->done[1][i] &= (uint8_t)~bits[i]; }
+        L->cset[i] = bits[i];
+    }
+    for (i = 0; i < w->nc; i++) {                /* its countries' clubs: the rows (leg 0), the strengths now */
         int32_t g = lg_gdiv(w, &w->cl[i]), x[11], k, s = 0;
+        if (w->cl[i].lcountry >= w->nco || !bit_(bits, w->cl[i].lcountry)) continue;
+        if (leg == 0) for (k = 0; k < 4; k++) L->row[4u * i + (uint32_t)k] = 0;
         L->str[i] = 0;
         if (g < 0 || g >= w->ndv || L->played[g]) continue;
         xi(w, &w->cl[i], x);
         for (k = 0; k < 11; k++) s += x[k];
         L->str[i] = (uint16_t)s;
     }
-    L->phase = 1; L->leg = (uint8_t)leg; L->pad = 0; L->next = 0; L->pad2 = 0;
+    L->phase = 1; L->leg = (uint8_t)leg; L->pad0 = 0; L->pad = 0; L->next = 0; L->pad2 = 0;
     w->lg_open = 1;
     return SM_OK;
 }
 
 int sm_league_step(SmWorld *w, SmLeague *L, uint32_t budget, SwcArena *a)
 {
-    uint32_t mark, ran = 0, g;
+    uint32_t mark, ran = 0, g, i;
     uint16_t *first, *ids;
     int e;
     if (!w || !L || !a || !L->played || !L->row || !L->str) return SM_E_ARG;
@@ -568,7 +595,7 @@ int sm_league_step(SmWorld *w, SmLeague *L, uint32_t budget, SwcArena *a)
         const uint16_t *c = ids + first[g];
         uint32_t n = (uint32_t)first[g + 1] - first[g], cost = n * (n - 1) / 2, i, j;
         SwcRng r;
-        if (L->played[g] || n < 2) continue;
+        if (L->played[g] || n < 2 || !bit_(L->cset, w->dv[g].country)) continue;
         if (budget && ran && ran + cost > budget) break;
         stream(&r, w, "lg", (uint32_t)L->leg << 16 | c[0]);
         for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) {
@@ -585,21 +612,28 @@ int sm_league_step(SmWorld *w, SmLeague *L, uint32_t budget, SwcArena *a)
         ran += cost;
     }
     L->next = (uint16_t)g;
-    if (g >= w->ndv) { L->phase = 0; L->done |= (uint8_t)(1u << L->leg); w->lg_open = 0; e = SM_OK; }
+    if (g >= w->ndv) {
+        for (i = 0; i < SM_MKT_NCO / 8; i++) L->done[L->leg][i] |= L->cset[i];
+        L->phase = 0; w->lg_open = 0; e = SM_OK;
+    }
     else e = SM_MORE;
 out:
     swc_reset(a, mark);
     return e;
 }
 
-int sm_league_tables(const SmWorld *w, const SmLeague *L, SmTable *t, uint16_t *rows, uint32_t *nt, SwcArena *a)
+int sm_league_tables(const SmWorld *w, const SmLeague *L, const uint8_t *cset, SmTable *t, uint16_t *rows,
+                     uint32_t *nt, SwcArena *a)
 {
+    uint8_t bits[SM_MKT_NCO / 8];
     uint32_t mark, g, k = 0, nr = 0;
     uint16_t *first, *ids;
     uint32_t *tie;
     int e;
-    if (!w || !L || !t || !rows || !nt || !a || !L->played || !L->row) return SM_E_ARG;
-    if (L->phase || L->done != 3u) return SM_E_STATE;
+    if (!w || !L || !t || !rows || !nt || !a || !L->played || !L->row || lg_cset(w, cset, bits)) return SM_E_ARG;
+    if (L->phase) return SM_E_STATE;
+    for (g = 0; g < w->nco; g++)                 /* (both legs of every country) */
+        if (bit_(bits, g) && (!bit_(L->done[0], g) || !bit_(L->done[1], g))) return SM_E_STATE;
     mark = a->used;
     if ((e = lg_index(w, a, &first, &ids))) goto out;
     if (!(tie = swc_alloc(a, 4u * (w->nc ? w->nc : 1u)))) { e = SM_E_NOMEM; goto out; }
@@ -607,7 +641,7 @@ int sm_league_tables(const SmWorld *w, const SmLeague *L, SmTable *t, uint16_t *
         uint16_t *c = ids + first[g];
         uint32_t n = (uint32_t)first[g + 1] - first[g], i, j;
         SwcRng r;
-        if (L->played[g] || n < 2) continue;
+        if (L->played[g] || n < 2 || !bit_(bits, w->dv[g].country)) continue;
         stream(&r, w, "lgt", c[0]);
         for (i = 0; i < n; i++) tie[c[i]] = swc_rng_next(&r);
         for (i = 1; i < n; i++) {                /* points, goal difference, goals for, the draw: descending; index */

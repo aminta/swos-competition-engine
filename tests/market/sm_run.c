@@ -453,7 +453,7 @@ static void open_test(SmWorld *w, SwcArena *a)
     e2 = sm_window_begin(w, &w2, 0, 1, a);
     e3 = sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, a);
     if (w->open == 2 && w->np) e4 = sm_note_move(w, w->pl[0].pid, SM_FA, 0, w->pl[0].club, 0);
-    if (league) { SmLeague l2 = lg; l2.phase = 0; if (sm_league_begin(w, &l2, 0) != SM_E_OPEN) e4 = -100; }
+    if (league) { SmLeague l2 = lg; l2.phase = 0; if (sm_league_begin(w, &l2, 0, 0) != SM_E_OPEN) e4 = -100; }
     sm_hash(w, &hp2, &hc2);
     if (e1 != SM_E_OPEN || e2 != SM_E_OPEN || e3 != SM_E_OPEN || e4 != SM_E_OPEN || d != 12345 || hp != hp2 ||
         hc != hc2 || w->np != np) {
@@ -812,9 +812,9 @@ done:
             memset(&L, 0, sizeof L);
             L.played = calloc(w->ndv ? w->ndv : 1, 1); L.row = calloc(4u * w->nc, 2); L.str = calloc(w->nc, 2);
             if (!t || !rows || !L.played || !L.row || !L.str) die("memory");
-            check(sm_league_begin(w, &L, 0), "sm_league_begin"); check(sm_league_step(w, &L, 0, a), "sm_league_step");
-            check(sm_league_begin(w, &L, 1), "sm_league_begin"); check(sm_league_step(w, &L, 0, a), "sm_league_step");
-            check(sm_league_tables(w, &L, t, rows, &nt, a), "sm_league_tables");
+            check(sm_league_begin(w, &L, 0, 0), "sm_league_begin"); check(sm_league_step(w, &L, 0, a), "sm_league_step");
+            check(sm_league_begin(w, &L, 1, 0), "sm_league_begin"); check(sm_league_step(w, &L, 0, a), "sm_league_step");
+            check(sm_league_tables(w, &L, 0, t, rows, &nt, a), "sm_league_tables");
             for (i = 0; i < nt; i++) { h = swc_fnv1a_more(h, t[i].rows, 6u * t[i].n); nm += (uint32_t)t[i].n * (t[i].n - 1u); }
             fprintf(expect, "league %u %08x %08x\n", nm, h, nt);
             free(t); free(rows); free((void *)L.played); free(L.row); free(L.str);
@@ -827,7 +827,7 @@ done:
 }
 
 /* SM_RUN_LEAGUE="C..." (country indices, or "none"): the league driver plays every division of the other countries
-   (sm_league_*: leg 0 after the summer window, leg 1 after the winter one), the file's tables give the host's (those
+   (sm_league_*: each H event a leg of its countries, each E event their tables: C6 per-country legs), the file's tables give the host's (those
    countries'); the merged tables (global division order) go to sm_season_end and to SM_RUN_TABLES_OUT (SMT2, for
    check.sh to compare with the file: the oracle's SeasonI). SM_RUN_LG_BUDGET=N (default: SM_RUN_BUDGET): the legs
    in slices of N matches;
@@ -839,10 +839,10 @@ static uint16_t *lg_rows;
 static double lg_ms;
 static FILE *lg_out;
 
-static void leg(SmWorld *w, int l, SwcArena *a)
+static void leg(SmWorld *w, int l, const uint8_t *cset, SwcArena *a)
 {
     clock_t t0 = clock();
-    int e = sm_league_begin(w, &lg, l);
+    int e = sm_league_begin(w, &lg, l, cset);
     check(e, "sm_league_begin");
     do {
         e = sm_league_step(w, &lg, lg_budget, a);
@@ -861,12 +861,13 @@ static void leg(SmWorld *w, int l, SwcArena *a)
     lg_ms += 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC;
 }
 
-static uint32_t lg_tables(SmWorld *w, const SmTable *ft, uint32_t fn, SwcArena *a)
-{   /* the driver's tables + the host's from the file, in global division order */
+static uint32_t lg_tables(SmWorld *w, const uint8_t *cset, const SmTable *ft, uint32_t fn, SwcArena *a)
+{   /* the driver's tables + the host's from the file, in global division order (the ending countries') */
     uint32_t nt = 0, i, g, k, na = 0;
-    check(sm_league_tables(w, &lg, lg_t, lg_rows, &nt, a), "sm_league_tables");
+    check(sm_league_tables(w, &lg, cset, lg_t, lg_rows, &nt, a), "sm_league_tables");
     for (g = 0; g < w->ndv; g++) {
         const SmDiv *d = &w->dv[g];
+        if (!((cset[d->country >> 3] >> (d->country & 7u)) & 1u)) continue;
         if (lg_played[g]) {
             for (i = 0; i < fn; i++) if (ft[i].country == d->country && ft[i].local == d->local) lg_all[na++] = ft[i];
         } else {
@@ -1138,13 +1139,9 @@ int main(int argc, char **argv)
             moves(fm, &mv); trace(ft, e->kind ? "winter" : "summer", s, mv.n, &w);
             if (mkt_test) mkt_rt(&w, &a, &mv, 1);
         } else if (e->type == 'H') {
-            if (league) {
-                if (e->nco != nco) die("SM_RUN_LEAGUE: the league driver with every country in one group only");
-                leg(&w, e->kind, &a);
-            }
+            if (league) leg(&w, e->kind, e->cset, &a);   /* (C6: the countries of this half) */
         } else {
-            if (league && e->kind) { snt = lg_tables(&w, st, snt, &a); st = lg_all; }
-            else if (league) die("SM_RUN_LEAGUE: a country end (the league driver runs the all-native plan only)");
+            if (league) { snt = lg_tables(&w, e->cset, st, snt, &a); st = lg_all; }
             if (lg_out) {                        /* (the event as read, its tables the merged ones) */
                 uint16_t x[3] = { (uint16_t)e->nco, 0, 0 };
                 uint8_t h2[2] = { 'E', (uint8_t)e->kind };

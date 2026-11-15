@@ -12,6 +12,7 @@
 # team: the old clubs become CPU), golden-hj-.
 # tables-st<S>-<tag>: a fresh market from season S (sm_init's season, ABI 5, SM_RUN_START=S), golden-st<S>-.
 # tables-c6-<tag>: the C6 world plan (plan-<tag>.txt: BBB ends in slot A, CCC in slot C), golden-c6-.
+# tables-lc6-<tag>: the same plan with the league driver (league-lc6-<tag>.txt): per-country legs, golden-lc6-.
 # SM_RUN_BUDGET (sm_run) applies to every run.
 # sh tests/market/check.sh SM_RUN SAMPLE_DIR OUT_DIR
 set -eu
@@ -40,6 +41,7 @@ for t in "$dir"/tables-*.smt; do
         fh2-*) g=fh2-; base=${tag#fh2-}; hum=$dir/humanf2-$base.tsv; frz=1 ;;
         st[0-9]*-*) g=${tag%%-*}-; start=${g#st}; start=${start%-}; base=${tag#$g} ;;
         c6-*) g=c6-; base=${tag#c6-} ;;
+        lc6-*) g=lc6-; base=${tag#lc6-}; lg=$(cat "$dir/league-lc6-$base.txt") ;;
     esac
     prof=${base%-s*}
     seed=${base##*-s}
@@ -79,5 +81,5 @@ for t in "$dir"/tables-*.smt; do
         echo "market $tag: $(wc -l < "$out/moves-$tag.tsv" | tr -d ' ') moves, $(wc -l < "$out/trace-$tag.tsv" | tr -d ' ') hashes${lg:+, tables}: exact ($(sed 's/^sm_run: //' "$out/log-$tag.txt" | paste -sd ';' - | sed 's/;/; /'))"
     fi
 done
-if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-, hb-: with its test humans' moves between the buyers (hb-: + the B team; hj-: + a job change); l-: the league driver; f-, fh2-: ageing off; st3-: from season 3; c6-: per-country season ends)"; fi
+if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-, hb-: with its test humans' moves between the buyers (hb-: + the B team; hj-: + a job change); l-: the league driver; f-, fh2-: ageing off; st3-: from season 3; c6-: per-country season ends; lc6-: + the league driver's per-country legs)"; fi
 exit $fail

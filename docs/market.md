@@ -35,8 +35,8 @@ results from the clubs' XI strengths; the host hands all the final tables to the
 | `sm_note_move(pid, to, price, from_seen, block)` | between two steps (or outside a window) | the host's own move (the human's); the human always wins over CPU moves not shown yet: see "The human's moves" in section 5 |
 | `sm_pidmap_open(m, buf, n)`, `sm_pidmap_loc(m, pid)`, `sm_pidmap_retired(m, pid)` | career load / team load | PIDMAP.W5, the player identity map (sm_pidmap.c; the Mod's tools/cpumarket/pidmap.py, mercato-pid.md): checks the header and the body's FNV-1a; pid -> where his record is (team file, ordinal, slot), or a retired pid's last 38-B record |
 | `sm_note_new(club, nat, born, role, q, &pid)` | between two steps (or outside a window) | a player the game made in a human club (a trialist signed, bteam's replacement in the B record): the next pid, no draw; see "The human's club" in section 5 |
-| `sm_league_begin(leg)` + `sm_league_step(budget)` | leg 0 after the summer window, leg 1 after the winter one | the league driver: every division the host does not play, a double round robin with Poisson goals; `budget` matches a step (whole divisions) |
-| `sm_league_tables` | after leg 1, before the season end | the driven divisions' final tables (points, goal difference, goals for, a draw), in global division order |
+| `sm_league_begin(leg, cset)` + `sm_league_step(budget)` | a country's leg 0 after its summer window, leg 1 after its winter one (C6: per country) | the league driver: every division the host does not play, a double round robin with Poisson goals; `budget` matches a step (whole divisions) |
+| `sm_league_tables(cset)` | after those countries' leg 1, before their season end | the driven divisions' final tables (points, goal difference, goals for, a draw), in global division order |
 | `sm_room` | before a call | the most new player records that call may make (the cap rule, section 3) |
 | `sm_compact` | between calls (after a season end) | drops the retired records, keeps the pid order, remaps the lists; `SM_E_OPEN` while a window or a season end is open |
 
@@ -279,11 +279,13 @@ The game plays only its own leagues (the career's country); every other league o
 a season too, because the season end reads every final table (places, brands, money, promotions).
 `sm_league_*` plays them, host-free, on its own substreams (oracle_i's `SeasonI`, bit for bit):
 
-- `SmLeague` (host-owned, saved: `SM_LG_SAVE(nc)` = 8 + 10·nc bytes, World 2026-27 22,268 B) holds
+- `SmLeague` (host-owned, saved: `SM_LG_SAVE(nc)` = 104 + 10·nc bytes, World 2026-27 22,364 B) holds
   per club the season's games, points, goal difference and goals for, and the XI sums at the leg's
-  begin; `played` (ndv bytes, the host's, not saved) marks the divisions the game plays itself.
-- `sm_league_begin(leg)`: leg 0 after the summer window (it clears the season), leg 1 after the
-  winter one (it needs leg 0). It records every driven club's XI sum: the leg's strengths, so the
+  begin; per country (C6) the legs played since its last leg 0 and the open leg's countries;
+  `played` (ndv bytes, the host's, not saved) marks the divisions the game plays itself.
+- `sm_league_begin(leg, cset)`: the countries of `cset` (NULL: all) play a leg at their own dates
+  (C6: each country's league season, oracle_i.run's H events): leg 0 (it clears those countries'
+  season), leg 1 (it needs each one's leg 0, and not its leg 1). It records every driven club's XI sum: the leg's strengths, so the
   human's moves during a leg change only the next one. `SM_E_OPEN` while a window or a season end
   is open; while a leg is open (`w->lg_open`) the season end's begin returns `SM_E_OPEN`.
 - `sm_league_step(budget)`: whole divisions, `budget` matches a step (one division at least; 0: all;
@@ -293,9 +295,11 @@ a season too, because the season end reads every final table (places, brands, mo
   the XI sums' difference in quarter points (±32 points, `sm_lg_*` tables in `sm_rules.c`), the
   probabilities in u32 fixed point (`p_k = (p_(k-1) / k) x lambda16 >> 16`: no 64-bit division),
   at most 24 goals.
-- `sm_league_tables`: the driven divisions' final tables in global division order (points, goal
-  difference, goals for, then one draw a club from `lgt`, then the index). The host adds its own and
-  calls the season end.
+- `sm_league_tables(cset)`: the driven divisions' final tables of the countries of `cset` (both legs
+  played by each), in global division order (points, goal difference, goals for, then one draw a club
+  from `lgt`, then the index). The host adds its own and calls the season end with the same `cset`.
+  A country's rows never depend on the other countries' legs (sample runs `lc6-`: the C6 plan with
+  the driver).
 
 On the i486, World 2026-27 season 19, every division driven (30,444 matches, 134 tables), exact:
 
@@ -313,7 +317,7 @@ The host contract for `played` (MC 12/11): it is not in the save, so on load the
 from the career with the same rule as when the season started: `played[g] = 1` exactly for the
 divisions the game plays itself this season (the career country's), 0 for every other. The sidecar
 stores the FNV-1a of the `played` bytes next to `SmLeague`; when a loaded `SmLeague` has a leg open
-or played (phase 1, or `done` != 0) and the recomputed `played` hashes differently, the host takes
+or played (phase 1, or any bit of `done`, per country since C6) and the recomputed `played` hashes differently, the host takes
 the fallback (the market off until the season end), never a mixed season.
 
 ### The human's moves

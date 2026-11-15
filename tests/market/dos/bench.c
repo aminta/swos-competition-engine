@@ -71,6 +71,7 @@ static SmWorld snap_w;
 static SmPlayer *snap_pl;
 static SmClub *snap_cl;
 static uint32_t *snap_lst;
+static uint8_t snap_c6[SM_MKT_NCO];               /* (C6: the countries' last ends change at the season end) */
 
 static void snap(const SmWorld *w)
 {
@@ -78,6 +79,7 @@ static void snap(const SmWorld *w)
     memcpy(snap_pl, w->pl, w->np * sizeof(SmPlayer));
     memcpy(snap_cl, w->cl, w->nc * sizeof(SmClub));
     if (w->lst && w->lst_np == w->np) memcpy(snap_lst, w->lst, w->np * 4u);
+    memcpy(snap_c6, w->c6, w->nco);
 }
 
 static void restore(SmWorld *w)
@@ -86,6 +88,7 @@ static void restore(SmWorld *w)
     memcpy(w->pl, snap_pl, w->np * sizeof(SmPlayer));
     memcpy(w->cl, snap_cl, w->nc * sizeof(SmClub));
     if (w->lst && w->lst_np == w->np) memcpy(w->lst, snap_lst, w->np * 4u);
+    memcpy(w->c6, snap_c6, w->nco);
 }
 
 static void sliced(const char *tag, SmWorld *w, int what, uint32_t b, uint32_t wno, const SmTable *t, uint32_t nt,
@@ -96,7 +99,7 @@ static void sliced(const char *tag, SmWorld *w, int what, uint32_t b, uint32_t w
     restore(w);
     mv->n = 0;
     t0 = ticks;
-    e = what == 2 ? sm_season_end_begin(w, se, t, nt, a) : sm_window_begin(w, win, what, wno, a);
+    e = what == 2 ? sm_season_end_begin(w, se, t, nt, 0, w->season, 1, a) : sm_window_begin(w, win, what, wno, a);
     tb = ticks - t0;
     while (!e) {
         t1 = ticks;
@@ -124,7 +127,7 @@ static void league(SmWorld *w, SmLeague *L, uint32_t b, SmTable *t, uint16_t *ro
     int e = 0, leg;
     for (leg = 0; leg < 2 && !e; leg++) {
         t1 = ticks;
-        e = sm_league_begin(w, L, leg);
+        e = sm_league_begin(w, L, leg, 0);
         t1 = ticks - t1;
         if (t1 > tb) tb = t1;
         while (!e) {
@@ -137,7 +140,7 @@ static void league(SmWorld *w, SmLeague *L, uint32_t b, SmTable *t, uint16_t *ro
         }
     }
     tt = ticks;
-    if (!e) e = sm_league_tables(w, L, t, rows, &nt, a);
+    if (!e) e = sm_league_tables(w, L, 0, t, rows, &nt, a);
     tt = ticks - tt;
     if (e) { fail("league", e); return; }
     for (i = 0; i < nt; i++) { h = swc_fnv1a_more(h, t[i].rows, 6u * t[i].n); nm += (uint32_t)t[i].n * (t[i].n - 1u); }
@@ -222,6 +225,8 @@ void bench_main(void)
     snap_lst = (uint32_t *)heap; heap += (w.cap * 4u + 15) & ~15u;
     se.smed = (int32_t *)heap; heap += (4u * w.nkeys + 15) & ~15u;
     lg.played = heap; heap += (w.ndv + 15u) & ~15u;           /* (zeroed: every division driven) */
+    w.c6 = heap; heap += (w.nco + 15u) & ~15u;               /* (C6, the all-native world sm_run dumped: every */
+    for (i = 0; i < w.nco; i++) w.c6[i] = (uint8_t)(s - 1u); /*  country ended season s - 1) */
     lg.row = (int16_t *)heap; heap += (8u * w.nc + 15) & ~15u;
     lg.str = (uint16_t *)heap; heap += (2u * w.nc + 15) & ~15u;
     lt = (SmTable *)heap; heap += (w.ndv * sizeof(SmTable) + 15) & ~15u;
@@ -239,7 +244,7 @@ void bench_main(void)
                 sliced(tag[what], &w, what, what == 2 ? SBUD[i] : WBUD[i], wno, t, nt, &win, &se, &mv, &a);
             restore(&w);                         /* (and the one call, last: the next step goes on from it) */
             mv.n = 0; t0 = ticks;
-            e = what == 2 ? sm_season_end(&w, t, nt, &mv, &a) : sm_window(&w, what, wno, &mv, &a);
+            e = what == 2 ? sm_season_end(&w, t, nt, 0, w.season, 1, &mv, &a) : sm_window(&w, what, wno, &mv, &a);
             step(tag[what], e, &w, &mv, t0);
             if (e) goto done;
         }
