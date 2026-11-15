@@ -61,15 +61,15 @@ int main(int argc, char **argv)
     static uint8_t out[SR_RD_CLUBS], out2[SR_RD_CLUBS];
     if (argc < 2) return 2;
     load(argv[1]);
-    CHECK(ngc == 27, "%d golden cases, 27 expected", ngc);
+    CHECK(ngc == 31, "%d golden cases, 31 expected (27 + 4 ties)", ngc);
     if (argc > 2 && !strcmp(argv[2], "mutant")) {           /* (SR_RD_STAY_TEST=0: the goldens must notice) */
         int diff = 0;
         for (int k = 0; k < ngc; k++) { run(k, gc[k].seed, out); diff += memcmp(out, gc[k].want, (size_t)gc[k].n) != 0; }
-        CHECK(diff, "the no-stability mutant passes every golden: the bonus is not tested");
+        CHECK(diff, "the no-stability mutant passes every golden");
         printf("PASS: the mutant with no stability bonus differs in %d of %d golden cases\n", diff, ngc);
         return 0;
     }
-    int nc = 0, nd = 0, real = -1;
+    int nc = 0, nd = 0, nt = 0, real = -1;
     for (int k = 0; k < ngc; k++) {
         int cnt[SR_RD_GROUPS] = {0};
         CHECK(run(k, gc[k].seed, out) == 0, "%s refused", gc[k].name);
@@ -80,7 +80,7 @@ int main(int argc, char **argv)
         for (int g = 0; g < gc[k].ng; g++) CHECK(cnt[g] == gc[k].size, "%s: group %d has %d", gc[k].name, g, cnt[g]);
         run(k, gc[k].seed, out2);
         CHECK(!memcmp(out, out2, (size_t)gc[k].n), "%s: not deterministic", gc[k].name);
-        if (gc[k].ng == 3) nc++; else nd++;
+        if (!strncmp(gc[k].name, "tie_", 4)) nt++; else if (gc[k].ng == 3) nc++; else nd++;
         if (!strcmp(gc[k].name, "real_C")) real = k;
     }
     /* the draw is live: another seed moves real_C's second teams */
@@ -138,7 +138,7 @@ int main(int argc, char **argv)
         CHECK(sr_rd_level(&in, out, NULL, &W) == -2, "a club with no town accepted");
         for (int i = 0; i < SR_RD_CLUBS; i++) CHECK(out[i] == 0xEE, "sr_rd_level's refusal wrote out[%d]", i);
     }
-    printf("PASS: the redraw, %d golden cases (C %d, D %d) every club the Mod's oracle's; the seed live (%d of 5 seeds move real_C), "
-           "travel / centroid / refusals\n", ngc, nc, nd, moved);
+    printf("PASS: the redraw, %d golden cases (C %d, D %d, ties %d) every club the Mod's oracle's; the seed live (%d of 5 seeds move real_C), "
+           "travel / centroid / refusals\n", ngc, nc, nd, nt, moved);
     return 0;
 }
