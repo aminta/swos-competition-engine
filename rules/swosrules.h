@@ -1112,6 +1112,11 @@ void    sr_port_init(sr_port *p, uint16_t career, uint16_t unit, uint16_t s4firs
  * broken rule's code, *bad = its fixture's index. */
 int32_t sr_port_check(const sr_port_fixture *f, int32_t n, uint16_t unit, uint16_t s4first,
                       const sr_port_host *h, int32_t *bad);
+/* The same rules over a queue: rule 2 (unit1 after `unit`) only for f[from ..), rules 1 and 6 (the league's matches,
+ * the slot-4 windows: live data that may change after a fixture is played) only where state[i] != SR_PORT_PLAYED
+ * (state NULL: every fixture live) -- the check sr_port_add / _revalidate / _load run, for a host's save code. */
+int32_t sr_port_check_queue(const sr_port_fixture *f, int32_t n, int32_t from, const uint8_t *state, uint16_t unit,
+                            uint16_t s4first, const sr_port_host *h, int32_t *bad);
 int32_t sr_port_add(sr_port *p, const sr_port_host *h, const sr_port_fixture *f);   /* 0; a rule's code */
 /* The calendar advance to unit: every queued fixture without the career club whose unit2 <= unit simulated (sim),
  * checked as a result and passed to done. The number played; SR_PORT_E_SIM / _RESULT / _WINNER. */
@@ -1127,8 +1132,14 @@ int32_t sr_port_poll(sr_port *p, const sr_port_host *h, uint16_t unit, uint16_t 
  * SR_PORT_E_SIM / _RESULT / _WINNER. */
 int32_t sr_port_missed(sr_port *p, const sr_port_host *h, uint16_t unit, uint16_t next_unit);
 /* After a load (which has no host, so no rule 1): the loaded queue against the league WITH the host, at the first
- * advance. 0; the broken rule's code, *bad = the fixture -- a refusal and a message then, never a double booking. */
+ * advance; rules 1 and 6 only for fixtures not played. 0; the first broken rule's code, *bad = the fixture -- a refusal
+ * and a message then, never a double booking. */
 int32_t sr_port_revalidate(const sr_port *p, const sr_port_host *h, int32_t *bad);
+/* The same, every failing fixture: *nbad of them, the first max_ids match ids into ids (in queue order); the first
+ * failure's code and *bad as sr_port_revalidate. A PLAYED fixture is never failed by rules 1 / 6 (window or data
+ * changes after it was played). */
+int32_t sr_port_revalidate_all(const sr_port *p, const sr_port_host *h, int32_t *bad, int32_t *nbad, uint32_t *ids,
+                               int32_t max_ids);
 /* The pending fixture's result: checked (match_id, legs, extra time / penalties only where the level allows,
  * the winner against the engine's own reading -- a mismatch refused, never overridden), stored, passed to done. */
 int32_t sr_port_result_in(sr_port *p, const sr_port_host *h, const sr_port_result *r);
