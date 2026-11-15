@@ -341,6 +341,70 @@ static void undo_test(const SmWorld *w0, SwcArena *a)
     fprintf(stderr, "sm_run: undo test (purchase + release of the same player, then the human's buy): ok\n");
 }
 
+/* SM_RUN_FAPICK_TEST=1 (MC 15/11, item 3a): the closing fills' free agent from the role lists is the whole scan's pick.
+   A summer window on the world, all its buyers, then club X loses its goalkeepers (to the free agents) and the
+   closing must fill them: case 0 two free goalkeepers tie on the best q (the lower index wins), case 1 the best is a
+   SM_F_NEW one (the human's new record, released: not in the lists -> the scan); each with the kept lists and with
+   the arena's. */
+static void fapick_test(const SmWorld *w0, SwcArena *a)
+{
+    int cs, kept;
+    for (cs = 0; cs < 2; cs++)
+        for (kept = 0; kept < 2; kept++) {
+            SmWorld A = *w0;
+            SmWin wn;
+            SmMoves mv;
+            uint32_t i, k, want = 0xFFFFFFFFu, qmax = 0, x[2], nx = 0, got = 0xFFFFFFFFu;
+            int32_t X = -1, Hc = -1;
+            int e;
+            memset(&wn, 0, sizeof wn);
+            A.pl = malloc(w0->cap * sizeof *w0->pl); A.cl = malloc(w0->nc * sizeof *w0->cl);
+            A.lst = kept ? malloc(w0->cap * 4u) : 0; A.lst_np = 0;
+            wn.order = malloc(2u * w0->nc); wn.cap = malloc(4u * w0->nkeys);
+            mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
+            if (!A.pl || !A.cl || (kept && !A.lst) || !wn.order || !wn.cap || !mv.m) die("memory");
+            memcpy(A.pl, w0->pl, w0->np * sizeof *w0->pl); memcpy(A.cl, w0->cl, w0->nc * sizeof *w0->cl);
+            A.human = A.human2 = 0;
+            check(sm_window_begin(&A, &wn, 0, 2u * A.season, a), "fapick test: begin");
+            if (wn.nbuy && sm_window_step(&A, &wn, wn.nbuy, &mv, a) != SM_MORE) die("fapick test: the buyers");
+            for (i = 0; i < A.nc && (X < 0 || Hc < 0); i++) {
+                if (A.cl[i].rc[SM_G] >= 1 && A.cl[i].n >= SM_SQUAD_MIN + 3 && X < 0) X = (int32_t)i;
+                else if (A.cl[i].n < SM_SQUAD_CAP - 2 && Hc < 0) Hc = (int32_t)i;
+            }
+            if (X < 0 || Hc < 0) die("fapick test: no clubs");
+            while (A.cl[X].rc[SM_G]) {           /* X's goalkeepers to the free agents */
+                for (k = 0; A.pl[A.cl[X].players[k]].role != SM_G; k++) {}
+                check(sm_note_move(&A, A.pl[A.cl[X].players[k]].pid, SM_FA, 0, X, 0), "fapick test: release");
+            }
+            for (i = 0; i < A.np; i++) if (A.pl[i].club == SM_FA && A.pl[i].role == SM_G && A.pl[i].q > qmax) qmax = A.pl[i].q;
+            if (qmax + 2u > SM_Q_MAX16) qmax = SM_Q_MAX16 - 2u;
+            if (cs == 0) {                       /* two free goalkeepers above every other, equal q */
+                for (i = 0; i < A.np && nx < 2; i++) if (A.pl[i].club == SM_FA && A.pl[i].role == SM_G) x[nx++] = i;
+                if (nx < 2) die("fapick test: two free goalkeepers");
+                A.pl[x[0]].q = A.pl[x[1]].q = (uint16_t)(qmax + 1u);
+                want = x[0];
+            } else {                             /* the human's new goalkeeper, released: the best */
+                uint32_t pid;
+                A.human = (uint16_t)(Hc + 1);
+                check(sm_note_new(&A, (uint32_t)Hc, 1, (uint16_t)(A.start_year + A.season - 25u), SM_G, (uint16_t)(qmax + 2u), &pid), "fapick test: new");
+                check(sm_note_move(&A, pid, SM_FA, 0, Hc, 0), "fapick test: new -> FA");
+                want = A.np - 1u;
+                if (!(A.pl[want].flags & SM_F_NEW)) die("fapick test: SM_F_NEW not set");
+            }
+            A.lst_np = 0;                        /* (q changed: the lists again) */
+            mv.n = 0;
+            if ((e = sm_window_step(&A, &wn, 0, &mv, a))) { fprintf(stderr, "sm_run: fapick test: the closing: %d\n", e); exit(1); }
+            for (i = 0; i < mv.n && got == 0xFFFFFFFFu; i++)
+                if (mv.m[i].kind == SM_K_FREE && mv.m[i].to == X) got = mv.m[i].pid;
+            if (got != A.pl[want].pid) {
+                fprintf(stderr, "sm_run: fapick test case %d (%s lists): pid %u signed, %u wanted\n", cs, kept ? "kept" : "arena", got, A.pl[want].pid);
+                exit(1);
+            }
+            free(A.pl); free(A.cl); free(A.lst); free(wn.order); free(wn.cap); free(mv.m);
+        }
+    fprintf(stderr, "sm_run: fapick test (the closing's free agent: a tie on q -> the lower index; a SM_F_NEW best -> the scan; kept and arena lists): ok\n");
+}
+
 /* the season end being run (C6: an 'E' event of the SMT2 file): its countries (bits), career season, native flag */
 static uint8_t e_cset[SM_MKT_NCO / 8];
 static uint32_t e_cs;
@@ -1113,6 +1177,7 @@ int main(int argc, char **argv)
     w.c6 = c6buf;                               /* (C6: per league country its last season end) */
     check(sm_init(&w, seed, (uint8_t)profile, start, &a), "sm_init");
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
+    if (getenv("SM_RUN_FAPICK_TEST") && *getenv("SM_RUN_FAPICK_TEST") == '1') fapick_test(&w, &a);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {
         const char *q = getenv("SM_RUN_LEAGUE");
         league = 1;

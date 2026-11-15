@@ -386,13 +386,25 @@ static int release(SmWorld *w, SmClub *c, SmMoves *o)
     return SM_E_STATE;                           /* (nobody above a role minimum: the oracle would loop) */
 }
 
-static int sign_fa_or_fill(SmWorld *w, SmClub *c, int role, int why, SmMoves *o)
+/* the closing fills' free agents: the step's role lists (every player but the retired and SM_F_NEW, by (-q, id)), so
+   the first free agent of lst[role] is the scan's pick - the best q, then the lowest index; while a SM_F_NEW free
+   agent exists (the host's records: not in the lists) the whole scan. newfa: -1 not known yet, 0 none, 1 some. */
+typedef struct { const uint32_t *lst[SM_ROLES]; uint32_t nl[SM_ROLES]; int newfa; } FaPick;
+
+static int sign_fa_or_fill(SmWorld *w, SmClub *c, int role, int why, SmMoves *o, FaPick *fp)
 {
     uint32_t i, best = 0xFFFFFFFFu;
-    for (i = 0; i < w->np; i++) {
-        const SmPlayer *p = &w->pl[i];
-        if (p->club == SM_FA && p->role == role && (best == 0xFFFFFFFFu || p->q > w->pl[best].q)) best = i;
-    }
+    if (fp->newfa < 0)
+        for (fp->newfa = 0, i = 0; i < w->np; i++)
+            if ((w->pl[i].flags & SM_F_NEW) && w->pl[i].club == SM_FA) { fp->newfa = 1; break; }
+    if (!fp->newfa) {
+        const uint32_t *l = fp->lst[role];
+        for (i = 0; i < fp->nl[role]; i++) if (w->pl[l[i]].club == SM_FA) { best = l[i]; break; }
+    } else
+        for (i = 0; i < w->np; i++) {
+            const SmPlayer *p = &w->pl[i];
+            if (p->club == SM_FA && p->role == role && (best == 0xFFFFFFFFu || p->q > w->pl[best].q)) best = i;
+        }
     if (best != 0xFFFFFFFFu) {
         if (c->n >= SM_SQUAD_CAP) return SM_E_STATE;
         w->pl[best].club = (int16_t)(c - w->cl);
@@ -402,23 +414,26 @@ static int sign_fa_or_fill(SmWorld *w, SmClub *c, int role, int why, SmMoves *o)
     return make_player(w, c, 0, role, why, o, 0, w->season);
 }
 
-static int fix_squads(SmWorld *w, SmMoves *o, uint32_t *fills)
+static int fix_squads(SmWorld *w, SmMoves *o, uint32_t *fills, FaPick *fp)
 {
     uint32_t i;
     int r, e;
     for (i = 0; i < w->nc; i++) {
         SmClub *c = &w->cl[i];
         if (is_human(w, i)) continue;
-        while (c->n > SM_SQUAD_MAX) if ((e = release(w, c, o))) return e;
+        while (c->n > SM_SQUAD_MAX) {            /* (a released SM_F_NEW player: the check again) */
+            if ((e = release(w, c, o))) return e;
+            fp->newfa = -1;
+        }
         for (r = 0; r < SM_ROLES; r++)
-            while (c->rc[r] < ROLE_MIN[r]) { if ((e = sign_fa_or_fill(w, c, r, SM_R_ROLE_MIN, o))) return e; (*fills)++; }
+            while (c->rc[r] < ROLE_MIN[r]) { if ((e = sign_fa_or_fill(w, c, r, SM_R_ROLE_MIN, o, fp))) return e; (*fills)++; }
         while (c->n < SM_SQUAD_MIN) {
             int k, bt = 1000, br = 0;
             for (k = 0; k < SM_ROLES; k++) {
                 int t = c->rc[k] - (int)ROLE_TARGET[k];
                 if (t < bt) { bt = t; br = k; }
             }
-            if ((e = sign_fa_or_fill(w, c, br, SM_R_SQUAD_MIN, o))) return e;
+            if ((e = sign_fa_or_fill(w, c, br, SM_R_SQUAD_MIN, o, fp))) return e;
             (*fills)++;
         }
     }
@@ -971,7 +986,12 @@ int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *
     }
     if (s->next < s->nbuy || (budget && done >= budget)) { e = SM_MORE; goto out; }   /* (the fills: one unit) */
     np0 = w->np;
-    e = fix_squads(w, o, &fills);
+    {
+        FaPick fp;
+        for (r = 0; r < SM_ROLES; r++) { fp.lst[r] = lst[r]; fp.nl[r] = nl[r]; }
+        fp.newfa = -1;
+        e = fix_squads(w, o, &fills, &fp);
+    }
     if (!e && w->lst) e = lists_add(w, np0, a);  /* (the window's fillers: the next window's lists) */
     if (!e) {
         uint32_t i, nnew = 0;
