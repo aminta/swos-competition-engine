@@ -2,7 +2,16 @@
    Freestanding: no library calls, no 64-bit division, no floats. */
 #include "swc_format.h"
 
-static void zero(uint8_t *p, uint32_t n) { while (n--) *p++ = 0; }
+/* the arena's zeroing, 4 bytes a store once aligned (15/11: the market's big season-end / window allocations were
+   ~4 instructions a byte on the 486); the same bytes as a byte loop */
+typedef uint32_t __attribute__((may_alias)) swc_u32a;
+static void zero(uint8_t *p, uint32_t n)
+{
+    swc_u32a *q;
+    while (n && ((uintptr_t)p & 3u)) { *p++ = 0; n--; }
+    for (q = (swc_u32a *)p; n >= 4; n -= 4) *q++ = 0;
+    for (p = (uint8_t *)q; n; n--) *p++ = 0;
+}
 
 uint32_t swc_version(void) { return SWC_VERSION; }
 

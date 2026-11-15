@@ -108,7 +108,7 @@ static void dump(const SmWorld *w, const char *dir, uint32_t s, const SmTable *t
     uint32_t i, r;
     snprintf(fn, sizeof fn, "%s/STATE.BIN", dir);
     if (!(f = fopen(fn, "wb"))) die(fn);
-    put(f, "SMB2", 4);                     /* (SMB2: + ageing, 15/11) */
+    put(f, "SMB3", 4);                     /* (SMB2: + ageing, 15/11; SMB3: ageing tri-state, ABI 7) */
     put32(f, sizeof(SmPlayer)); put32(f, sizeof(SmClub)); put32(f, sizeof(SmCountry)); put32(f, sizeof(SmLevel));
     put32(f, sizeof(SmDiv));
     put32(f, w->np); put32(f, w->nc); put32(f, w->nco); put32(f, w->nlv); put32(f, w->ndv); put32(f, w->nkeys);
@@ -277,7 +277,7 @@ static void smw_test(const unsigned char *b0, size_t n, uint32_t cap, uint64_t s
     for (k = 0; k < 4; k++) {
         if (smw_parse(&w, b0, n, chunks[k] ? chunks[k] : n, cap, msize, al)) die("smw test: a good stream refused");
         w.next_pid = w.np;
-        w.ageing = 1;
+        w.ageing = SM_AGEING_SI;
         if (swc_init(&a, a.base, a.size) || sm_init(&w, seed, (uint8_t)profile, 1, &a)) die("smw test: sm_init");
         sm_hash(&w, &h[0], &h[1]);
         if (!k) h0[0] = h[0], h0[1] = h[1];
@@ -360,13 +360,13 @@ static void fapick_test(const SmWorld *w0, SwcArena *a)
             memset(&wn, 0, sizeof wn);
             A.pl = malloc(w0->cap * sizeof *w0->pl); A.cl = malloc(w0->nc * sizeof *w0->cl);
             A.lst = kept ? malloc(w0->cap * 4u) : 0; A.lst_np = 0;
-            wn.order = malloc(2u * w0->nc); wn.cap = malloc(4u * w0->nkeys);
+            wn.order = malloc(2u * w0->nc); wn.cap = malloc(4u * w0->nkeys); wn.need = malloc(4u * SM_NEED_MAX);
             mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
-            if (!A.pl || !A.cl || (kept && !A.lst) || !wn.order || !wn.cap || !mv.m) die("memory");
+            if (!A.pl || !A.cl || (kept && !A.lst) || !wn.order || !wn.cap || !wn.need || !mv.m) die("memory");
             memcpy(A.pl, w0->pl, w0->np * sizeof *w0->pl); memcpy(A.cl, w0->cl, w0->nc * sizeof *w0->cl);
             A.human = A.human2 = 0;
             check(sm_window_begin(&A, &wn, 0, 2u * A.season, a), "fapick test: begin");
-            if (wn.nbuy && sm_window_step(&A, &wn, wn.nbuy, &mv, a) != SM_MORE) die("fapick test: the buyers");
+            while (wn.next < wn.nbuy) if (sm_window_step(&A, &wn, 1, &mv, a) != SM_MORE) die("fapick test: the buyers");
             for (i = 0; i < A.nc && (X < 0 || Hc < 0); i++) {
                 if (A.cl[i].rc[SM_G] >= 1 && A.cl[i].n >= SM_SQUAD_MIN + 3 && X < 0) X = (int32_t)i;
                 else if (A.cl[i].n < SM_SQUAD_CAP - 2 && Hc < 0) Hc = (int32_t)i;
@@ -400,7 +400,7 @@ static void fapick_test(const SmWorld *w0, SwcArena *a)
                 fprintf(stderr, "sm_run: fapick test case %d (%s lists): pid %u signed, %u wanted\n", cs, kept ? "kept" : "arena", got, A.pl[want].pid);
                 exit(1);
             }
-            free(A.pl); free(A.cl); free(A.lst); free(wn.order); free(wn.cap); free(mv.m);
+            free(A.pl); free(A.cl); free(A.lst); free(wn.order); free(wn.cap); free(wn.need); free(mv.m);
         }
     fprintf(stderr, "sm_run: fapick test (the closing's free agent: a tie on q -> the lower index; a SM_F_NEW best -> the scan; kept and arena lists): ok\n");
 }
@@ -476,6 +476,19 @@ typedef struct { uint32_t wno, at, pid; int32_t to, price, from_seen; int has_fr
                  uint32_t isnew, club, nat, born, role, q; } Human;   /* isnew: a "new" line (sm_note_new, pid = the id
                                                                          it must return) */
 static Human *hum;
+
+/* SM_CHECKS (host builds, market.mk): the engine's own consistency checks report here (MC 15/11: nnew) */
+static int check_expect;                         /* SM_RUN_NNEW_TEST: the corrupt-nnew case expects the report */
+void sm_check_failed(const char *what, uint32_t got, uint32_t want)
+{
+    if (check_expect) {
+        fprintf(stderr, "sm_run: nnew test (SmWorld.nnew: 2 kept through NAME.MKT save / load, the closing clean; a "
+                "corrupt header nnew 0 caught by SM_CHECKS: %u SM_F_NEW, nnew %u): ok\n", got, want);
+        exit(0);
+    }
+    fprintf(stderr, "sm_run: SM_CHECKS %s: %u, wanted %u\n", what, got, want);
+    exit(4);
+}
 static uint32_t nhum, ihum, budget, nslices, nhuman, nnew, nfullnew;
 static uint32_t job_s, job_c;                  /* "job S C": the human takes club C at season S's start (B team none) */   /* nnew: sm_note_new's records (not in sm_room) */
 static SmWin win;
@@ -516,7 +529,8 @@ static void open_test(SmWorld *w, SwcArena *a)
     e1 = sm_compact(w, &d);
     e2 = sm_window_begin(w, &w2, 0, 1, a);
     e3 = sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, a);
-    if (w->open == 2 && w->np) e4 = sm_note_move(w, w->pl[0].pid, SM_FA, 0, w->pl[0].club, 0);
+    if ((w->open == 2 || w->open == 3) && w->np) e4 = sm_note_move(w, w->pl[0].pid, SM_FA, 0, w->pl[0].club, 0);
+    if (w->open == 3 && w->human && sm_note_new(w, w->human - 1u, 1, 1970, 0, 100, 0) != SM_E_OPEN) e4 = -101;
     if (league) { SmLeague l2 = lg; l2.phase = 0; if (sm_league_begin(w, &l2, 0, 0) != SM_E_OPEN) e4 = -100; }
     sm_hash(w, &hp2, &hc2);
     if (e1 != SM_E_OPEN || e2 != SM_E_OPEN || e3 != SM_E_OPEN || e4 != SM_E_OPEN || d != 12345 || hp != hp2 ||
@@ -557,7 +571,7 @@ typedef struct { SmWorld w; SwcArena a; SmWin win; SmSeasonEnd se; SmLeague lg; 
 
 static void mw_free(MWorld *x)
 {
-    free(x->mem); free(x->a.base); free(x->win.order); free(x->win.cap); free(x->se.smed); free(x->lg.row);
+    free(x->mem); free(x->a.base); free(x->win.order); free(x->win.cap); free(x->win.need); free(x->se.smed); free(x->lg.row);
     free(x->lg.str); free(x->mv.m);
     memset(x, 0, sizeof *x);
 }
@@ -575,10 +589,12 @@ static int mkt_read(MWorld *x, const unsigned char *b, size_t n, size_t chunk, u
     if (sm_smw_begin(&sw, &x->w, al, (uint32_t)smw_msize, smw_cap) || sm_smw_feed(&sw, smw_buf, (uint32_t)smw_len)
         || sm_smw_end(&sw, 0)) die("mkt test: the snapshot");
     if (swc_init(&x->a, x->a.base, arena)) die("arena");
-    x->win.order = malloc(2u * x->w.nc + 2); x->win.cap = malloc(4u * x->w.nkeys + 4); x->se.smed = malloc(4u * x->w.nkeys + 4);
+    x->win.order = malloc(2u * x->w.nc + 2); x->win.cap = malloc(4u * x->w.nkeys + 4);
+    x->win.need = malloc(4u * SM_NEED_MAX); x->se.smed = malloc(4u * x->w.nkeys + 4);
     x->lg.row = malloc(8u * x->w.nc + 2); x->lg.str = malloc(2u * x->w.nc + 2);
     x->mv.max = mvmax; x->mv.m = malloc((size_t)mvmax * sizeof(SmMove) + 1);
-    if (!x->win.order || !x->win.cap || !x->se.smed || !x->lg.row || !x->lg.str || !x->mv.m) die("memory");
+    if (!x->win.order || !x->win.cap || !x->win.need || !x->se.smed || !x->lg.row || !x->lg.str || !x->mv.m) die("memory");
+    if (!b) return SM_OK;                        /* (b NULL: the fresh world from the snapshot only) */
     if ((e = sm_mkt_begin(&mk, &x->w, &x->win, &x->se, &x->lg, &x->mv, &x->h, &x->a))) return e;
     for (at = 0; at < n; at += chunk)
         if ((e = sm_mkt_feed(&mk, b + at, (uint32_t)(n - at < chunk ? n - at : chunk)))) {
@@ -661,7 +677,8 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
         if (mkt_read(&x, b, len, 4096, arena, mvmax) != SM_E_ARG) die("mkt test: not refused: " what); \
         mw_free(&x); bad++; } while (0)
     BAD("tag", n, b[0] ^= 1, 1);
-    BAD("format", n, b[4] = 2, 1);
+    BAD("format 1 (ABI 6)", n, b[4] = 1, 1);
+    BAD("format 3", n, b[4] = 3, 1);
     BAD("rules version", n, b[6]++, 1);
     BAD("total size", n, b[8]++, 1);
     BAD("another world: nc", n, b[28]++, 1);
@@ -671,7 +688,20 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
     BAD("a section size", n, b[76 + 4 * 5]++, 1);
     BAD("reserved bytes", n, b[120] = 1, 1);
     BAD("another mode (a later form)", n, b[112] = 1, 1);
-    BAD("open = 3", n, b[23] = 3, 1);
+    BAD("open = 4", n, b[23] = 4, 1);
+    BAD("ageing 0 (unset)", n, b[25] = 0, 1);
+    BAD("ageing 3", n, b[25] = 3, 1);
+    BAD("nnew past np", n, (b[114] = 0xFF, b[115] = 0xFF), 1);
+    if (m->b[23] != 1 && m->b[23] != 3) BAD("nnew outside a window", n, b[114] = 1, 1);
+    {   /* the window section: its head's spare bytes, the need cursor, a need's role */
+        uint32_t ws = 128, i;
+        for (i = 0; i < 5; i++) ws += (uint32_t)(m->b[76 + 4 * i] | m->b[77 + 4 * i] << 8 | m->b[78 + 4 * i] << 16);
+        BAD("the window head's spare bytes", n, b[ws + 10] = 1, 1);
+        BAD("kn past nn", n, (b[ws + 6] = (uint8_t)(b[ws + 8] + 1), b[ws + 7] = b[ws + 9]), 1);
+        BAD("nn past SM_NEED_MAX", n, (b[ws + 8] = SM_NEED_MAX + 1, b[ws + 9] = 0), 1);
+        BAD("a need's role", n, (b[ws + 8] = b[ws + 8] ? b[ws + 8] : 1, b[ws + 6] = 0, b[ws + 7] = 0,
+            b[ws + SM_WIN_HEAD + 2u * (b[28] | b[29] << 8) + 4u * (b[26] | b[27] << 8)] = 9), 1);
+    }
     BAD("a player's role", n, b[128 + 4 * SM_MKT_HPID + 3 * SM_MKT_NCO + 8 * (b[26] | b[27] << 8) + 14] = 9, 1);
     BAD("players not ascending", n, memcpy(b + cl0 - 16, b + cl0 - 32, 4), 1);
     BAD("a club's n past 32", n, b[cl0 + 27] = 33, 1);
@@ -691,6 +721,83 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
     free(f.b);
     fprintf(stderr, "sm_run: mkt refusals: %u bad files refused, the error kept\n", bad);
     free(b);
+}
+
+/* SM_RUN_NNEW_TEST=1 (MC 15/11, item 3b): SmWorld.nnew. A summer window, its first buyer done, two sm_note_new
+   records (nnew 2); NAME.MKT saved and read into a fresh world: nnew 2 again, the window finished there with the
+   SM_CHECKS count clean and no SM_F_NEW left. Then the same file with header +114 = 0 (FNV fixed: a valid file):
+   the closing's SM_CHECKS must catch it. (nnew past np: a refusal, mkt_refusals.) */
+static void nnew_test(SmWorld *w, SwcArena *a)
+{
+    SmMoves mv;
+    MBuf m = { 0, 0, 0, -1 };
+    SmMktHost h;
+    MWorld x;
+    uint32_t i, pid, k;
+    mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
+    if (!mv.m) die("memory");
+    if (!lg.row && (!(lg.row = calloc(4u * w->nc + 1, 2)) || !(lg.str = calloc(w->nc + 1u, 2)))) die("memory");
+    w->human = 1;                                /* (club 0: the human's) */
+    check(sm_window_begin(w, &win, 0, 2u * w->season, a), "nnew test: begin");
+    do check(sm_window_step(w, &win, 1, &mv, a) == SM_MORE ? SM_OK : -99, "nnew test: a slice");
+    while (w->open == 3 || win.next < 1);
+    for (k = 0; k < 2; k++)
+        check(sm_note_new(w, 0, 1, (uint16_t)(w->start_year + w->season - 25u), (uint8_t)(1 + k), 300, &pid), "nnew test: new");
+    if (w->nnew != 2) die("nnew test: nnew after two sm_note_new");
+    mkt_host(&h, 0);
+    if (w->c6) memcpy(h.c6_season, w->c6, w->nco);
+    check(sm_mkt_save(w, &win, &se, &lg, &mv, &h, mput, &m), "nnew test: save");
+    if (m.b[114] != 2 || m.b[115]) die("nnew test: the header's nnew");
+    check(mkt_read(&x, m.b, m.n, m.n, a->size, mv.max), "nnew test: load");
+    if (x.w.nnew != 2) die("nnew test: nnew after the load");
+    check(sm_window_step(&x.w, &x.win, 0, &x.mv, &x.a), "nnew test: the closing (loaded)");
+    for (i = 0; i < x.w.np; i++) if (x.w.pl[i].flags & SM_F_NEW) die("nnew test: SM_F_NEW left");
+    if (x.w.nnew || x.w.open) die("nnew test: the window not closed");
+    mw_free(&x);
+    m.b[114] = 0;                                /* a corrupt (but well-formed) nnew: 0 with two SM_F_NEW players */
+    mkt_fix_fnv(m.b, m.n);
+    check(mkt_read(&x, m.b, m.n, m.n, a->size, mv.max), "nnew test: load (nnew 0)");
+    check_expect = 1;
+    sm_window_step(&x.w, &x.win, 0, &x.mv, &x.a);
+    die("nnew test: the corrupt nnew not caught");
+}
+
+/* SM_RUN_AGEING_TEST=1 (MC 15/11, ABI 7): a new career on realistic and calm x NO / SI keeps SmWorld.ageing 1 / 2
+   (never 0) through sm_init, a window and a NAME.MKT round trip (header +25); UNSET (0) is refused by sm_init and
+   sm_season_end_begin (SM_E_ARG, nothing changed); a .MKT with 0: mkt_refusals. */
+static void ageing_test(uint64_t seed)
+{
+    uint32_t pr, ag, n = 0;
+    for (pr = 0; pr < 2; pr++)
+        for (ag = SM_AGEING_NO; ag <= SM_AGEING_SI; ag++) {
+            MWorld x, y;
+            MBuf m = { 0, 0, 0, -1 };
+            SmMktHost h;
+            int e;
+            mkt_read(&x, 0, 0, 0, SM_ARENA_MAX * 4u, 1u << 16);
+            x.w.next_pid = x.w.np;
+            x.w.ageing = SM_AGEING_UNSET;
+            if (sm_init(&x.w, seed, (uint8_t)pr, 1, &x.a) != SM_E_ARG) die("ageing test: sm_init took UNSET");
+            x.w.ageing = (uint8_t)ag;
+            check(sm_init(&x.w, seed, (uint8_t)pr, 1, &x.a), "ageing test: sm_init");
+            check(sm_window(&x.w, 0, 2, &x.mv, &x.a), "ageing test: a window");
+            x.w.ageing = SM_AGEING_UNSET;
+            e = sm_season_end_begin(&x.w, &x.se, 0, 0, 0, x.w.season, 1, &x.a);
+            if (e != SM_E_ARG || x.w.open) die("ageing test: sm_season_end_begin took UNSET");
+            x.w.ageing = (uint8_t)ag;
+            x.mv.n = 0;
+            mkt_host(&h, 0);
+            if (x.w.c6) memcpy(h.c6_season, x.w.c6, x.w.nco);
+            check(sm_mkt_save(&x.w, &x.win, &x.se, &x.lg, &x.mv, &h, mput, &m), "ageing test: save");
+            if (m.b[25] != ag) die("ageing test: the header's ageing");
+            check(mkt_read(&y, m.b, m.n, m.n, SM_ARENA_MAX * 4u, 1u << 16), "ageing test: load");
+            if (y.w.ageing != ag) die("ageing test: ageing after the load");
+            mw_free(&x); mw_free(&y); free(m.b);
+            n++;
+        }
+    fprintf(stderr, "sm_run: ageing test: %u careers (realistic / calm x NO / SI) keep ageing 1 / 2 through init, a window "
+            "and save / load; UNSET refused by sm_init and sm_season_end_begin\n", n);
+    exit(0);
 }
 
 /* SM_RUN_SE_BUDGET=N (default: SM_RUN_BUDGET): every season end in slices of N units (sm_season_end_begin /
@@ -750,6 +857,37 @@ static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, Swc
     return e;
 }
 
+/* item 3b (MC 15/11 (b)): a human move (or new player) while the buyer before its boundary is half done is refused
+   with SM_E_OPEN and changes nothing; the runner then finishes the buyer (budget nn - kn) and notes it at the
+   boundary, so the moves are the buyer-unit run's (the goldens) */
+static uint32_t nhalf, nnmax, nhalftest, nevery10, fuzz, fuzz_rng, nfuzz, refused_at = 0xFFFFFFFFu, nfinish, nrefnoted;
+static void half_test(SmWorld *w, const Human *h)
+{
+    uint32_t hp, hc, hp2, hc2, np = w->np, got = 0;
+    int e;
+    sm_hash(w, &hp, &hc);
+    e = h->isnew ? sm_note_new(w, h->club, (uint16_t)h->nat, (uint16_t)h->born, (uint8_t)h->role, (uint16_t)h->q, &got)
+                 : sm_note_move(w, h->pid, h->to, h->price, h->has_from ? h->from_seen : SM_FA, 0);
+    sm_hash(w, &hp2, &hc2);
+    if (e != SM_E_OPEN || hp != hp2 || hc != hc2 || w->np != np) {
+        fprintf(stderr, "sm_run: a host move with a buyer half done: %d (SM_E_OPEN wanted), or the state changed\n", e);
+        exit(1);
+    }
+    nhalftest++;
+    refused_at = (uint32_t)(h - hum);            /* (this move must be noted once its buyer is finished) */
+}
+
+/* SM_RUN_FUZZ=SEED (MC 15/11 (c)): every window slice a random budget - 1 need .. 4096, or 0 (the rest at once) */
+static uint32_t fuzz_budget(void)
+{
+    uint32_t r;
+    fuzz_rng = fuzz_rng * 1103515245u + 12345u;
+    r = fuzz_rng >> 8;
+    nfuzz++;
+    if ((r & 31u) == 0) return 0;
+    return 1u + ((r >> 5) % (1u << ((r >> 17) % 13u)));
+}
+
 static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, int full)
 {
     uint32_t wno = 2 * s + (uint32_t)what;
@@ -759,8 +897,9 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
     if ((e = sm_window_begin(w, &win, what, wno, a))) return e;
     while (ihum < nhum && hum[ihum].wno < wno) ihum++;
     for (;;) {
-        uint32_t b = budget, stop;
-        while (ihum < nhum && hum[ihum].wno == wno && hum[ihum].at == win.next) {
+        uint32_t b = budget;
+        while (ihum < nhum && hum[ihum].wno == wno && hum[ihum].at == win.next && w->open == 1) {
+            if (refused_at == ihum) { nrefnoted++; refused_at = 0xFFFFFFFFu; }   /* (the refused move, noted now) */
             int32_t fs = hum[ihum].has_from ? hum[ihum].from_seen : w->pl[0].club;
             if (!hum[ihum].has_from) {           /* (5 columns: where he is now - no undo) */
                 uint32_t k;
@@ -805,11 +944,15 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
             }
             ihum++; nhuman++;
         }
-        if (ihum < nhum && hum[ihum].wno == wno) {   /* (stop at the next human move) */
+        if (ihum < nhum && hum[ihum].wno == wno) {   /* (to the next human move's buyer boundary: one need, then the
+                                                        rest of the buyer - the host's key press, item 3b) */
             if (hum[ihum].at < win.next || hum[ihum].at > win.nbuy) die("human move out of order");
-            stop = hum[ihum].at - win.next;
-            if (!b || stop < b) b = stop;
-        }
+            if (w->open == 3) {
+                if (win.next + 1u == hum[ihum].at) half_test(w, &hum[ihum]);
+                b = (uint32_t)(win.nn - win.kn);     /* (the key press: finish him, then stop) */
+                if (refused_at == ihum) nfinish++;
+            } else b = 1;
+        } else if (fuzz) b = fuzz_budget();
         if (!b || win.nbuy - win.next < b) {     /* the slice that ends the window: its room */
             if (full) full_window(w, mv, a, 0, what, wno, b);
             win_room = sm_room(w, what);
@@ -822,8 +965,13 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
             if (prof) fprintf(stderr, "prof w%u buyers %u..%u/%u moves %u %.3f ms\n", wno, n0, win.next, win.nbuy,
                               mv->n - m0, (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC);
         }
+        if (refused_at == ihum && (w->open != 1 || win.next != hum[ihum].at)) die("the key press did not end at the boundary");
         if (e != SM_MORE) { if (!e && w->open) die("window done, w->open set"); return e; }
-        if (mkt_test) mkt_rt(w, a, mv, 0);
+        if (w->open == 3) { nhalf++; if (win.nn > nnmax) nnmax = win.nn; }
+        if (mkt_test) {
+            if (w->open == 3 && win.nn >= 10 && budget == 1 && mkt_every == 1 && win.kn + 1u == win.nn) nevery10++;
+            mkt_rt(w, a, mv, 0);
+        }
         if (win.next == 1 || win.next == win.nbuy) open_test(w, a);
     }
 }
@@ -842,7 +990,7 @@ static void step(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt
         if (full_test) nfull++;
         goto done;
     }
-    if (what < 2 && (budget || hum)) {           /* in slices */
+    if (what < 2 && (budget || hum || fuzz)) {   /* in slices */
         t0 = clock();
         check(sliced(w, what, s, mv, a, full_test), name[what]);
         room = win_room;
@@ -1110,6 +1258,7 @@ int main(int argc, char **argv)
         if (!strchr(getenv("SM_RUN_DUMP"), ':') || dump_s < 2) die("SM_RUN_DUMP=S:DIR (S >= 2)");
     }
     if (getenv("SM_RUN_BUDGET")) budget = (uint32_t)atoi(getenv("SM_RUN_BUDGET"));
+    if (getenv("SM_RUN_FUZZ")) fuzz_rng = fuzz = (uint32_t)atoi(getenv("SM_RUN_FUZZ"));
     if (getenv("SM_RUN_HUMAN") && *getenv("SM_RUN_HUMAN")) {
         FILE *f = fopen(getenv("SM_RUN_HUMAN"), "r");
         Human h;
@@ -1154,11 +1303,12 @@ int main(int argc, char **argv)
     se.smed = malloc(4u * (w.nkeys ? w.nkeys : 1u));
     win.order = malloc(2u * nc);
     win.cap = malloc(4u * (w.nkeys ? w.nkeys : 1u));
-    if (!win.order || !win.cap) die("memory");
+    win.need = malloc(4u * SM_NEED_MAX);
+    if (!win.order || !win.cap || !win.need) die("memory");
     w.next_pid = w.np;
     if (!plain && !(w.lst = calloc(w.cap, sizeof *w.lst))) die("memory");
     if ((mkt_test || getenv("SM_RUN_MKT_OUT")) && !lg.row && (!(lg.row = calloc(4u * nc + 1, 2)) || !(lg.str = calloc(nc + 1u, 2)))) die("memory");
-    w.ageing = !(getenv("SM_RUN_FROZEN") && *getenv("SM_RUN_FROZEN") == '1');   /* SI; SM_RUN_FROZEN=1: NO (--frozen) */
+    w.ageing = getenv("SM_RUN_FROZEN") && *getenv("SM_RUN_FROZEN") == '1' ? SM_AGEING_NO : SM_AGEING_SI;   /* (--frozen) */
     prof = getenv("SM_RUN_PROF") && *getenv("SM_RUN_PROF") == '1';
     if (getenv("SM_RUN_PIDMAP") && *getenv("SM_RUN_PIDMAP")) pidmap_test(&w, getenv("SM_RUN_PIDMAP"));
     {                                           /* the budget table's limits: refused before anything changes */
@@ -1178,6 +1328,8 @@ int main(int argc, char **argv)
     check(sm_init(&w, seed, (uint8_t)profile, start, &a), "sm_init");
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
     if (getenv("SM_RUN_FAPICK_TEST") && *getenv("SM_RUN_FAPICK_TEST") == '1') fapick_test(&w, &a);
+    if (getenv("SM_RUN_NNEW_TEST") && *getenv("SM_RUN_NNEW_TEST") == '1') nnew_test(&w, &a);
+    if (getenv("SM_RUN_AGEING_TEST") && *getenv("SM_RUN_AGEING_TEST") == '1') ageing_test(seed);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {
         const char *q = getenv("SM_RUN_LEAGUE");
         league = 1;
@@ -1269,6 +1421,13 @@ int main(int argc, char **argv)
         free(m.b);
     }
     if (mkt_test) fprintf(stderr, "sm_run: mkt round trips %u (save = load = save again; the largest %zu B)\n", mkt_n, mkt_max);
+    if (mkt_test && nevery10) fprintf(stderr, "sm_run: needs: %u buyers of >= 10 needs saved and loaded at every need cursor\n",
+                                      nevery10);
+    if (nhalf) fprintf(stderr, "sm_run: needs: %u slices ended with a buyer half done (needs up to %u), %u host moves then "
+                       "refused (SM_E_OPEN, nothing changed), the buyer finished by budget nn - kn %u times, %u of the refused "
+                       "noted at the boundary\n", nhalf, nnmax, nhalftest, nfinish, nrefnoted);
+    if (nrefnoted != nhalftest || refused_at != 0xFFFFFFFFu) die("a refused host move was not noted");
+    if (fuzz) fprintf(stderr, "sm_run: fuzz: %u window slices of random budgets (seed %u)\n", nfuzz, fuzz);
     fprintf(stderr, "sm_run: %u seasons, %u ids, np max %u%s, arena peak %u B, summer window max %.1f ms", seasons,
             w.next_pid, npmax, plain ? " (plain)" : "", a.peak, tmax[0]);
     if (budget || hum) fprintf(stderr, ", %u slices (budget %u), %u human moves", nslices, budget, nhuman);

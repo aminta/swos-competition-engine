@@ -65,7 +65,7 @@ static void step(const char *tag, int e, const SmWorld *w, const SmMoves *mv, ui
 
 /* every step again from the same state, in slices of each budget: the begin, the slowest slice, the total; the
    moves and hashes must be the one call's (run.sh) */
-static const uint32_t WBUD[] = {1, 16, 32, 64, 128};
+__attribute__((unused)) static const uint32_t WBUD[] = {1, 16, 32, 64, 128};
 static const uint32_t SBUD[] = {256, 1024, 4096, 8192, 16384};
 static SmWorld snap_w;
 static SmPlayer *snap_pl;
@@ -94,7 +94,7 @@ static void restore(SmWorld *w)
 static void sliced(const char *tag, SmWorld *w, int what, uint32_t b, uint32_t wno, const SmTable *t, uint32_t nt,
                    SmWin *win, SmSeasonEnd *se, SmMoves *mv, SwcArena *a)
 {
-    uint32_t hp, hc, t0, t1, tb, tmax = 0, n = 0, tall;
+    uint32_t hp, hc, t0, t1, tb, tmax = 0, n = 0, tall, bt = 0, btmax = 0, bnext = 0;
     int e;
     restore(w);
     mv->n = 0;
@@ -107,6 +107,11 @@ static void sliced(const char *tag, SmWorld *w, int what, uint32_t b, uint32_t w
         t1 = ticks - t1;
         if (t1 > tmax) tmax = t1;
         n++;
+        if (what < 2 && bnext < win->nbuy) {     /* (item 3b: a buyer's slices summed - after his first need, the
+                                                    rest is the host's key press, budget nn - kn; not the fills) */
+            bt += t1;
+            if (win->next != bnext) { if (bt > btmax) btmax = bt; bt = 0; bnext = win->next; }
+        }
         if (e == SM_MORE) e = 0; else break;
     }
     tall = ticks - t0;
@@ -114,7 +119,9 @@ static void sliced(const char *tag, SmWorld *w, int what, uint32_t b, uint32_t w
     sm_hash(w, &hp, &hc);
     put_s("slices "); put_s(tag); put_s(" "); put_u(b); put_s(" "); put_u(mv->n); put_s(" "); put_x(hp); put_s(" ");
     put_x(hc); put_s(" begin "); put_u(tb); put_s(" ms, "); put_u(n); put_s(" slices, slowest "); put_u(tmax);
-    put_s(" ms, total "); put_u(tall); put_s(" ms\n");
+    put_s(" ms, total "); put_u(tall); put_s(" ms");
+    if (what < 2 && b == 1) { put_s(", a whole buyer at most "); put_u(btmax); put_s(" ms"); }
+    put_s("\n");
 }
 
 /* the league driver on every division (both legs, then the tables) after the season end, in slices of b matches
@@ -182,7 +189,7 @@ void bench_main(void)
     pit(1193);                                   /* 1000.15 Hz */
     __asm__ volatile("sti");
 
-    if (rd() != 0x32424D53u) { put_s("error STATE.BIN magic\n"); goto done; }   /* 'SMB2' (+ ageing) */
+    if (rd() != 0x33424D53u) { put_s("error STATE.BIN magic\n"); goto done; }   /* 'SMB3' (ageing 1 NO / 2 SI) */
     for (i = 0; i < 5; i++) sz[i] = rd();
     if (sz[0] != sizeof(SmPlayer) || sz[1] != sizeof(SmClub) || sz[2] != sizeof(SmCountry) || sz[3] != sizeof(SmLevel) ||
         sz[4] != sizeof(SmDiv)) { put_s("error record sizes\n"); goto done; }
@@ -191,7 +198,7 @@ void bench_main(void)
     w.seed = rd(); w.seed |= (uint64_t)rd() << 32;
     w.season = rd(); w.profile = (uint8_t)rd(); w.q0 = (int32_t)rd(); w.drift = (int32_t)rd(); w.base_min = (int32_t)rd();
     for (r = 0; r < SM_ROLES; r++) w.nl[r] = rd();
-    w.lst_np = rd(); s = rd(); nt = rd(); w.ageing = (uint8_t)rd();   /* (SMB1 left it 0: no ageing, 15/11) */
+    w.lst_np = rd(); s = rd(); nt = rd(); w.ageing = (uint8_t)rd();
     w.cap = w.np + 16384;                        /* (sm_room: <= 3 a club at the season end) */
     {
         const SmPlayer *p = take(w.np * sizeof(SmPlayer));
@@ -220,6 +227,7 @@ void bench_main(void)
     mv.max = 65536; mv.m = (SmMove *)heap; heap += mv.max * sizeof(SmMove);
     win.order = (uint16_t *)heap; heap += (2u * w.nc + 15) & ~15u;
     win.cap = (int16_t *)heap; heap += (4u * w.nkeys + 15) & ~15u;
+    win.need = (SmNeed *)heap; heap += (4u * SM_NEED_MAX + 15) & ~15u;
     snap_pl = (SmPlayer *)heap; heap += (w.cap * sizeof(SmPlayer) + 15) & ~15u;
     snap_cl = (SmClub *)heap; heap += (w.nc * sizeof(SmClub) + 15) & ~15u;
     snap_lst = (uint32_t *)heap; heap += (w.cap * 4u + 15) & ~15u;
@@ -240,8 +248,12 @@ void bench_main(void)
         for (what = 0; what < 3; what++) {
             uint32_t wno = 2 * s + (uint32_t)what;
             snap(&w);
+#ifndef BENCH_SE_ONLY
             for (i = 0; i < 5; i++)
                 sliced(tag[what], &w, what, what == 2 ? SBUD[i] : WBUD[i], wno, t, nt, &win, &se, &mv, &a);
+#else                                            /* (-DBENCH_SE_ONLY: the season end's largest budget only, quick) */
+            if (what == 2) sliced(tag[what], &w, what, SBUD[4], wno, t, nt, &win, &se, &mv, &a);
+#endif
             restore(&w);                         /* (and the one call, last: the next step goes on from it) */
             mv.n = 0; t0 = ticks;
             e = what == 2 ? sm_season_end(&w, t, nt, 0, w.season, 1, &mv, &a) : sm_window(&w, what, wno, &mv, &a);

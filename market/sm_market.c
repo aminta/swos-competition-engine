@@ -251,11 +251,13 @@ int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, uint32_t season, SwcAren
     uint32_t i, j, mark, n = 0, sum = 0;           /* (q16 sums: <= 784 per player, no 64-bit division) */
     uint16_t *key;
     int32_t *v, *med;
-    if (!w || !a || profile > 1 || !w->nkeys || !season || season > 0xFFFFu || (w->c6 && w->nco > SM_MKT_NCO))
+    if (!w || !a || profile > 1 || !w->nkeys || !season || season > 0xFFFFu || (w->c6 && w->nco > SM_MKT_NCO)
+        || (w->ageing != SM_AGEING_NO && w->ageing != SM_AGEING_SI))
         return SM_E_ARG;
     if (w->np > SM_NP_INIT_MAX || w->nc > SM_NC_MAX || w->nkeys > SM_NKEYS_MAX) return SM_E_NOMEM;   /* past the market alloc's budget */
     if (!w->next_pid) w->next_pid = w->np;
     w->open = 0;
+    w->nnew = 0;
     w->lg_open = 0;
     for (i = 0; i < w->np; i++)                  /* ascending ids, below next_pid */
         if ((i && w->pl[i].pid <= w->pl[i - 1].pid) || w->pl[i].pid >= w->next_pid) return SM_E_ARG;
@@ -389,6 +391,10 @@ static int release(SmWorld *w, SmClub *c, SmMoves *o)
 /* the closing fills' free agents: the step's role lists (every player but the retired and SM_F_NEW, by (-q, id)), so
    the first free agent of lst[role] is the scan's pick - the best q, then the lowest index; while a SM_F_NEW free
    agent exists (the host's records: not in the lists) the whole scan. newfa: -1 not known yet, 0 none, 1 some. */
+#ifdef SM_CHECKS
+void sm_check_failed(const char *what, uint32_t got, uint32_t want);   /* (host builds only: the runner's, aborts) */
+#endif
+
 typedef struct { const uint32_t *lst[SM_ROLES]; uint32_t nl[SM_ROLES]; int newfa; } FaPick;
 
 static int sign_fa_or_fill(SmWorld *w, SmClub *c, int role, int why, SmMoves *o, FaPick *fp)
@@ -421,9 +427,10 @@ static int fix_squads(SmWorld *w, SmMoves *o, uint32_t *fills, FaPick *fp)
     for (i = 0; i < w->nc; i++) {
         SmClub *c = &w->cl[i];
         if (is_human(w, i)) continue;
-        while (c->n > SM_SQUAD_MAX) {            /* (a released SM_F_NEW player: the check again) */
+        while (c->n > SM_SQUAD_MAX) {            /* (a released SM_F_NEW player: the check again; with
+                                                    nnew 0 there is none) */
             if ((e = release(w, c, o))) return e;
-            fp->newfa = -1;
+            if (w->nnew) fp->newfa = -1;
         }
         for (r = 0; r < SM_ROLES; r++)
             while (c->rc[r] < ROLE_MIN[r]) { if ((e = sign_fa_or_fill(w, c, r, SM_R_ROLE_MIN, o, fp))) return e; (*fills)++; }
@@ -723,9 +730,11 @@ uint32_t sm_room(const SmWorld *w, int what)
 
 typedef struct { uint32_t khi, klo, idx; } Buyer;   /* (the u64 key as two u32: the arena aligns to 4 only) */
 
-typedef struct { uint8_t role, why; int32_t lo; } Need;
+/* SmNeed.lo (i16): lo25 - NEED_BELOW16 >= -NEED_BELOW16, q16 + upgrade + satiation <= the max below */
+typedef char sm_assert_need_lo[SM_Q_MAX16 + SM_UPGRADE16_MAX + SM_SATIATION16 * SM_SATIATION_MAX <= 32767
+                               && SM_NEED_BELOW16 <= 32768 ? 1 : -1];
 
-static uint32_t needs(const SmWorld *w, const SmClub *c, int32_t lo25, Need *out)
+static uint32_t needs(const SmWorld *w, const SmClub *c, int32_t lo25, SmNeed *out)
 {
     const SmProfile *pf = &sm_profiles[w->profile];
     uint32_t n = 0, r, i, j, nu = 0;
@@ -733,7 +742,7 @@ static uint32_t needs(const SmWorld *w, const SmClub *c, int32_t lo25, Need *out
     struct { int32_t q; uint8_t rank, role; } ups[11], t;
     for (r = 0; r < SM_ROLES; r++) {
         int k = (int)TARGETS[r] - c->rc[r];
-        while (k-- > 0) { out[n].role = (uint8_t)r; out[n].lo = lo25 - SM_NEED_BELOW16; out[n].why = SM_R_NEED; n++; }
+        while (k-- > 0) { out[n].role = (uint8_t)r; out[n].lo = (int16_t)(lo25 - SM_NEED_BELOW16); out[n].why = SM_R_NEED; n++; }
     }
     for (r = 0; r < SM_ROLES; r++) {
         uint16_t q[SM_SQUAD_CAP];
@@ -748,7 +757,7 @@ static uint32_t needs(const SmWorld *w, const SmClub *c, int32_t lo25, Need *out
         ups[j] = t;
     }
     um = pf->upgrade16 + SM_SATIATION16 * (c->streak < SM_SATIATION_MAX ? c->streak : SM_SATIATION_MAX);
-    for (i = 0; i < nu; i++) { out[n].role = ups[i].role; out[n].lo = ups[i].q + um; out[n].why = SM_R_UPGRADE; n++; }
+    for (i = 0; i < nu; i++) { out[n].role = ups[i].role; out[n].lo = (int16_t)(ups[i].q + um); out[n].why = SM_R_UPGRADE; n++; }
     return n;
 }
 
@@ -891,7 +900,7 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
     Buyer *buy;
     SortCtx sc;
     int e = SM_OK;
-    if (!w || !s || !a || kind < 0 || kind > 1 || !s->order || !s->cap) return SM_E_ARG;
+    if (!w || !s || !a || kind < 0 || kind > 1 || !s->order || !s->cap || !s->need) return SM_E_ARG;
     if (w->open) return SM_E_OPEN;
     pf = &sm_profiles[w->profile];
     if (w->cap - w->np < sm_room(w, kind)) return SM_E_FULL;    /* (before any change: the state is kept) */
@@ -939,25 +948,35 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
     }
     hsort(order, nbuy, cmp_buyer, buy);
     for (i = 0; i < nbuy; i++) s->order[i] = (uint16_t)buy[order[i]].idx;
-    s->phase = 1; s->kind = (uint8_t)kind; s->nbuy = (uint16_t)nbuy; s->next = 0; s->pad = 0; s->wno = wno;
+    s->phase = 1; s->kind = (uint8_t)kind; s->nbuy = (uint16_t)nbuy; s->next = 0; s->kn = s->nn = 0; s->wno = wno;
+    for (i = 0; i < SM_NEED_MAX; i++) { s->need[i].role = s->need[i].why = 0; s->need[i].lo = 0; }
+    w->nnew = 0;
     w->open = 1;
 out:
     swc_reset(a, mark);
     return e;
 }
 
+/* item 3b (MC 15/11): the unit is one need. A buyer's needs are taken when his turn begins (as before: from his
+   squad then) and kept in s->need; open 3 while he is half done (the host's moves wait: SM_E_OPEN), so a slice may
+   stop between any two needs and the moves are the buyer-unit ones. A need costs 1, the needs the arrivals cap
+   skips too (a buyer costs exactly nn, 1 with none). So budget nn - kn finishes the buyer half done and stops (the
+   host's key press: then its move), and a slice may reach the fills only if fewer buyers than budget are left. */
 int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *a)
 {
     const SmProfile *pf;
     uint32_t mark, r, *lst[SM_ROLES], nl[SM_ROLES] = {0, 0, 0, 0}, fills = 0, np0, done = 0;
     Floyd *fl;
     int e = SM_OK, kind;
-    if (!w || !s || !o || !a || !s->order || !s->cap) return SM_E_ARG;
-    if (s->phase != 1 || s->kind > 1 || s->next > s->nbuy || w->open != 1) return SM_E_STATE;
+    if (!w || !s || !o || !a || !s->order || !s->cap || !s->need) return SM_E_ARG;
+    if (s->phase != 1 || s->kind > 1 || s->next > s->nbuy || (w->open != 1 && w->open != 3) || s->kn > s->nn
+        || s->nn > SM_NEED_MAX || (w->open == 3) != (s->nn != 0) || (w->open == 3 && s->next >= s->nbuy))
+        return SM_E_STATE;
     pf = &sm_profiles[w->profile];
     kind = s->kind;
-    if ((!budget || s->nbuy - s->next < budget) && w->cap - w->np < sm_room(w, kind))
-        return SM_E_FULL;                        /* (this slice ends the window: its fills, before any change) */
+    if ((!budget || (uint32_t)(s->nbuy - s->next) < budget) && w->cap - w->np < sm_room(w, kind))
+        return SM_E_FULL;                        /* (this slice may end the window - every buyer costs >= 1: its fills,
+                                                    before any change) */
     mark = a->used;
     fl = swc_alloc(a, (uint32_t)sizeof(Floyd));
     if (!fl) { e = SM_E_NOMEM; goto out; }
@@ -970,33 +989,59 @@ int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *
         if (w->lst) { for (r = 0; r < SM_ROLES; r++) w->nl[r] = nl[r]; w->lst_np = w->np; }
     }
     for (r = 1; r < SM_ROLES; r++) lst[r] = lst[r - 1] + nl[r - 1];
-    for (; s->next < s->nbuy && (!budget || done < budget); s->next++, done++) {
+    while (s->next < s->nbuy) {
         SmClub *c = &w->cl[s->order[s->next]];
-        Need nd[SM_SQUAD_CAP + 11];
-        int32_t lo25 = s->cap[2 * c->level], hi = s->cap[2 * c->level + 1] + SM_LEVEL_CAP_MARGIN16;
-        uint32_t nn = needs(w, c, lo25, nd), k;
-        for (k = 0; k < nn; k++) {
+        int32_t hi = s->cap[2 * c->level + 1] + SM_LEVEL_CAP_MARGIN16;
+        if (budget && done >= budget) { e = SM_MORE; goto out; }   /* (between two needs, or two buyers) */
+        if (w->open == 1) {                      /* his turn begins: his needs, from his squad now */
+            uint32_t nn = needs(w, c, s->cap[2 * c->level], s->need);
+            if (nn) { s->nn = (uint16_t)nn; s->kn = 0; w->open = 3; }
+            else done++;                         /* (no needs: 1 all the same) */
+        }
+        while (w->open == 3) {
+            const SmNeed *nd = &s->need[s->kn];
             uint32_t pid;
             int32_t price;
-            if (c->arrivals >= pf->arrivals[kind]) break;
-            if (!find(w, &s->rng, c, nd[k].role, nd[k].lo, hi, lst[nd[k].role], nl[nd[k].role], fl, &pid, &price))
-                continue;
-            if ((e = transfer(w, pid, c, price, kind, nd[k].why, o))) goto out;
+            if (budget && done >= budget) { e = SM_MORE; goto out; }
+            if (c->arrivals >= pf->arrivals[kind]) { done += (uint32_t)(s->nn - s->kn); break; }   /* (the rest:
+                                                    skipped, counted - a buyer costs nn exactly) */
+            done++;
+            if (find(w, &s->rng, c, nd->role, nd->lo, hi, lst[nd->role], nl[nd->role], fl, &pid, &price)
+                && (e = transfer(w, pid, c, price, kind, nd->why, o))) goto out;
+            if (++s->kn == s->nn) break;
         }
+        s->kn = s->nn = 0;                       /* (the buyer is done) */
+        w->open = 1;
+        s->next++;
     }
-    if (s->next < s->nbuy || (budget && done >= budget)) { e = SM_MORE; goto out; }   /* (the fills: one unit) */
+    if (budget && done >= budget) { e = SM_MORE; goto out; }       /* (the fills: one unit) */
+    if (w->cap - w->np < sm_room(w, kind)) {     /* (no room for the fills: refused before any change - a slice that
+                                                    moved players first stops here, the next one refuses) */
+        e = done ? SM_MORE : SM_E_FULL;
+        goto out;
+    }
     np0 = w->np;
     {
         FaPick fp;
         for (r = 0; r < SM_ROLES; r++) { fp.lst[r] = lst[r]; fp.nl[r] = nl[r]; }
-        fp.newfa = -1;
+        fp.newfa = w->nnew ? -1 : 0;             /* (only sm_note_new makes SM_F_NEW players) */
         e = fix_squads(w, o, &fills, &fp);
     }
     if (!e && w->lst) e = lists_add(w, np0, a);  /* (the window's fillers: the next window's lists) */
     if (!e) {
-        uint32_t i, nnew = 0;
-        for (i = 0; i < w->np; i++) if (w->pl[i].flags & SM_F_NEW) { w->pl[i].flags &= (uint8_t)~SM_F_NEW; nnew++; }
-        if (nnew) w->lst_np = 0;                 /* (sm_note_new's players: the next window's lists, rebuilt whole) */
+        uint32_t i;
+#ifdef SM_CHECKS
+        {   /* (host builds: nnew is exactly the SM_F_NEW players - the fillers carry SM_F_FILLER, not it; MC 15/11) */
+            uint32_t k = 0;
+            for (i = 0; i < w->np; i++) k += (w->pl[i].flags & SM_F_NEW) != 0;
+            if (k != w->nnew) sm_check_failed("nnew", k, w->nnew);
+        }
+#endif
+        if (w->nnew) {                           /* (sm_note_new's players: the next window's lists, rebuilt whole) */
+            for (i = 0; i < w->np; i++) w->pl[i].flags &= (uint8_t)~SM_F_NEW;
+            w->lst_np = 0;
+        }
+        w->nnew = 0;
         s->phase = 0;
         w->open = 0;
     }
@@ -1016,7 +1061,8 @@ int sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *o, SwcArena *a)
     mark = a->used;
     s.order = swc_alloc(a, 2u * (w->nc ? w->nc : 1u));
     s.cap = swc_alloc(a, 4u * (w->nkeys ? w->nkeys : 1u));
-    if (!s.order || !s.cap) { swc_reset(a, mark); return SM_E_NOMEM; }
+    s.need = swc_alloc(a, 4u * SM_NEED_MAX);
+    if (!s.order || !s.cap || !s.need) { swc_reset(a, mark); return SM_E_NOMEM; }
     e = sm_window_begin(w, &s, kind, wno, a);
     if (!e) e = sm_window_step(w, &s, 0, o, a);
     swc_reset(a, mark);
@@ -1037,7 +1083,7 @@ int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t fr
     SmPlayer *p;
     int32_t cur;
     if (!w) return SM_E_ARG;
-    if (w->open == 2) return SM_E_OPEN;
+    if (w->open == 2 || w->open == 3) return SM_E_OPEN;   /* (3: a buyer half done - after the step that ends him) */
     x = find_pid(w, pid);
     if (x >= w->np || w->pl[x].pid != pid) return SM_E_ARG;
     p = &w->pl[x];
@@ -1101,8 +1147,8 @@ int sm_note_new(SmWorld *w, uint32_t club, uint16_t nat, uint16_t born, uint8_t 
 {
     SmPlayer *p;
     if (!w || club >= w->nc || !is_human(w, club) || role >= SM_ROLES || q > SM_Q_MAX16) return SM_E_ARG;
-    if (w->open == 2) return SM_E_OPEN;
-    if (w->np >= w->cap) return SM_E_FULL;
+    if (w->open == 2 || w->open == 3) return SM_E_OPEN;
+    if (w->np >= w->cap || (w->open == 1 && w->nnew >= 0xFFFFu)) return SM_E_FULL;
     if (w->cl[club].n >= SM_SQUAD_CAP) return SM_E_STATE;
     p = &w->pl[w->np];
     p->pid = w->next_pid++;
@@ -1115,6 +1161,7 @@ int sm_note_new(SmWorld *w, uint32_t club, uint16_t nat, uint16_t born, uint8_t 
     p->flags = (uint8_t)(SM_F_GEN | (w->open == 1 ? SM_F_NEW : 0u) | ((w->season - 1u) & 1u ? SM_F_AGED : 0u));
     add(w, &w->cl[club], w->np);
     w->np++;
+    if (w->open == 1) w->nnew++;
     if (pid) *pid = p->pid;
     return SM_OK;
 }
@@ -1328,7 +1375,7 @@ static int age_one(SmWorld *w, SmSeasonEnd *s, uint32_t i, SmMoves *o)
     if (p->club == SM_RETIRED || ((p->flags & SM_F_AGED) ? 1u : 0u) == par) return SM_OK;
     p->flags = (uint8_t)((p->flags & ~SM_F_AGED) | (par ? SM_F_AGED : 0u));
     ag = (int32_t)w->start_year + (int32_t)s->cs - p->born;
-    if (w->ageing) {                             /* (ageing off: only the unsigned free agents leave, no draws) */
+    if (w->ageing == SM_AGEING_SI) {             /* (ageing off: only the unsigned free agents leave, no draws) */
         ae = ag - (p->role == SM_G ? SM_GK_AGE_SHIFT : 0);
         p->q = (uint16_t)clampq((int32_t)p->q + curve_age(ae) + ih(&s->rng[0], SM_AGE_K));
         ar = ag - (p->role == SM_G ? SM_RETIRE_GK_SHIFT : 0);
@@ -1354,7 +1401,8 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
     uint16_t *pts, *gms;
     uint8_t bits[SM_MKT_NCO / 8];
     int e = SM_OK;
-    if (!w || !s || !a || !s->smed || (nt && !t)) return SM_E_ARG;
+    if (!w || !s || !a || !s->smed || (nt && !t) || (w->ageing != SM_AGEING_NO && w->ageing != SM_AGEING_SI))
+        return SM_E_ARG;
     if (w->open || w->lg_open) return SM_E_OPEN;
     if (w->nco > SM_MKT_NCO || cs > 0xFFFFu || (native ? cs != w->season : cs != w->season && cs + 1u != w->season)
         || (!w->c6 && (cset || !native)))
@@ -1505,7 +1553,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             stream_s(&s->rng[1], w, s->cs, "mkpl", s->grp);
             continue;
         }
-        if (s->phase == SE_CONTRACT && !w->ageing) { s->next = w->nc; continue; }   /* (no contract ends) */
+        if (s->phase == SE_CONTRACT && w->ageing != SM_AGEING_SI) { s->next = w->nc; continue; }   /* (no contract ends) */
         if (s->phase != SE_AGE || s->grp != SM_SE_NATIVE) {   /* the group's next club, inline (se_club): a group no
                                                                  longer pays a full trip a club of the world */
             uint32_t x = s->next, g = s->grp;
@@ -1550,7 +1598,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             }
         } else {                                 /* youngsters, income, cash */
             SmClub *c = &w->cl[i];
-            uint32_t ny = !w->ageing ? 0 : SM_YOUTH_MIN + swc_rng_below(&s->rng[0], SM_YOUTH_N);
+            uint32_t ny = w->ageing != SM_AGEING_SI ? 0 : SM_YOUTH_MIN + swc_rng_below(&s->rng[0], SM_YOUTH_N);
             int32_t cap, add_;
             for (k = 0; k < ny; k++)
                 if (c->n < SM_SQUAD_MAX && (e = make_player(w, c, 1, -1, SM_R_YOUTH, o, &s->rng[1], s->cs + 1u))) goto out;

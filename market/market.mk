@@ -7,7 +7,7 @@ MARKET_I486 = $(OUT)/market_i486/sm_market.o $(OUT)/market_i486/sm_rules.o $(OUT
               $(OUT)/market_i486/sm_smw.o $(OUT)/market_i486/sm_skills.o $(OUT)/market_i486/sm_mkt.o
 
 $(OUT)/sm_run: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
-	$(CC) -std=c99 -O1 -g -Wall -Wextra -Wno-missing-field-initializers $(SANITIZE) -Imarket -Iformat -o $@ \
+	$(CC) -std=c99 -O1 -g -Wall -Wextra -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -Imarket -Iformat -o $@ \
 	    tests/market/sm_run.c $(MARKET) $(FORMAT)
 
 $(OUT)/market_i486/%.o: market/%.c $(MARKET_H) | $(OUT)
@@ -28,6 +28,10 @@ market-check: market $(OUT)/swc_i486.o
 	@SM_RUN_BUDGET=7 SM_RUN_LG_BUDGET=50 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market (slices of 7, league legs of 50 matches):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-b7
 	@SM_RUN_PLAIN=1 SM_RUN_BUDGET=13 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market (plain, slices of 13):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-p13
 	@SM_RUN_MKT_TEST=1 SM_RUN_MKT_EVERY=37 SM_RUN_BUDGET=7 SM_RUN_LG_BUDGET=50 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market (NAME.MKT: saved, read into a fresh world and played on, at every step and 1 slice in 37):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-mkt
+	@SM_RUN_FUZZ=20261115 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market (windows in random slices: 1 need .. 4096, or the rest; fuzz seed 20261115):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-fuzz
+	@ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market need cursors' '' sh tests/market/needcur.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-needcur
+	@SM_RUN_NNEW_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: nnew test' 'market nnew test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
+	@SM_RUN_AGEING_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: ageing test' 'market ageing test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
 	@sh tests/market/arena.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-arena
 	@nm $(MARKET_I486) | awk '$$1 == "U" { print $$2 }' | sort -u > $(OUT)/market_u.txt
 	@nm $(MARKET_I486) $(OUT)/swc_i486.o | awk 'NF == 3 && $$2 ~ /[TDBRC]/ { print $$3 }' | sort -u > $(OUT)/market_d.txt

@@ -31,7 +31,7 @@ results from the clubs' XI strengths; the host hands all the final tables to the
 | `sm_window(kind 1, 2s+1)` | winter | the same with the winter profile |
 | `sm_season_end(cset, cs, native)` | a country's last match day (C6: c-calendar-contract.md) | for the countries in `cset` (bits by league country; NULL: every country not ended in career season `cs` yet), each from its tables: places, streaks, brands, promotions and relegations, then on the country's own substreams (seed, cs, purpose, its index) ageing, retirements, contract ends, its levels' medians, youngsters, income and cash. `native`: then the native group (key 0xFFFF: clubs with no league, free agents, movers into countries that already ended); a native end runs in two rounds: every group's ageing and contract ends, then the drift and `season + 1`, then every group's medians, youngsters and money (its youngsters see its drift, as before C6; a country ending alone uses the last native end's drift). A country ends once a career season (`SmWorld.c6`); one ending after the native end has `cs = season - 1`. Each player ages exactly once a career season (`SM_F_AGED`, the career season's parity). The pids of new players are the only value that depends on the order of the ends |
 | `sm_hash` | any time | FNV-1a of the players and of the clubs (the trace's two columns) |
-| `sm_window_begin` + `sm_window_step(budget)` | the same window in slices | begin: the caps, the transfer lists, the buyers and their order; each step the next `budget` units (a buyer, or at the end the fills; 0: all). Any budgets give `sm_window`'s moves and hashes (section 5) |
+| `sm_window_begin` + `sm_window_step(budget)` | the same window in slices | begin: the caps, the transfer lists, the buyers and their order; each step the next `budget` units (one need of a buyer - item 3b, ABI 7: a buyer costs his needs, 1 with none -, or at the end the fills; 0: all). Any budgets give `sm_window`'s moves and hashes (section 5) |
 | `sm_note_move(pid, to, price, from_seen, block)` | between two steps (or outside a window) | the host's own move (the human's); the human always wins over CPU moves not shown yet: see "The human's moves" in section 5 |
 | `sm_pidmap_open(m, buf, n)`, `sm_pidmap_loc(m, pid)`, `sm_pidmap_retired(m, pid)` | career load / team load | PIDMAP.W5, the player identity map (sm_pidmap.c; the Mod's tools/cpumarket/pidmap.py, mercato-pid.md): checks the header and the body's FNV-1a; pid -> where his record is (team file, ordinal, slot), or a retired pid's last 38-B record |
 | `sm_note_new(club, nat, born, role, q, &pid)` | between two steps (or outside a window) | a player the game made in a human club (a trialist signed, bteam's replacement in the B record): the next pid, no draw; see "The human's club" in section 5 |
@@ -205,12 +205,12 @@ cp build/market-dos/BENCH.* DIR/ && sh tests/market/dos/run.sh DIR 26800
 
 World 2026-27, realistic, season 19 (np 65,172), DOSBox-X core normal, cputype 486,
 `cycles=fixed 26800` (the usual DOSBox equivalent of a 486DX2-66), exact (measured 15/11 on
-eb5f77d, C6, `-Os`, STATE.BIN `SMB2`: the dump carries `w->ageing`; an `SMB1` dump left it 0 and
-ran the season end without ageing, so any figure from one is void):
+item 3b + ABI 7, C6, `-Os`, STATE.BIN `SMB3`: the dump carries `w->ageing` as 1 NO / 2 YES; an
+`SMB1` dump left it 0 and ran the season end without ageing, so any figure from one is void):
 
 | step | moves | time |
 |---|---|---|
-| summer window | 10,735 | 25.2 s |
+| summer window | 10,735 | 25.0 s |
 | winter window | 3,132 | 4.4 s |
 | season end | 13,134 | 3.4 s |
 
@@ -221,28 +221,43 @@ candidates (4.2M draws) and checking up to 6.2M candidates.
 ### The window in slices
 
 So that no screen waits 24 s, the host runs a window as `sm_window_begin` and then
-`sm_window_step(budget)` once (or more) per game day. The budget counts buyers (the fills at the
-end are one more unit), never time, so the result does not depend on the machine. Everything a
-later step needs is in `SmWin` (the window's draws, the buyers' order, the level caps) and in the
-world's own records (the players' LISTED / MOVED flags, the clubs' arrivals and sold_starters):
-nothing in statics, nothing in the arena between two calls.
+`sm_window_step(budget)` once (or more) per game day. The budget counts needs (item 3b, ABI 7,
+MC 15/11; before it, buyers): a buyer's needs are taken when his turn begins, from his squad then,
+and each costs 1 - the ones the arrivals cap skips too, so a buyer costs exactly his needs, 1 with
+none; the fills at the end are one more unit. Never time, so the result does not depend on the
+machine. Between two needs of one buyer the world has `open` 3 (a buyer half done): `sm_note_move`
+and `sm_note_new` return SM_E_OPEN, the host finishes him with budget `nn - kn` (the key press: it
+stops at his end) and then notes its move - the moves are the buyer-unit ones. A slice reaches the
+fills only if fewer buyers than budget are left, so its room is checked before any change as
+before. Everything a later step needs is in `SmWin` (the window's draws, the buyers' order, the
+level caps, the half-done buyer's needs and cursor) and in the world's own records (the players'
+LISTED / MOVED / NEW flags, the clubs' arrivals and sold_starters, `nnew`): nothing in statics,
+nothing in the arena between two calls.
 
-`SmWin` is saved with the world as one fixed record, `SM_WIN_SAVE(nc, nkeys)` = 28 + 2·nc +
-4·nkeys bytes (World 2026-27: 2,226 clubs, 121 level keys -> 4,964 B). The kept role lists need
+`SmWin` is saved with the world as one fixed record, `SM_WIN_SAVE(nc, nkeys)` = 32 + 2·nc +
+4·nkeys + 4·43 bytes (ABI 7: the head grew 28 -> 32 for `kn` / `nn`, plus `SM_NEED_MAX` 43 needs
+of 4 B; World 2026-27: 2,226 clubs, 121 level keys -> 5,140 B). `SmWorld.nnew` counts the host's
+`sm_note_new` records in the open window (SM_F_NEW, not in the role lists): with 0 the closing skips
+both O(np) passes over the flags; host builds (`SM_CHECKS`) check it against the flags. The kept role lists need
 not be saved: a world loaded with `lst_np = 0` rebuilds them in the next step, with the same result.
 
-The same state, the same moves and hashes as the one call, on the i486 (2,113 buyers, season 19):
+The same state, the same moves and hashes as the one call, on the i486 (summer, 2,113 buyers,
+season 19; the budget counts needs since item 3b):
 
-| budget | slices | begin | slowest slice @26800 | @13400 | whole window @26800 |
+| budget (needs) | slices | begin | slowest slice @26800 | @13400 | whole window @26800 |
 |---|---|---|---|---|---|
-| 1 | 2,114 | 1.27 s | 41 ms | 83 ms | 26.5 s |
-| 16 | 133 | 1.27 s | 0.23 s | 0.45 s | 25.2 s |
-| 32 | 67 | 1.27 s | 0.44 s | 0.89 s | 25.2 s |
-| **64** (`SM_WIN_BUDGET`) | 34 | 1.27 s | 0.87 s | 1.74 s | 25.2 s |
-| 128 | 17 | 1.27 s | 1.70 s | 3.41 s | 25.2 s |
+| **1** (`SM_WIN_IDLE`) | 27,696 | 1.25 s | 19 ms | 38 ms | 30.6 s |
+| 16 | 1,809 | 1.25 s | 20 ms | 40 ms | 25.5 s |
+| 32 | 908 | 1.25 s | 39 ms | 78 ms | 25.3 s |
+| **64** (`SM_WIN_BUDGET`) | 455 | 1.25 s | 71 ms | 142 ms | 25.2 s |
+| 128 | 228 | 1.25 s | 130 ms | 260 ms | 25.2 s |
 
-The budget-1 slice (the host's idle slice, mercato-integration's <= 40 ms a frame at 13400) is
-83 ms at 13400 on 15/11: over that target (12/11's figure, 38 ms, was before C6).
+The idle slice (one need; mercato-integration's <= 40 ms a frame at 13400) is 38 ms summer /
+32 ms winter at 13400; the key press (the half-done buyer finished with budget `nn - kn`) is at
+most 46 ms summer / 33 ms winter (MC's gate <= ~70 ms). Before item 3b a slice of one buyer was
+83 ms at 13400 (C6). The season end was kept: sliced in 16384 units 6.841 s at 13400 (3a 6.838 s),
+one call 6.749 s (3a 6.754 s), its slowest slice 1.05 s (3a 1.11 s) - item 3b's ageing tri-state
+and `nnew` cost ~45 ms there until `swc_alloc`'s zeroing went word-wise (format/swc_format.c).
 
 13400 cycles is a first guess at the MiSTer's ao486 (half the DX2-66); the real MiSTer is checked at
 integration.
@@ -267,9 +282,9 @@ All three on the i486, season 19, the same moves and hashes as the one call for 
 
 | step | one call @26800 / @13400 | begin @26800 / @13400 | default budget | slices | slowest slice @26800 / @13400 |
 |---|---|---|---|---|---|
-| summer window | 25.2 s / 50.4 s | 1.27 s / 2.55 s | 64 buyers | 34 | 0.87 s / 1.74 s |
-| winter window | 4.4 s / 8.8 s | 1.28 s / 2.57 s | 64 buyers | 20 | 0.20 s / 0.40 s |
-| season end | 3.4 s / 6.7 s | 0.03 s / 0.06 s | 16384 units (`SM_SE_BUDGET`) | 22 | 0.55 s / 1.11 s |
+| summer window | 25.0 s / 50.1 s | 1.25 s / 2.49 s | 64 needs | 455 | 71 ms / 142 ms |
+| winter window | 4.4 s / 8.7 s | 1.26 s / 2.51 s | 64 needs | 227 | 31 ms / 63 ms |
+| season end | 3.4 s / 6.7 s | 0.02 s / 0.05 s | 16384 units (`SM_SE_BUDGET`) | 22 | 0.52 s / 1.05 s |
 
 Since C6 every country is its own season-end group. A group costs and scans only its own clubs
 (the medians: 24 units a club of the group; the skip to the group's next club is one tight loop;
@@ -280,8 +295,8 @@ slowest single item (at budget 256) is 90 ms / 180 ms; sliced in 16384 units it 
 6.8 s. The windows' begin (the level caps, the transfer
 lists, the buyers' draw) is one block of 1.3 s / 2.6 s.
 
-A host that has fewer game days than slices takes `budget = ceil((nbuy - next) / days_left)`
-(~11.5 ms a buyer at 26800, ~23 ms at 13400).
+A host that has fewer game days than slices takes a budget of the needs left over the days left
+(~1.1 ms a need on average at 26800, ~2.2 ms at 13400; a whole buyer at most 23 ms / 46 ms).
 
 ### The league driver
 
@@ -384,11 +399,14 @@ and retire is the career option below.
 
 **Ageing on / off (the career option "Invecchiamento SI / NO", Davide 12/11).** Chosen once at the
 career start and fixed for the whole career; the default is NO (a career from before 4.3 is NO).
-`w->ageing` = 0 is NO, and it is what a zeroed SmWorld gets: for every club alike, at the season end
+`w->ageing` is a tri-state since ABI 7 (MC 15/11): 0 `SM_AGEING_UNSET` (a zeroed SmWorld) is refused by
+`sm_init`, `sm_season_end_begin` and the NAME.MKT reader, so a host that forgets it fails loudly;
+1 `SM_AGEING_NO`: for every club alike, at the season end
 nobody ages, retires or reaches a contract end and no youngsters come; only the unsigned free agents
 still leave the pool (the same rule as with ageing, no draws), so the pool does not grow. The
-windows trade as always, and the squad fixes still fill a squad below its minima. 1 is SI (the
-goldens' default: `sm_run` sets it unless `SM_RUN_FROZEN=1`). Only the season end's steps read it.
+windows trade as always, and the squad fixes still fill a squad below its minima. 2 `SM_AGEING_SI`
+(the goldens' default: `sm_run` sets it unless `SM_RUN_FROZEN=1`, then 1). Only the season end's
+steps read it, as `== SM_AGEING_SI`.
 
 Money bounds (i32): a price is at most 41,699 (value 24,207 x unlisted 1.5 x foreign 1.15); a
 cash goes below 0 only by such refunds, one per human move, so the i32 range holds by orders of
@@ -424,14 +442,14 @@ short), of 7 (league legs of 50 matches), and plain in slices of 13: 5 x 26 runs
 corrupt copies refused); and the undo
 self-test.
 
-## 5b. NAME.MKT, the save (market/sm_mkt.c, ABI 4)
+## 5b. NAME.MKT, the save (market/sm_mkt.c, ABI 4; format 2 since ABI 7)
 
 The Mod saves a career's market next to its .CAR as NAME.MKT (MC 13/11: one format, the engine's). `sm_mkt_save`
 writes it through the host's `put(ctx, p, n)` (the first error < 0 is returned at once and nothing more is written:
 the host's atomic save then drops the file); `sm_mkt_begin` / `_feed` / `_end` read it as a stream, chunks of any
 size, into a world that holds the shipped snapshot (sm_smw), a fresh arena and the host's arrays.
 
-- Layout v1 (little-endian): a 128-B header (tag 'SMK1', format 1, the rules version, the file size, the 9 section
+- Layout, format 2 (little-endian; ABI 7, 15/11: a format-1 file is refused, no migration): a 128-B header (tag 'SMK1', format 2, the rules version, the file size, the 9 section
   sizes, the .CAR's FNV-1a and SmLeague.played's - the host's pairing -, world id, the 'MK' byte's copy, the world's
   scalars), then hpid (32 x u32, the human squad's record -> pid), C6 (per country u8 last season end + u16 year
   counter, 256 each, reserved: 0 until C6), level_base / level_youth, the players (16 B each), the clubs (the
@@ -440,7 +458,8 @@ size, into a world that holds the shipped snapshot (sm_smw), a fresh arena and t
   same field tables; writer and reader walk the same phase sequence.
 - The header's byte +112 is the **mode** (MC 14/11): 0 = the full state (`SM_MKT_MODE_FULL`), the only form written
   and read today; a later form (e.g. compressed) gets its own value under the same format id, and this reader refuses
-  any other value. +113..127 stay 0.
+  any other value. +114 is `nnew` (u16, ABI 7: <= np, 0 unless `open` is 1 or 3); +25 the ageing (1 NO, 2 SI; 0
+  refused); `open` 0..3. +113 and +116..127 stay 0.
 - Refused (SM_E_ARG, the market-off path; never a crash): another tag / format / rules version / mode, a size other than
   the header's counts give, the loading world's nc / nkeys / start year different (another world), np past cap,
   any field out of range, players not ascending or past next_pid, a club list naming a player of another club or
