@@ -113,7 +113,7 @@ static int32_t value(uint32_t q16, int32_t age)
 {
     int b = 0;
     while (b < 4 && age > sm_age_bands[b]) b++;
-    return (int32_t)(sm_val_base[q16] * sm_age_fac256[b] >> 8);
+    return (int32_t)((uint32_t)sm_val_base[q16] * sm_age_fac256[b] >> 8);
 }
 static int32_t val(const SmWorld *w, const SmPlayer *p) { return value(p->q, age_of(w, p)); }
 
