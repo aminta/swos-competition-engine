@@ -182,7 +182,7 @@ void bench_main(void)
     pit(1193);                                   /* 1000.15 Hz */
     __asm__ volatile("sti");
 
-    if (rd() != 0x31424D53u) { put_s("error STATE.BIN magic\n"); goto done; }   /* 'SMB1' */
+    if (rd() != 0x32424D53u) { put_s("error STATE.BIN magic\n"); goto done; }   /* 'SMB2' (+ ageing) */
     for (i = 0; i < 5; i++) sz[i] = rd();
     if (sz[0] != sizeof(SmPlayer) || sz[1] != sizeof(SmClub) || sz[2] != sizeof(SmCountry) || sz[3] != sizeof(SmLevel) ||
         sz[4] != sizeof(SmDiv)) { put_s("error record sizes\n"); goto done; }
@@ -191,7 +191,7 @@ void bench_main(void)
     w.seed = rd(); w.seed |= (uint64_t)rd() << 32;
     w.season = rd(); w.profile = (uint8_t)rd(); w.q0 = (int32_t)rd(); w.drift = (int32_t)rd(); w.base_min = (int32_t)rd();
     for (r = 0; r < SM_ROLES; r++) w.nl[r] = rd();
-    w.lst_np = rd(); s = rd(); nt = rd();
+    w.lst_np = rd(); s = rd(); nt = rd(); w.ageing = (uint8_t)rd();   /* (SMB1 left it 0: no ageing, 15/11) */
     w.cap = w.np + 16384;                        /* (sm_room: <= 3 a club at the season end) */
     {
         const SmPlayer *p = take(w.np * sizeof(SmPlayer));

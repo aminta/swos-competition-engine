@@ -108,7 +108,7 @@ static void dump(const SmWorld *w, const char *dir, uint32_t s, const SmTable *t
     uint32_t i, r;
     snprintf(fn, sizeof fn, "%s/STATE.BIN", dir);
     if (!(f = fopen(fn, "wb"))) die(fn);
-    put(f, "SMB1", 4);
+    put(f, "SMB2", 4);                     /* (SMB2: + ageing, 15/11) */
     put32(f, sizeof(SmPlayer)); put32(f, sizeof(SmClub)); put32(f, sizeof(SmCountry)); put32(f, sizeof(SmLevel));
     put32(f, sizeof(SmDiv));
     put32(f, w->np); put32(f, w->nc); put32(f, w->nco); put32(f, w->nlv); put32(f, w->ndv); put32(f, w->nkeys);
@@ -116,7 +116,7 @@ static void dump(const SmWorld *w, const char *dir, uint32_t s, const SmTable *t
     put32(f, w->season); put32(f, w->profile); put32(f, (uint32_t)w->q0); put32(f, (uint32_t)w->drift);
     put32(f, (uint32_t)w->base_min);
     for (r = 0; r < SM_ROLES; r++) put32(f, w->nl[r]);
-    put32(f, w->lst_np); put32(f, s); put32(f, nt);
+    put32(f, w->lst_np); put32(f, s); put32(f, nt); put32(f, w->ageing);
     put(f, w->pl, w->np * sizeof *w->pl);
     put(f, w->cl, w->nc * sizeof *w->cl);
     put(f, w->co, w->nco * sizeof *w->co);
