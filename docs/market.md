@@ -29,7 +29,7 @@ results from the clubs' XI strengths; the host hands all the final tables to the
 | `sm_init(season)` | once, at the start of a career (season 1), or the host's restart at season S | the money (income, cash), brands, the youngsters' nationality per club; `season = S`. **A fresh market starting at season S = the shipped world, ages advanced to S, no history** (born years kept, so every age is start_year + S - 1 - born; the values read those ages). The host's restart after a missing or refused NAME.MKT, at the career's next season end (MC 13/11 S2, ABI 5). `make market-check`'s st3- runs: from season 3 for 2 seasons = oracle_i's `run(start=3)` |
 | `sm_window(kind 0, 2s)` | summer, from season 2 | lists the surplus players, picks the active buyers, fills their needs and upgrades, then fixes every squad (minima per role, 16..30 players) |
 | `sm_window(kind 1, 2s+1)` | winter | the same with the winter profile |
-| `sm_season_end` | after the last match day | places, streaks, brands, promotions and relegations, ageing, retirements, contract ends, youngsters, income and cash; `season + 1` |
+| `sm_season_end(cset, cs, native)` | a country's last match day (C6: c-calendar-contract.md) | for the countries in `cset` (bits by league country; NULL: every country not ended in career season `cs` yet), each from its tables: places, streaks, brands, promotions and relegations, then on the country's own substreams (seed, cs, purpose, its index) ageing, retirements, contract ends, its levels' medians, youngsters, income and cash. `native`: then the native group (key 0xFFFF: clubs with no league, free agents, movers into countries that already ended); a native end runs in two rounds: every group's ageing and contract ends, then the drift and `season + 1`, then every group's medians, youngsters and money (its youngsters see its drift, as before C6; a country ending alone uses the last native end's drift). A country ends once a career season (`SmWorld.c6`); one ending after the native end has `cs = season - 1`. Each player ages exactly once a career season (`SM_F_AGED`, the career season's parity). The pids of new players are the only value that depends on the order of the ends |
 | `sm_hash` | any time | FNV-1a of the players and of the clubs (the trace's two columns) |
 | `sm_window_begin` + `sm_window_step(budget)` | the same window in slices | begin: the caps, the transfer lists, the buyers and their order; each step the next `budget` units (a buyer, or at the end the fills; 0: all). Any budgets give `sm_window`'s moves and hashes (section 5) |
 | `sm_note_move(pid, to, price, from_seen, block)` | between two steps (or outside a window) | the host's own move (the human's); the human always wins over CPU moves not shown yet: see "The human's moves" in section 5 |
@@ -156,10 +156,15 @@ invented clubs and players, 64 clubs and 1,387 players, in four countries:
 - a single division of 8;
 - a pool of 6 clubs with no league.
 
-`tools/cpumarket/smw.py` writes the world as loaded (`world.smw`), the driver's final tables for
-20 seasons (`tables-<profile>-s<seed>.smt`), and v3i's moves and trace as the goldens.
-`tests/market/sm_run.c` loads them and plays `oracle_i.run()`'s order: init, then per season the
-summer window (from season 2), the winter window and the season end. `tests/market/check.sh`
+`tools/cpumarket/smw.py` writes the world as loaded (`world.smw`), the run's events for 20 seasons
+(`tables-<profile>-s<seed>.smt`, SMT2: the windows, the league halves and the season ends with the
+driver's final tables), and v3i's moves and trace as the goldens. `tests/market/sm_run.c` loads them
+and plays `oracle_i.run()`'s order as the file gives it: init, then per season the summer window
+(from season 2), the winter window and the season end(s). The C6 runs (`tables-c6-`, `plan-`,
+`golden-c6-`: BBB ends before the winter window, AAA at the native end, CCC after it) have three
+season ends a season (trace `country-end` / `season-end`). The order test (the Mod's
+`test_mktbin_c6_order`): two country ends of one career season swapped give the same world but for
+the pids. `tests/market/check.sh`
 compares the trace (both hashes after every step) and the moves byte for byte, and prints the
 first line that differs.
 

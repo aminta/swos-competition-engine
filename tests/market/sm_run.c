@@ -7,7 +7,7 @@
    oracle does. By default the engine keeps its role lists (SmWorld.lst) and the host compacts after every season
    end (sm_compact); SM_RUN_PLAIN=1: neither (the lists rebuilt in every window, the retired records left in pl).
 
-   sm_run WORLD.smw TABLES.smt PROFILE(realistic|calm) SEED MOVES.tsv TRACE.tsv [SEASONS] */
+   sm_run WORLD.smw TABLES.smt (SMT2) PROFILE(realistic|calm) SEED MOVES.tsv TRACE.tsv [SEASONS] */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +15,13 @@
 #include "swosmarket.h"
 
 static unsigned char *buf;
+typedef struct {                                /* an SMT2 event: 'W' window / 'H' league half / 'E' season end */
+    uint8_t type, kind;                         /* kind: the window's (0 summer, 1 winter), the leg, the native flag */
+    uint16_t season;                            /* (E: the career season it belongs to) */
+    uint32_t wno, nco, nt;
+    uint8_t cset[SM_MKT_NCO / 8];
+    SmTable *t;
+} Ev;
 static size_t blen, bpos;
 
 static void die(const char *m) { fprintf(stderr, "sm_run: %s\n", m); exit(2); }
@@ -334,10 +341,16 @@ static void undo_test(const SmWorld *w0, SwcArena *a)
     fprintf(stderr, "sm_run: undo test (purchase + release of the same player, then the human's buy): ok\n");
 }
 
+/* the season end being run (C6: an 'E' event of the SMT2 file): its countries (bits), career season, native flag */
+static uint8_t e_cset[SM_MKT_NCO / 8];
+static uint32_t e_cs;
+static int e_native;
+static uint8_t c6buf[SM_MKT_NCO];               /* SmWorld.c6 (the exe's: SmMktHost.c6_season) */
+
 static int call(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt, SmMoves *mv, SwcArena *a)
 {
     mv->n = 0;
-    return what == 2 ? sm_season_end(w, t, nt, mv, a) : sm_window(w, what, 2 * s + (uint32_t)what, mv, a);
+    return what == 2 ? sm_season_end(w, t, nt, e_cset, e_cs, e_native, mv, a) : sm_window(w, what, 2 * s + (uint32_t)what, mv, a);
 }
 
 /* SM_RUN_PIDMAP=V1:V2 (before sm_init; tests/market/sample/PIDMAP.W5 and PIDMAP-v2.W5, pidmap.py on the sample world):
@@ -438,7 +451,7 @@ static void open_test(SmWorld *w, SwcArena *a)
     sm_hash(w, &hp, &hc);
     e1 = sm_compact(w, &d);
     e2 = sm_window_begin(w, &w2, 0, 1, a);
-    e3 = sm_season_end_begin(w, &se, 0, 0, a);
+    e3 = sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, a);
     if (w->open == 2 && w->np) e4 = sm_note_move(w, w->pl[0].pid, SM_FA, 0, w->pl[0].club, 0);
     if (league) { SmLeague l2 = lg; l2.phase = 0; if (sm_league_begin(w, &l2, 0) != SM_E_OPEN) e4 = -100; }
     sm_hash(w, &hp2, &hc2);
@@ -537,6 +550,7 @@ static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
     if (!force && mkt_calls++ % mkt_every) { mkt_n--; return; }
     chunk = chunks[k % 4];
     mkt_host(&h, k);
+    if (w->c6) memcpy(h.c6_season, w->c6, w->nco);   /* (C6: the exe's c6 is this block's) */
     check(sm_mkt_save(w, &win, &se, &lg, mv, &h, mput, &m1), "sm_mkt_save");
     if (m1.n > mkt_max) mkt_max = m1.n;
     if (chunk == 1 && (mkt_chunk1++ % 16)) chunk = 0;          /* (1-byte chunks: one boundary in 16 of theirs) */
@@ -553,6 +567,7 @@ static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
     check(sm_mkt_save(&x.w, &x.win, &x.se, &x.lg, &x.mv, &x.h, mput, &m2), "sm_mkt_save (loaded)");
     if (m2.n != m1.n || memcmp(m1.b, m2.b, m1.n)) die("mkt test: the loaded world saves other bytes");
     x.w.lst = w->lst;                            /* (host-owned kept lists: lst_np = 0, the next step rebuilds them) */
+    if (w->c6) { memcpy(c6buf, x.h.c6_season, x.w.nco); x.w.c6 = c6buf; }
     *w = x.w, *a = x.a, win = x.win, se = x.se, lg = x.lg;
     free(mv->m); *mv = x.mv;                     /* (the moves so far: the block log, read back) */
     x.mv.m = 0;
@@ -625,8 +640,16 @@ static void full_se(SmWorld *w, SmMoves *mv, SwcArena *a, int begin, const SmTab
     SmSeasonEnd keep_ = se;
     int e;
     sm_hash(w, &hp, &hc);
-    w->cap = w->np + sm_room(w, 2) - 1;
-    e = begin ? sm_season_end_begin(w, &se, t, nt, a) : sm_season_end_step(w, &se, se_budget, mv, a);
+    if (begin) w->cap = w->np + sm_room(w, 2) - 1;
+    else {                                       /* the first step: 3 records a club of the ending groups, one short */
+        uint32_t i, n = 0, co;
+        for (i = 0; i < w->nc; i++) {
+            co = w->cl[i].lcountry;
+            n += co < w->nco ? (e_cset[co >> 3] >> (co & 7u)) & 1u : (uint32_t)e_native;
+        }
+        w->cap = w->np + (uint32_t)(SM_YOUTH_MIN + SM_YOUTH_N - 1) * n - 1;
+    }
+    e = begin ? sm_season_end_begin(w, &se, t, nt, e_cset, e_cs, e_native, a) : sm_season_end_step(w, &se, se_budget, mv, a);
     sm_hash(w, &hp2, &hc2);
     if (e != SM_E_FULL || hp2 != hp || hc2 != hc || w->np != np || mv->n != nmv || a->used != used || w->next_pid != nx ||
         w->lst_np != lnp || w->season != season || memcmp(&keep_, &se, sizeof se)) {
@@ -642,7 +665,7 @@ static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, Swc
     int e, first = 1, first_more = 1;
     mv->n = 0;
     if (full) full_se(w, mv, a, 1, t, nt);
-    if ((e = sm_season_end_begin(w, &se, t, nt, a))) return e;
+    if ((e = sm_season_end_begin(w, &se, t, nt, e_cset, e_cs, e_native, a))) return e;
     do {
         if (full && first) full_se(w, mv, a, 0, t, nt);
         first = 0;
@@ -805,7 +828,7 @@ done:
 
 /* SM_RUN_LEAGUE="C..." (country indices, or "none"): the league driver plays every division of the other countries
    (sm_league_*: leg 0 after the summer window, leg 1 after the winter one), the file's tables give the host's (those
-   countries'); the merged tables (global division order) go to sm_season_end and to SM_RUN_TABLES_OUT (SMT1, for
+   countries'); the merged tables (global division order) go to sm_season_end and to SM_RUN_TABLES_OUT (SMT2, for
    check.sh to compare with the file: the oracle's SeasonI). SM_RUN_LG_BUDGET=N (default: SM_RUN_BUDGET): the legs
    in slices of N matches;
    between two slices the season end's begin must say SM_E_OPEN. */
@@ -827,7 +850,7 @@ static void leg(SmWorld *w, int l, SwcArena *a)
         if (e == SM_MORE) {
             uint32_t hp, hc, hp2, hc2;
             sm_hash(w, &hp, &hc);
-            if (sm_season_end_begin(w, &se, 0, 0, a) != SM_E_OPEN) die("season end begin in a leg: SM_E_OPEN wanted");
+            if (sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, a) != SM_E_OPEN) die("season end begin in a leg: SM_E_OPEN wanted");
             sm_hash(w, &hp2, &hc2);
             if (hp != hp2 || hc != hc2) die("season end begin in a leg changed the state");
             nopen++;
@@ -851,16 +874,7 @@ static uint32_t lg_tables(SmWorld *w, const SmTable *ft, uint32_t fn, SwcArena *
         }
     }
     for (i = 0; i < nt; i++) lg_matches += (uint32_t)lg_t[i].n * (lg_t[i].n - 1u);
-    if (lg_out) {
-        uint16_t x = (uint16_t)na;
-        fwrite(&x, 2, 1, lg_out);
-        for (i = 0; i < na; i++) {
-            uint16_t h[3] = { lg_all[i].country, lg_all[i].local, lg_all[i].n };
-            fwrite(h, 2, 3, lg_out);
-            fwrite(lg_all[i].rows, 2, 3u * lg_all[i].n, lg_out);
-        }
-    }
-    return na;
+    return na;                                   /* (main writes them into SM_RUN_TABLES_OUT's E event) */
 }
 
 /* SM_RUN_SKILLS=TMPL (SM_TMPL_SIZE B, the exe's tables) [SM_RUN_SKILLS_OLD=RECS: n x 6 B = pos, skills[4], value]:
@@ -913,8 +927,8 @@ int main(int argc, char **argv)
     uint32_t np, nc, nco, ndv, i, j, s, seasons, nseas;
     /* SM_RUN_START=S: a fresh market from season S (sm_init's season, ABI 5; the tables file's seasons are S, S + 1..) */
     uint32_t start = getenv("SM_RUN_START") && *getenv("SM_RUN_START") ? (uint32_t)atoi(getenv("SM_RUN_START")) : 1u;
-    SmTable **tabs;
-    uint32_t *ntab;
+    Ev *ev;
+    uint32_t nev, iev;
     uint16_t *rows;
     size_t nrows = 0, tlen;
     unsigned char *tb;
@@ -964,24 +978,42 @@ int main(int argc, char **argv)
     mkt_test = getenv("SM_RUN_MKT_TEST") && *getenv("SM_RUN_MKT_TEST") == '1';
     if (getenv("SM_RUN_MKT_EVERY")) mkt_every = (uint32_t)atoi(getenv("SM_RUN_MKT_EVERY")) | 1u;   /* (odd: positions move) */
     tb = slurp(argv[2], &tlen); buf = tb; blen = tlen; bpos = 0;
-    if (blen < 4 || memcmp(buf, "SMT1", 4)) die("not SMT1");
+    if (blen < 12 || memcmp(buf, "SMT2", 4)) die("not SMT2");
     bpos = 4;
+    if (u16() != 2) die("SMT2 version");
     seasons = u16();
-    if (nseas && nseas < seasons) seasons = nseas;
-    tabs = calloc(seasons, sizeof *tabs);
-    ntab = calloc(seasons, sizeof *ntab);
+    nev = u16(); nev |= u16() << 16;
+    ev = calloc(nev ? nev : 1, sizeof *ev);
     rows = malloc(tlen);
-    if (!tabs || !ntab || !rows) die("memory");
-    for (s = 0; s < seasons; s++) {
-        ntab[s] = u16();
-        tabs[s] = calloc(ntab[s] ? ntab[s] : 1, sizeof **tabs);
-        for (i = 0; i < ntab[s]; i++) {
-            SmTable *t = &tabs[s][i];
+    if (!ev || !rows) die("memory");
+    for (iev = 0; iev < nev; iev++) {           /* (the events: smw.py's head comment) */
+        Ev *e = &ev[iev];
+        uint32_t n;
+        e->type = buf[bpos++];
+        e->kind = buf[bpos++];
+        e->season = u16();
+        if (e->type == 'W') { e->wno = u16(); e->wno |= u16() << 16; continue; }
+        if (e->type != 'H' && e->type != 'E') die("SMT2: an event type");
+        n = u16();
+        for (i = 0; i < n; i++) {
+            uint32_t co = u16();
+            if (co >= nco) die("SMT2: a country");
+            e->cset[co >> 3] |= (uint8_t)(1u << (co & 7u));
+            e->nco++;
+        }
+        if (e->type == 'H') continue;
+        e->nt = u16();
+        e->t = calloc(e->nt ? e->nt : 1, sizeof *e->t);
+        if (!e->t) die("memory");
+        for (i = 0; i < e->nt; i++) {
+            SmTable *t = &e->t[i];
             t->country = (uint16_t)u16(); t->local = (uint16_t)u16(); t->n = (uint16_t)u16();
             t->rows = rows + nrows;
             for (j = 0; j < 3u * t->n; j++) rows[nrows++] = (uint16_t)u16();
         }
     }
+    if (bpos != blen) die("SMT2: trailing bytes");
+    if (nseas && nseas < seasons) seasons = nseas;
 
     arena_cap = getenv("SM_RUN_ARENA") ? (uint32_t)strtoul(getenv("SM_RUN_ARENA"), 0, 10) : 0;
     a.size = arena_cap ? arena_cap : 64u << 20;
@@ -1062,6 +1094,7 @@ int main(int argc, char **argv)
         if (sm_init(&t, seed, (uint8_t)profile, 0, &a) != SM_E_ARG) die("sm_init: season 0 accepted");
         if (a.used != used) die("sm_init: a refusal took arena");
     }
+    w.c6 = c6buf;                               /* (C6: per league country its last season end) */
     check(sm_init(&w, seed, (uint8_t)profile, start, &a), "sm_init");
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {
@@ -1081,31 +1114,68 @@ int main(int argc, char **argv)
         }
         lg.played = lg_played;
         lg_budget = getenv("SM_RUN_LG_BUDGET") ? (uint32_t)atoi(getenv("SM_RUN_LG_BUDGET")) : budget;
-        if (getenv("SM_RUN_TABLES_OUT")) {
-            uint16_t x = (uint16_t)seasons;
+        if (getenv("SM_RUN_TABLES_OUT")) {   /* (the input file again, the E events' tables the driver's + the host's) */
             if (!(lg_out = fopen(getenv("SM_RUN_TABLES_OUT"), "wb"))) die("SM_RUN_TABLES_OUT");
-            fwrite("SMT1", 1, 4, lg_out); fwrite(&x, 2, 1, lg_out);
+            fwrite(tb, 1, 12, lg_out);
         }
     }
     trace(ft, "init", start, 0, &w);
-    for (s = start; s < start + seasons; s++) {
-        const SmTable *st = tabs[s - start];
-        uint32_t snt = ntab[s - start];
-        if (s == dump_s) dump(&w, strchr(getenv("SM_RUN_DUMP"), ':') + 1, s, tabs[s - start], ntab[s - start]);
-        if (job_s && s == job_s) { w.human = (uint16_t)(job_c + 1u); w.human2 = 0; }   /* (the host: CT synced before) */
-        if (s > 1) {
-            step(&w, 0, s, 0, 0, &mv, &a);
-            moves(fm, &mv); trace(ft, "summer", s, mv.n, &w);
+    for (iev = 0; iev < nev; iev++) {           /* oracle_i.run()'s order, as the SMT2 file gives it (C6) */
+        Ev *e = &ev[iev];
+        const SmTable *st = e->t;
+        uint32_t snt = e->nt;
+        s = e->season;
+        if (s >= start + seasons) break;
+        if (e->type == 'W') {
+            if (e->kind == 0 && s == dump_s) {   /* (SM_RUN_DUMP: this season's native end's tables) */
+                for (j = iev; j < nev && !(ev[j].type == 'E' && ev[j].kind && ev[j].season == s); j++) {}
+                if (j == nev) die("SM_RUN_DUMP: no native end");
+                dump(&w, strchr(getenv("SM_RUN_DUMP"), ':') + 1, s, ev[j].t, ev[j].nt);
+            }
+            if (e->kind == 0 && job_s && s == job_s) { w.human = (uint16_t)(job_c + 1u); w.human2 = 0; }   /* (the host: CT synced before) */
+            if (e->wno != 2u * s + e->kind) die("SMT2: a window number");
+            step(&w, e->kind, s, 0, 0, &mv, &a);
+            moves(fm, &mv); trace(ft, e->kind ? "winter" : "summer", s, mv.n, &w);
+            if (mkt_test) mkt_rt(&w, &a, &mv, 1);
+        } else if (e->type == 'H') {
+            if (league) {
+                if (e->nco != nco) die("SM_RUN_LEAGUE: the league driver with every country in one group only");
+                leg(&w, e->kind, &a);
+            }
+        } else {
+            if (league && e->kind) { snt = lg_tables(&w, st, snt, &a); st = lg_all; }
+            else if (league) die("SM_RUN_LEAGUE: a country end (the league driver runs the all-native plan only)");
+            if (lg_out) {                        /* (the event as read, its tables the merged ones) */
+                uint16_t x[3] = { (uint16_t)e->nco, 0, 0 };
+                uint8_t h2[2] = { 'E', (uint8_t)e->kind };
+                uint32_t k;
+                fwrite(h2, 1, 2, lg_out); fwrite(&e->season, 2, 1, lg_out); fwrite(x, 2, 1, lg_out);
+                for (k = 0; k < nco; k++) if ((e->cset[k >> 3] >> (k & 7u)) & 1u) { x[0] = (uint16_t)k; fwrite(x, 2, 1, lg_out); }
+                x[0] = (uint16_t)snt; fwrite(x, 2, 1, lg_out);
+                for (k = 0; k < snt; k++) {
+                    x[0] = st[k].country; x[1] = st[k].local; x[2] = st[k].n;
+                    fwrite(x, 2, 3, lg_out);
+                    fwrite(st[k].rows, 2, 3u * st[k].n, lg_out);
+                }
+            }
+            memcpy(e_cset, e->cset, sizeof e_cset);
+            e_cs = s;
+            e_native = e->kind;
+            step(&w, 2, s, st, snt, &mv, &a);
+            moves(fm, &mv); trace(ft, e->kind ? "season-end" : "country-end", s, mv.n, &w);
             if (mkt_test) mkt_rt(&w, &a, &mv, 1);
         }
-        if (league) leg(&w, 0, &a);
-        step(&w, 1, s, 0, 0, &mv, &a);
-        moves(fm, &mv); trace(ft, "winter", s, mv.n, &w);
-        if (mkt_test) mkt_rt(&w, &a, &mv, 1);
-        if (league) { leg(&w, 1, &a); snt = lg_tables(&w, st, snt, &a); st = lg_all; }
-        step(&w, 2, s, st, snt, &mv, &a);
-        moves(fm, &mv); trace(ft, "season-end", s, mv.n, &w);
-        if (mkt_test) mkt_rt(&w, &a, &mv, 1);
+        if (lg_out && e->type != 'E') {         /* (W / H as read) */
+            uint8_t h2[2] = { e->type, e->kind };
+            fwrite(h2, 1, 2, lg_out); fwrite(&e->season, 2, 1, lg_out);
+            if (e->type == 'W') fwrite(&e->wno, 4, 1, lg_out);
+            else {
+                uint16_t x = (uint16_t)e->nco;
+                uint32_t k;
+                fwrite(&x, 2, 1, lg_out);
+                for (k = 0; k < nco; k++) if ((e->cset[k >> 3] >> (k & 7u)) & 1u) { x = (uint16_t)k; fwrite(&x, 2, 1, lg_out); }
+            }
+        }
     }
     fclose(fm); fclose(ft);
     if (lg_out) fclose(lg_out);
@@ -1116,6 +1186,7 @@ int main(int argc, char **argv)
         SmMktHost h;
         FILE *f = fopen(getenv("SM_RUN_MKT_OUT"), "wb");
         mkt_host(&h, 0);
+        memcpy(h.c6_season, w.c6, w.nco);        /* (C6: the exe's c6 is this block's) */
         check(sm_mkt_save(&w, &win, &se, &lg, &mv, &h, mput, &m), "sm_mkt_save");
         if (!f || fwrite(m.b, 1, m.n, f) != m.n || fclose(f)) die("SM_RUN_MKT_OUT");
         free(m.b);

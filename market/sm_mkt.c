@@ -53,7 +53,9 @@ static const Fld f_win[] = {
     F(0, 1, 2, SmWin, phase), F(1, 1, 2, SmWin, kind), F(2, 2, 2, SmWin, nbuy), F(4, 2, 2, SmWin, next),
     F(6, 2, 2, SmWin, pad), F(8, 4, 2, SmWin, wno), F(12, 16, 2, SmWin, rng),
 };
-static const Fld f_se[] = { F(0, 1, 3, SmSeasonEnd, phase), F(4, 4, 3, SmSeasonEnd, next) };
+static const Fld f_se[] = { F(0, 1, 3, SmSeasonEnd, phase), F(1, 1, 3, SmSeasonEnd, native), F(2, 2, 3, SmSeasonEnd, cs),
+                            F(4, 2, 3, SmSeasonEnd, grp), F(6, 2, 3, SmSeasonEnd, pad), F(8, 4, 3, SmSeasonEnd, next),
+                            F(12, 32, 3, SmSeasonEnd, rng), F(44, 32, 3, SmSeasonEnd, cset) };   /* (SM_SE_HEAD 76, C6) */
 static const Fld f_lg[] = { F(0, 1, 4, SmLeague, phase), F(1, 1, 4, SmLeague, leg), F(2, 1, 4, SmLeague, done),
                             F(4, 2, 4, SmLeague, next) };
 #undef F
@@ -110,7 +112,8 @@ __attribute__((noinline)) static uint8_t *region(SmMkt *s, uint32_t *n)         
     case PH_WINH: p = s->b, *n = 28; break;
     case PH_WINO: p = (uint8_t *)s->win->order, *n = 2u * w->nc; break;
     case PH_WINC: p = (uint8_t *)s->win->cap, *n = 4u * w->nkeys; break;
-    case PH_SEH:  case PH_LGH: p = s->b, *n = 8; break;
+    case PH_SEH:  p = s->b, *n = SM_SE_HEAD; break;
+    case PH_LGH:  p = s->b, *n = 8; break;
     case PH_SES:  p = (uint8_t *)s->se->smed, *n = 4u * w->nkeys; break;
     case PH_LGR:  p = (uint8_t *)s->lg->row, *n = 8u * w->nc; break;
     case PH_LGS:  p = (uint8_t *)s->lg->str, *n = 2u * w->nc; break;
@@ -173,7 +176,8 @@ __attribute__((noinline)) static int done(SmMkt *s)                             
         return b[0] > 1 || b[1] > 1 || s->win->nbuy > w->nc || s->win->next > s->win->nbuy ? SM_E_ARG : SM_OK;
     case PH_SEH:
         pack(s->b, rec, f_se, NF(f_se), 1);
-        return b[0] > 5 || b[1] || b[2] || b[3] ? SM_E_ARG : SM_OK;
+        return b[0] > 5 || b[1] > 1 || b[6] || b[7] || (s->se->grp != SM_SE_NATIVE && s->se->grp >= w->nco)
+               || s->se->next > (uint32_t)w->nc + 1u ? SM_E_ARG : SM_OK;
     case PH_LGH:
         pack(s->b, rec, f_lg, NF(f_lg), 1);
         return b[0] > 1 || b[1] > 1 || b[2] > 3 || b[3] || b[6] || b[7] || s->lg->next > w->ndv ? SM_E_ARG : SM_OK;
