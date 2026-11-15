@@ -715,7 +715,7 @@ int sm_compact(SmWorld *w, uint32_t *dropped)
 uint32_t sm_room(const SmWorld *w, int what)
 {
     uint32_t i, r, n = 0;
-    if (what == 2) return (uint32_t)(SM_YOUTH_MIN + SM_YOUTH_N - 1) * w->nc;
+    if (what == 2) return (uint32_t)(SM_YOUTH_MIN + SM_YOUTH_N - 1 + ROLE_MIN[SM_G]) * w->nc;   /* (+ youth GKs) */
     if (what == SM_ROOM_NOTE_NEW) return SM_NOTE_NEW_MAX;
     for (i = 0; i < w->nc; i++) {                /* fix_squads' fills: the role minima, then the squad minimum */
         const SmClub *c = &w->cl[i];
@@ -1344,14 +1344,16 @@ static uint32_t se_need(const SmWorld *w, const SmSeasonEnd *s)
 {
     uint32_t i, n = 0, co, g;
     int all = s->native && !se_round2(w, s);     /* (a native end's round 1: every group's money is still to do) */
-    if (s->phase > SE_MONEY) return 0;
+    if (!s->phase) return 0;
     for (i = 0; i < w->nc; i++) {
         co = w->cl[i].lcountry;
         if (co < w->nco) { if (!cset_has(s, co)) continue; g = co; }
         else { if (!s->native) continue; g = SM_SE_NATIVE; }
-        if (all || g > s->grp || (g == s->grp && (s->phase < SE_MONEY || i >= s->next))) n++;
+        n += ROLE_MIN[SM_G];                     /* (the end's youth goalkeepers, entering SE_LISTS) */
+        if (s->phase <= SE_MONEY && (all || g > s->grp || (g == s->grp && (s->phase < SE_MONEY || i >= s->next))))
+            n += SM_YOUTH_MIN + SM_YOUTH_N - 1;
     }
-    return (uint32_t)(SM_YOUTH_MIN + SM_YOUTH_N - 1) * n;
+    return n;
 }
 
 static int cmp_fa(const void *ctx, uint32_t a, uint32_t b)       /* the free agents' canonical order: (born, role,
@@ -1486,6 +1488,21 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             }
             continue;
         }
+        if (s->phase == SE_LISTS && w->ageing == SM_AGEING_SI)   /* MC 15/11 (h3, decision a): nobody starts a season
+                                                    below ROLE_MIN G - after every group of the end, a club of it still
+                                                    below gets youth goalkeepers up to it (oracle_i youth_gk; stream ygk
+                                                    of the club; pids after every youngster of the end). Idempotent: a
+                                                    slice that stops for the lists runs it again as a no-op */
+            for (i = 0; i < w->nc; i++) {
+                SmClub *c = &w->cl[i];
+                SwcRng gr;
+                uint32_t g = 0, co = c->lcountry;
+                if ((co < w->nco ? !cset_has(s, co) : !s->native) || is_human(w, i)) continue;
+                while (c->rc[SM_G] < ROLE_MIN[SM_G] && c->n < SM_SQUAD_MAX) {
+                    if (!g++) stream_s(&gr, w, s->cs, "ygk", i);
+                    if ((e = make_player(w, c, 1, SM_G, SM_R_ROLE_MIN, o, &gr, s->cs + 1u))) goto out;
+                }
+            }
         if (s->phase == SE_LISTS) {              /* (the new levels and q: the next windows' lists) */
             if (budget && done && done + SM_SE_W_LISTS * w->np > budget) { e = SM_MORE; goto out; }
             if (w->lst) { if ((e = lists_build(w, w->lst, w->nl, a))) goto out; w->lst_np = w->np; }
