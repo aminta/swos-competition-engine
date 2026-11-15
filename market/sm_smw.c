@@ -4,7 +4,9 @@
    the parse state is the caller's SmSmw. Freestanding: no libc. */
 #include "swosmarket.h"
 
-enum { PH_HEAD, PH_CO, PH_LV, PH_DV, PH_CL, PH_CP, PH_PL, PH_DONE, PH_BAD };
+enum { PH_HEAD, PH_CO, PH_LV, PH_DV, PH_CL, PH_CP, PH_PL, PH_DONE, PH_BTAG, PH_BR, PH_BDONE, PH_BAD };
+
+#define SMW_BRD0 0x30445242u                                     /* 'BRD0': the optional brand0 table */
 
 static const uint8_t w_head[9] = { 4, 4, 4, 4, 2, 2, 2, 2, 2 };   /* tag, version, np, nc, nco, ndv, nkeys, -, year */
 static const uint8_t w_dv[5] = { 2, 2, 1, 1, 2 };                 /* country, local, promoted, relegated, size */
@@ -17,6 +19,7 @@ static uint32_t width(const SmSmw *s)
     case PH_DV:   return w_dv[s->f];
     case PH_PL:   return w_pl[s->f];
     case PH_CP:   return 4;
+    case PH_BTAG: return 4;
     default:      return 2;                                       /* (countries, levels, clubs: u16 fields) */
     }
 }
@@ -118,6 +121,7 @@ static int put(SmSmw *s, uint32_t v)                              /* one field, 
         if (f == 2) c->div = (int16_t)v;
         if (f == 3) c->level = (uint16_t)v;
         if (f < 4) return SM_OK;
+        c->brand = SM_BRAND_NONE;                                 /* (brand0 from squad value, unless BRD0 says) */
         if (v > SM_SQUAD_MAX) return SM_E_ARG;
         c->n = (uint8_t)v;
         s->f = 0, s->j = 0;
@@ -147,6 +151,19 @@ static int put(SmSmw *s, uint32_t v)                              /* one field, 
         p->club = (int16_t)v, p->pid = s->i;
         s->f = 0, s->i++;
         break;
+    }
+    case PH_BTAG:
+        if (v != SMW_BRD0) return SM_E_ARG;
+        s->f = 0, s->i = 0;
+        s->ph = s->nc ? PH_BR : PH_BDONE;
+        return SM_OK;
+    case PH_BR: {
+        int16_t b = (int16_t)(uint16_t)v;
+        if (b != SM_BRAND_NONE && (b < -SM_BRAND_MAX || b > SM_BRAND_MAX)) return SM_E_ARG;
+        w->cl[s->i].brand = b;
+        s->f = 0;
+        if (++s->i == s->nc) s->ph = PH_BDONE;
+        return SM_OK;
     }
     default:
         return SM_E_STATE;
@@ -210,7 +227,8 @@ int sm_smw_feed(SmSmw *s, const uint8_t *p, uint32_t n)
             if (!n) break;
         }
         n--;
-        if (s->ph == PH_DONE) { s->ph = PH_BAD; return s->err = SM_E_ARG; }    /* (bytes after the snapshot) */
+        if (s->ph == PH_DONE) s->ph = PH_BTAG;                    /* (bytes after the snapshot: the BRD0 table) */
+        else if (s->ph == PH_BDONE) { s->ph = PH_BAD; return s->err = SM_E_ARG; }   /* (bytes after it) */
         s->acc |= (uint32_t)*p++ << 8 * s->k;
         if (++s->k < width(s)) continue;
         e = put(s, s->acc);
@@ -225,7 +243,7 @@ int sm_smw_end(SmSmw *s, uint32_t *used)
     SmWorld *w;
     uint32_t i, j;
     if (!s || s->ph == PH_BAD) return s ? s->err : SM_E_ARG;
-    if (s->ph != PH_DONE) { s->ph = PH_BAD; return s->err = SM_E_ARG; }    /* (a truncated snapshot) */
+    if (s->ph != PH_DONE && s->ph != PH_BDONE) { s->ph = PH_BAD; return s->err = SM_E_ARG; }   /* (truncated) */
     w = s->w;
     for (i = 0; i < w->nc; i++)
         for (j = 0; j < w->cl[i].n; j++) w->cl[i].rc[w->pl[w->cl[i].players[j]].role]++;

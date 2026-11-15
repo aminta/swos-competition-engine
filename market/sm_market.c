@@ -296,7 +296,7 @@ int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, uint32_t season, SwcAren
     if (level_medians(w, key, v, w->nc, med, a, 0, 0)) return SM_E_NOMEM;
     for (i = 0; i < w->nc; i++) {
         SmClub *c = &w->cl[i];
-        c->brand = brand0(v[i], med[c->level]);
+        c->brand = c->brand != SM_BRAND_NONE ? c->brand : brand0(v[i], med[c->level]);   /* (SMW's BRD0: from revenue) */
         c->place = c->nplace = 0;
         c->streak = 0;
         c->income = income(w, c);
@@ -775,6 +775,22 @@ static uint32_t bisect(const uint32_t *lst, uint32_t n, const SmWorld *w, int32_
 /* Floyd's set, kept by the window: a slot is in use when its generation is the call's (no clearing per call) */
 typedef struct { uint32_t val[SM_FLOYD_SLOTS], gen[SM_FLOYD_SLOTS], g; } Floyd;
 
+/* R2C (Davide "Ok r2", MC 15/11; SM_R2_REPLACE): with AGEING NO a CPU club s sells an unlisted player of role `role`
+   and level q only while it has more arrivals of that role at least as good as he is than starters sold so far: the
+   players at s with SM_F_MOVED, this role, q >= q, against s->sold_starters. Both are the window's: sm_window_begin
+   clears every SM_F_MOVED and zeroes sold_starters in the same loop pass, past its last failure point, so an
+   arrival from an earlier window never counts (sm_run's r2scope test). A human's move counts as a CPU one (both set
+   SM_F_MOVED and sold_starters). */
+static uint32_t r2_count(const SmWorld *w, const SmClub *s, int role, int32_t q)
+{
+    uint32_t j, n = 0;
+    for (j = 0; j < s->n; j++) {
+        const SmPlayer *x = &w->pl[s->players[j]];
+        n += (x->flags & SM_F_MOVED) && x->role == role && (int32_t)x->q >= q;
+    }
+    return n;
+}
+
 /* v3i's find: CANDIDATES of the role list's [lo, hi] band (all of it, or Floyd's sample), then the best level among
    those a club can buy (the home market first, with HOME_BIAS), ties by a draw in list order. One scan keeps both
    bests (the home set is a part of the whole), the same sets and draws as v3i's two passes. */
@@ -821,7 +837,8 @@ static int find(SmWorld *w, SwcRng *rng, SmClub *c, int role, int32_t lo, int32_
             const SmClub *s = &w->cl[p->club];
             if (s->n <= SM_SQUAD_MIN || s->rc[role] <= ROLE_MIN[role]) continue;
             if (p->flags & SM_F_LISTED) price = val(w, p) * SM_PRICE_LISTED256 >> 8;
-            else if (s->sold_starters < pf->sell_starters && (s->income < c->income || s->streak >= SM_EXODUS_STREAK))
+            else if (s->sold_starters < pf->sell_starters && (s->income < c->income || s->streak >= SM_EXODUS_STREAK)
+                     && !(SM_R2_REPLACE && w->ageing == SM_AGEING_NO && r2_count(w, s, role, q) <= s->sold_starters))
                 price = val(w, p) * SM_PRICE_UNLISTED256 >> 8;
             else continue;
             home = s->home == c->home;

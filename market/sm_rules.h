@@ -49,6 +49,7 @@
 #define SM_SATIATION16           24
 #define SM_SATIATION_MAX         3
 #define SM_EXODUS_STREAK         2
+#define SM_R2_REPLACE            0
 #define SM_RULES_VERSION         4
 #define SM_LG_STEP               44
 #define SM_LG_BMAX               128

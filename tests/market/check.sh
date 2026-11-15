@@ -13,6 +13,8 @@
 # tables-st<S>-<tag>: a fresh market from season S (sm_init's season, ABI 5, SM_RUN_START=S), golden-st<S>-.
 # tables-c6-<tag>: the C6 world plan (plan-<tag>.txt: BBB ends in slot A, CCC in slot C), golden-c6-.
 # tables-lc6-<tag>: the same plan with the league driver (league-lc6-<tag>.txt): per-country legs, golden-lc6-.
+# tables-rv-<tag>: option 2, brand0 from revenue (world-rv.smw: the snapshot with SMW1's BRD0 table, the Mod's
+# smw.py --revenue on the sample's synthetic revenue-sample.tsv), golden-rv-.
 # SM_RUN_BUDGET (sm_run) applies to every run.
 # sh tests/market/check.sh SM_RUN SAMPLE_DIR OUT_DIR
 set -eu
@@ -30,6 +32,7 @@ for t in "$dir"/tables-*.smt; do
     lg=""
     frz=""
     start=""
+    smw=$dir/world.smw
     base=$tag
     case "$tag" in
         h-*) g=h-; base=${tag#h-}; hum=$dir/human-$base.tsv ;;
@@ -42,11 +45,12 @@ for t in "$dir"/tables-*.smt; do
         st[0-9]*-*) g=${tag%%-*}-; start=${g#st}; start=${start%-}; base=${tag#$g} ;;
         c6-*) g=c6-; base=${tag#c6-} ;;
         lc6-*) g=lc6-; base=${tag#lc6-}; lg=$(cat "$dir/league-lc6-$base.txt") ;;
+        rv-*) g=rv-; base=${tag#rv-}; smw=$dir/world-rv.smw ;;
     esac
     prof=${base%-s*}
     seed=${base##*-s}
     rm -f "$out/tables-$tag.smt"
-    if ! SM_RUN_START=$start SM_RUN_FROZEN=$frz SM_RUN_HUMAN=$hum SM_RUN_LEAGUE=$lg SM_RUN_TABLES_OUT=$out/tables-$tag.smt "$run" "$dir/world.smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
+    if ! SM_RUN_START=$start SM_RUN_FROZEN=$frz SM_RUN_HUMAN=$hum SM_RUN_LEAGUE=$lg SM_RUN_TABLES_OUT=$out/tables-$tag.smt "$run" "$smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
         echo "market $tag: sm_run failed"
         cat "$out/log-$tag.txt"
         fail=1
@@ -81,5 +85,5 @@ for t in "$dir"/tables-*.smt; do
         echo "market $tag: $(wc -l < "$out/moves-$tag.tsv" | tr -d ' ') moves, $(wc -l < "$out/trace-$tag.tsv" | tr -d ' ') hashes${lg:+, tables}: exact ($(sed 's/^sm_run: //' "$out/log-$tag.txt" | paste -sd ';' - | sed 's/;/; /'))"
     fi
 done
-if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-, hb-: with its test humans' moves between the buyers (hb-: + the B team; hj-: + a job change); l-: the league driver; f-, fh2-: ageing off; st3-: from season 3; c6-: per-country season ends; lc6-: + the league driver's per-country legs)"; fi
+if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-, hb-: with its test humans' moves between the buyers (hb-: + the B team; hj-: + a job change); l-: the league driver; f-, fh2-: ageing off; st3-: from season 3; c6-: per-country season ends; lc6-: + the league driver's per-country legs; rv-: brand0 from revenue)"; fi
 exit $fail

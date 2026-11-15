@@ -182,6 +182,27 @@ countries (none, AAA, BBB or CCC; v3's float driver stands in for the game there
 writes the merged tables (`SM_RUN_TABLES_OUT`), and `check.sh` compares them with the file byte for
 byte before the trace and the moves: both profiles, three seeds, 20 seasons, exact.
 
+Option 2 (Davide 15/11, MC-approved design): a league's season-1 brand from the clubs' real revenue
+instead of their squad value. The Mod's `tools/cpumarket/revenue.py` computes it (each switched top
+division: `brand0(revenue, the league's median revenue)`, then one integer shift so the league's sum
+of `EXPB4096[brand]`, its income total, stays at the squad-value one - at most one step below it)
+and `smw.py --revenue` writes it after the players as SMW1's optional **BRD0** table: `'BRD0'`, then
+per club an i16 (-32768 = `SM_BRAND_NONE`: the squad-value brand0). `sm_smw` sets every club's brand
+to `SM_BRAND_NONE`, the table overwrites it (a value past +-`SM_BRAND_MAX` is refused), and
+`sm_init` keeps a club's table brand, computing the squad-value one only for `SM_BRAND_NONE`. A
+snapshot without the table is the world as before. The sample's `rv-` run (`world-rv.smw`, the
+synthetic `revenue-sample.tsv`: AAA 9 of 10 clubs switched, BBB 7 of 8 not switched, CCC clamped at
+both ends) is exact; the smw test checks the table's placement and 6 bad tables.
+
+R2C (Davide "Ok r2", MC 15/11; `SM_R2_REPLACE`, off until the rebaseline): with AGEING NO a CPU club
+sells an unlisted player of role r and level q only while it has more arrivals of role r at least as
+good (its players with `SM_F_MOVED`, that role, q' >= q) than starters sold so far (`sold_starters`):
+it sells a regular only after signing one as good. AGEING YES: off (the sample's AGEING YES runs are
+byte-identical with it on). Both counts are the window's: `sm_window_begin` clears every `SM_F_MOVED`
+and zeroes every `sold_starters` in the same call, past its last failure point; a human's move counts
+as a CPU one. The r2scope test (`market r2scope test`) checks that a summer arrival and a summer sale
+no longer count once the winter window begins.
+
 The real world is not in the repo (it is the Mod's data). `make market-world` regenerates its
 goldens with the Mod's oracle and runs the same check (several minutes: the oracle is Python):
 

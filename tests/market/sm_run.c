@@ -267,7 +267,9 @@ static void smw_test(const unsigned char *b0, size_t n, uint32_t cap, uint64_t s
        fuzz's reference copy took a second 64 MB, then sm_init's arena failed: "sm_run: memory" under the blob) */
     uint32_t msize = cap * (uint32_t)sizeof(SmPlayer) + nc * (uint32_t)sizeof(SmClub) + nco * (uint32_t)sizeof(SmCountry)
                    + ndv * (uint32_t)(sizeof(SmDiv) + sizeof(SmLevel)) + 5u * 16u;
-    unsigned char *mem, *al, *b = malloc(n + 1);
+    size_t nb = n + 4u + 2u * nc;                    /* (the snapshot + SMW1's optional BRD0 table) */
+    unsigned char *mem, *al, *b = malloc(nb + 1);
+    int16_t br0[2];
     SmWorld w;
     SwcArena a;
     if (cap < np || msize / sizeof(SmPlayer) < cap) die("smw test: the cap");   /* (no silent truncation) */
@@ -294,8 +296,41 @@ static void smw_test(const unsigned char *b0, size_t n, uint32_t cap, uint64_t s
     SMW_BAD("header only", 20, cap, msize, (void)0, SM_E_ARG);
     SMW_BAD("np past cap", n, np - 1, msize, (void)0, SM_E_NOMEM);
     SMW_BAD("mem too small", n, cap, 16u * cap, (void)0, SM_E_NOMEM);
+    /* BRD0 (option 2: brand0 from revenue): club 0 = 100, club 1 = -SM_BRAND_MAX, the rest none (-32768): after sm_init
+       those two have their table brands, every other club the plain stream's (squad value); chunks of 1 and 7 */
+#define BRD0(b) do { memcpy(b, b0, n); memcpy(b + n, "BRD0", 4); \
+        for (k = 0; k < nc; k++) { int16_t v = k == 0 ? 100 : k == 1 ? -SM_BRAND_MAX : SM_BRAND_NONE; \
+            b[n + 4 + 2 * k] = (unsigned char)((uint16_t)v & 0xFF); b[n + 5 + 2 * k] = (unsigned char)((uint16_t)v >> 8); } } while (0)
+    if (nc < 2) die("smw test: BRD0 needs 2 clubs");
+    if (smw_parse(&w, b0, n, n, cap, msize, al)) die("smw test: plain");
+    w.next_pid = w.np, w.ageing = SM_AGEING_SI;
+    if (swc_init(&a, a.base, a.size) || sm_init(&w, seed, (uint8_t)profile, 1, &a)) die("smw test: sm_init");
+    br0[0] = w.cl[2].brand, br0[1] = w.cl[nc - 1].brand;
+    for (k = 0; k < 2; k++) {
+        uint32_t j;
+        BRD0(b);
+        if (smw_parse(&w, b, nb, k ? 7 : 1, cap, msize, al)) die("smw test: a good BRD0 stream refused");
+        for (j = 0; j < nc; j++)
+            if (w.cl[j].brand != (j == 0 ? 100 : j == 1 ? -SM_BRAND_MAX : SM_BRAND_NONE)) die("smw test: BRD0 not placed");
+        w.next_pid = w.np, w.ageing = SM_AGEING_SI;
+        if (swc_init(&a, a.base, a.size) || sm_init(&w, seed, (uint8_t)profile, 1, &a)) die("smw test: BRD0 sm_init");
+        if (w.cl[0].brand != 100 || w.cl[1].brand != -SM_BRAND_MAX || w.cl[2].brand != br0[0] || w.cl[nc - 1].brand != br0[1])
+            die("smw test: BRD0 brands after sm_init");
+    }
+#define SMW_BADB(what, len, edit) do { BRD0(b); edit; \
+        if (smw_parse(&w, b, len, 7, cap, msize, al) != SM_E_ARG) die("smw test: not refused: BRD0 " what); bad++; } while (0)
+    SMW_BADB("tag", nb, b[n + 3] = '1');
+    SMW_BADB("brand past +max", nb, (b[n + 4] = (unsigned char)((SM_BRAND_MAX + 1) & 0xFF), b[n + 5] = (SM_BRAND_MAX + 1) >> 8));
+    SMW_BADB("brand past -max", nb, (b[n + 4] = (unsigned char)((uint16_t)(-SM_BRAND_MAX - 1) & 0xFF),
+                                     b[n + 5] = (unsigned char)((uint16_t)(-SM_BRAND_MAX - 1) >> 8)));
+    SMW_BADB("tag cut", n + 2, (void)0);
+    SMW_BADB("table cut", nb - 1, (void)0);
+    SMW_BADB("a byte after", nb + 1, b[nb] = 0);
+#undef SMW_BADB
+#undef BRD0
 #undef SMW_BAD
-    printf("market smw stream: chunks of 1, 7, 8192 and whole: the same init hashes %08x %08x; %u bad streams refused\n",
+    printf("market smw stream: chunks of 1, 7, 8192 and whole: the same init hashes %08x %08x; BRD0 (brand0 from "
+           "revenue) placed and kept by sm_init; %u bad streams refused\n",
            h0[0], h0[1], bad);
     free(mem), free(b), free(a.base);
     exit(0);
@@ -403,6 +438,52 @@ static void fapick_test(const SmWorld *w0, SwcArena *a)
             free(A.pl); free(A.cl); free(A.lst); free(wn.order); free(wn.cap); free(wn.need); free(mv.m);
         }
     fprintf(stderr, "sm_run: fapick test (the closing's free agent: a tie on q -> the lower index; a SM_F_NEW best -> the scan; kept and arena lists): ok\n");
+}
+
+/* SM_RUN_R2SCOPE_TEST=1 (MC 15/11, R2C condition 1): R2C counts a seller's SM_F_MOVED arrivals against its
+   sold_starters, so both must be the same window's. A summer window on the world (AGEING NO), all of it; then, outside
+   the window, a human-style move of an unlisted player from CPU club X to CPU club Y (Y gets a SM_F_MOVED arrival, X a
+   sold starter). The winter window's begin must clear every SM_F_MOVED and zero every sold_starters together: the
+   arrival from the summer no longer counts for Y, X's sale no longer counts against it. */
+static void r2scope_test(const SmWorld *w0, SwcArena *a)
+{
+    SmWorld A = *w0;
+    SmWin wn;
+    SmMoves mv;
+    uint32_t i, k, pi = 0xFFFFFFFFu, nmoved = 0;
+    int32_t X = -1, Y = -1;
+    int e;
+    memset(&wn, 0, sizeof wn);
+    A.pl = malloc(w0->cap * sizeof *w0->pl); A.cl = malloc(w0->nc * sizeof *w0->cl); A.lst = 0; A.lst_np = 0;
+    wn.order = malloc(2u * w0->nc); wn.cap = malloc(4u * w0->nkeys); wn.need = malloc(4u * SM_NEED_MAX);
+    mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
+    if (!A.pl || !A.cl || !wn.order || !wn.cap || !wn.need || !mv.m) die("memory");
+    memcpy(A.pl, w0->pl, w0->np * sizeof *w0->pl); memcpy(A.cl, w0->cl, w0->nc * sizeof *w0->cl);
+    A.human = A.human2 = 0;
+    A.ageing = SM_AGEING_NO;
+    check(sm_window_begin(&A, &wn, 0, 2u * A.season, a), "r2scope test: summer begin");
+    while ((e = sm_window_step(&A, &wn, 0, &mv, a)) == SM_MORE) mv.n = 0;
+    check(e, "r2scope test: the summer");
+    for (i = 0; i < A.nc && (X < 0 || Y < 0); i++) {
+        if (X < 0 && A.cl[i].n > SM_SQUAD_MIN + 2) X = (int32_t)i;
+        else if (Y < 0 && A.cl[i].n < SM_SQUAD_CAP - 2) Y = (int32_t)i;
+    }
+    if (X < 0 || Y < 0) die("r2scope test: no clubs");
+    for (k = 0; k < A.cl[X].n && pi == 0xFFFFFFFFu; k++)
+        if (!(A.pl[A.cl[X].players[k]].flags & (SM_F_LISTED | SM_F_MOVED))) pi = A.cl[X].players[k];
+    if (pi == 0xFFFFFFFFu) die("r2scope test: no unlisted player at X");
+    k = A.cl[X].sold_starters;
+    check(sm_note_move(&A, A.pl[pi].pid, Y, 0, X, 0), "r2scope test: the move");
+    if (!(A.pl[pi].flags & SM_F_MOVED) || A.pl[pi].club != Y || A.cl[X].sold_starters != k + 1u)
+        die("r2scope test: the move did not count (SM_F_MOVED / sold_starters)");
+    for (i = 0; i < A.np; i++) nmoved += (A.pl[i].flags & SM_F_MOVED) != 0;
+    check(sm_window_begin(&A, &wn, 1, 2u * A.season + 1u, a), "r2scope test: winter begin");
+    for (i = 0; i < A.np; i++) if (A.pl[i].flags & SM_F_MOVED) die("r2scope test: an SM_F_MOVED from the summer left");
+    for (i = 0; i < A.nc; i++) if (A.cl[i].sold_starters) die("r2scope test: a sold_starters from the summer left");
+    if (A.pl[pi].club != Y) die("r2scope test: the moved player left Y");
+    free(A.pl); free(A.cl); free(wn.order); free(wn.cap); free(wn.need); free(mv.m);
+    fprintf(stderr, "sm_run: r2scope test (%u summer arrivals with SM_F_MOVED, a sold starter at X: the winter's begin "
+            "clears both together): ok\n", nmoved);
 }
 
 /* the season end being run (C6: an 'E' event of the SMT2 file): its countries (bits), career season, native flag */
@@ -1328,6 +1409,7 @@ int main(int argc, char **argv)
     check(sm_init(&w, seed, (uint8_t)profile, start, &a), "sm_init");
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
     if (getenv("SM_RUN_FAPICK_TEST") && *getenv("SM_RUN_FAPICK_TEST") == '1') fapick_test(&w, &a);
+    if (getenv("SM_RUN_R2SCOPE_TEST") && *getenv("SM_RUN_R2SCOPE_TEST") == '1') r2scope_test(&w, &a);
     if (getenv("SM_RUN_NNEW_TEST") && *getenv("SM_RUN_NNEW_TEST") == '1') nnew_test(&w, &a);
     if (getenv("SM_RUN_AGEING_TEST") && *getenv("SM_RUN_AGEING_TEST") == '1') ageing_test(seed);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {
