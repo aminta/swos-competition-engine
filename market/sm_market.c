@@ -443,6 +443,14 @@ static int fix_squads(SmWorld *w, SmMoves *o, uint32_t *fills, FaPick *fp)
             if ((e = sign_fa_or_fill(w, c, br, SM_R_SQUAD_MIN, o, fp))) return e;
             (*fills)++;
         }
+        while (c->n - c->rc[SM_G] < SM_SQUAD_MIN - ROLE_MIN[SM_G]) {   /* MC 15/11 (h3, c3): 14 outfielders (16 shown,
+                                                    2 goalkeeper slots): the outfield role furthest below its target */
+            int k, bt = 1000, br = SM_D;
+            for (k = 0; k < SM_ROLES; k++)
+                if (k != SM_G && c->rc[k] - (int)ROLE_TARGET[k] < bt) { bt = c->rc[k] - (int)ROLE_TARGET[k]; br = k; }
+            if ((e = sign_fa_or_fill(w, c, br, SM_R_SQUAD_MIN, o, fp))) return e;
+            (*fills)++;
+        }
     }
     return SM_OK;
 }
@@ -712,17 +720,39 @@ int sm_compact(SmWorld *w, uint32_t *dropped)
     return SM_OK;
 }
 
+/* the season end's last pass (MC 15/11 c): a club's next youth player's role, or -1 (none needed): a role below
+   ROLE_MIN (G D M A order, SM_R_ROLE_MIN); then, short of SM_SQUAD_MIN players or of SM_SQUAD_MIN - ROLE_MIN G
+   outfielders (h3: 16 shown, 2 goalkeeper slots), the outfield role with the lowest rc - ROLE_TARGET, ties by role
+   order (SM_R_SQUAD_MIN) */
+#ifndef SM_SE_FILL_LIMIT
+#define SM_SE_FILL_LIMIT SM_SE_FILL_MAX         /* (a test build pokes it: -DSM_SE_FILL_LIMIT=0, the stop path) */
+#endif
+static int fill_need(const SmClub *c, int *why)
+{
+    int k, bt = 1000, br = -1;
+    for (k = 0; k < SM_ROLES; k++)
+        if (c->rc[k] < ROLE_MIN[k]) { *why = SM_R_ROLE_MIN; return k; }
+    if (c->n >= SM_SQUAD_MIN && c->n - c->rc[SM_G] >= SM_SQUAD_MIN - ROLE_MIN[SM_G]) return -1;
+    for (k = 0; k < SM_ROLES; k++)
+        if (k != SM_G && c->rc[k] - (int)ROLE_TARGET[k] < bt) { bt = c->rc[k] - (int)ROLE_TARGET[k]; br = k; }
+    *why = SM_R_SQUAD_MIN;
+    return br;
+}
+
 uint32_t sm_room(const SmWorld *w, int what)
 {
     uint32_t i, r, n = 0;
-    if (what == 2) return (uint32_t)(SM_YOUTH_MIN + SM_YOUTH_N - 1 + ROLE_MIN[SM_G]) * w->nc;   /* (+ youth GKs) */
+    if (what == 2) return (uint32_t)(SM_YOUTH_MIN + SM_YOUTH_N - 1) * w->nc + SM_SE_FILL_LIMIT;   /* (+ the fills' reserve) */
     if (what == SM_ROOM_NOTE_NEW) return SM_NOTE_NEW_MAX;
-    for (i = 0; i < w->nc; i++) {                /* fix_squads' fills: the role minima, then the squad minimum */
+    for (i = 0; i < w->nc; i++) {                /* fix_squads' fills: the role minima, the squad minimum, the outfielders */
         const SmClub *c = &w->cl[i];
         uint32_t f = 0;
         if (is_human(w, i)) continue;
-        for (r = 0; r < SM_ROLES; r++) if (c->rc[r] < ROLE_MIN[r]) f += ROLE_MIN[r] - c->rc[r];
+        uint32_t fo = 0;
+        for (r = 0; r < SM_ROLES; r++) if (c->rc[r] < ROLE_MIN[r]) { f += ROLE_MIN[r] - c->rc[r]; if (r != SM_G) fo += ROLE_MIN[r] - c->rc[r]; }
         if (c->n + f < SM_SQUAD_MIN) f = SM_SQUAD_MIN - c->n;
+        if (c->n - c->rc[SM_G] + fo < SM_SQUAD_MIN - ROLE_MIN[SM_G])      /* (+ the outfielders, c3: at most) */
+            f += SM_SQUAD_MIN - ROLE_MIN[SM_G] - (c->n - c->rc[SM_G] + fo);
         n += f;
     }
     return n;
@@ -819,7 +849,9 @@ static int find(SmWorld *w, SwcRng *rng, SmClub *c, int role, int32_t lo, int32_
             home = 1;                            /* (a free agent is in the home pass too) */
         } else {
             const SmClub *s = &w->cl[p->club];
-            if (s->n <= SM_SQUAD_MIN || s->rc[role] <= ROLE_MIN[role]) continue;
+            if (s->n <= SM_SQUAD_MIN || s->rc[role] <= ROLE_MIN[role] ||
+                (role != SM_G && s->n - s->rc[SM_G] <= SM_SQUAD_MIN - ROLE_MIN[SM_G])) continue;   /* (c3: nor of the
+                                                    14 outfielders - a sale never opens a shortfall) */
             if (p->flags & SM_F_LISTED) price = val(w, p) * SM_PRICE_LISTED256 >> 8;
             else if (s->sold_starters < pf->sell_starters && (s->income < c->income || s->streak >= SM_EXODUS_STREAK))
                 price = val(w, p) * SM_PRICE_UNLISTED256 >> 8;
@@ -1349,11 +1381,10 @@ static uint32_t se_need(const SmWorld *w, const SmSeasonEnd *s)
         co = w->cl[i].lcountry;
         if (co < w->nco) { if (!cset_has(s, co)) continue; g = co; }
         else { if (!s->native) continue; g = SM_SE_NATIVE; }
-        n += ROLE_MIN[SM_G];                     /* (the end's youth goalkeepers, entering SE_LISTS) */
         if (s->phase <= SE_MONEY && (all || g > s->grp || (g == s->grp && (s->phase < SE_MONEY || i >= s->next))))
             n += SM_YOUTH_MIN + SM_YOUTH_N - 1;
     }
-    return n;
+    return n + SM_SE_FILL_LIMIT;                 /* (the last pass's fills, entering SE_LISTS: at most the reserve) */
 }
 
 static int cmp_fa(const void *ctx, uint32_t a, uint32_t b)       /* the free agents' canonical order: (born, role,
@@ -1488,23 +1519,27 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             }
             continue;
         }
-        if (s->phase == SE_LISTS && w->ageing == SM_AGEING_SI)   /* MC 15/11 (h3, decision a): nobody starts a season
-                                                    below ROLE_MIN G - after every group of the end, a club of it still
-                                                    below gets youth goalkeepers up to it (oracle_i youth_gk; stream ygk
-                                                    of the club; pids after every youngster of the end). Idempotent: a
-                                                    slice that stops for the lists runs it again as a no-op */
-            for (i = 0; i < w->nc; i++) {
-                SmClub *c = &w->cl[i];
-                SwcRng gr;
-                uint32_t g = 0, co = c->lcountry;
-                if ((co < w->nco ? !cset_has(s, co) : !s->native) || is_human(w, i)) continue;
-                while (c->rc[SM_G] < ROLE_MIN[SM_G] && c->n < SM_SQUAD_MAX) {
-                    if (!g++) stream_s(&gr, w, s->cs, "ygk", i);
-                    if ((e = make_player(w, c, 1, SM_G, SM_R_ROLE_MIN, o, &gr, s->cs + 1u))) goto out;
-                }
-            }
         if (s->phase == SE_LISTS) {              /* (the new levels and q: the next windows' lists) */
             if (budget && done && done + SM_SE_W_LISTS * w->np > budget) { e = SM_MORE; goto out; }
+            if (w->ageing == SM_AGEING_SI) {     /* MC 15/11 (h3, decisions a + c): after every group of the end, a
+                                                    club of it still short gets youth players (fill_need's order;
+                                                    oracle_i youth_gk; stream ygk of the club; pids after every
+                                                    youngster of the end), at most SM_SE_FILL_LIMIT in the end. Here,
+                                                    after the lists' budget check: it runs once */
+                uint32_t nf = 0;
+                for (i = 0; i < w->nc; i++) {
+                    SmClub *c = &w->cl[i];
+                    SwcRng gr;
+                    uint32_t g = 0, co = c->lcountry;
+                    int r, why;
+                    if ((co < w->nco ? !cset_has(s, co) : !s->native) || is_human(w, i)) continue;
+                    while ((r = fill_need(c, &why)) >= 0 && c->n < SM_SQUAD_MAX && nf < SM_SE_FILL_LIMIT) {
+                        if (!g++) stream_s(&gr, w, s->cs, "ygk", i);
+                        if ((e = make_player(w, c, 1, r, why, o, &gr, s->cs + 1u))) goto out;
+                        nf++;
+                    }
+                }
+            }
             if (w->lst) { if ((e = lists_build(w, w->lst, w->nl, a))) goto out; w->lst_np = w->np; }
             s->phase = 0;
             w->open = 0;
