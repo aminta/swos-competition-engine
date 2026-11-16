@@ -231,6 +231,10 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         if (s->stages[i].comp >= s->ncomps || s->stages[i].tieb > s->ntieb ||
             (uint32_t)s->stages[i].first_round + s->stages[i].nrounds > s->nrounds)
             return SWC_E_TRUNC;
+    for (i = 0; i < s->nstages; i++)                    /* v1.8: winner_rests only on a round robin of 3, one leg */
+        if ((s->stages[i].flags & SWC_STF_WINNER_RESTS) &&
+            (s->stages[i].type != SWC_ST_ROUND_ROBIN || s->stages[i].legs != 1 || s->stages[i].teams != 3))
+            return SWC_E_TRUNC;
     for (i = 0; i < s->nentr; i++)
         if (s->entr[i] >= s->nclubs) return SWC_E_TRUNC;
     for (i = 0; i < s->nfixt; i++)

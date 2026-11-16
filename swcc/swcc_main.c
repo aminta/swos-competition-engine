@@ -94,6 +94,7 @@ static int dump(const char *path)
             const SwcStage *g = &s.stages[c->first_stage + j];
             uint32_t k;
             printf("    %-34s type %u, %u clubs, legs %u, %u rounds\n", swc_str(&s, g->id), g->type, g->teams, g->legs, g->nrounds);
+            if (g->flags & SWC_STF_WINNER_RESTS) printf("      schedule: winner_rests\n");
             for (k = 0; k < s.nfixt; k++)
                 if (s.fixt[k].round >= g->first_round && s.fixt[k].round < g->first_round + g->nrounds)
                     printf("      round %u: %s v %s\n", s.fixt[k].round - g->first_round + 1,
@@ -164,7 +165,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (strcmp(cmd, "validate") && strcmp(cmd, "compile")) {
-        fprintf(stderr, "usage (schema swc/1.9): swcc validate|compile SPEC.json [--profile P.json] [-o OUT.SWC] | swcc dump OUT.SWC | swcc slot4 SPEC.json\n");
+        fprintf(stderr, "usage (schema swc/1.10): swcc validate|compile SPEC.json [--profile P.json] [-o OUT.SWC] | swcc dump OUT.SWC | swcc slot4 SPEC.json\n");
         return 2;
     }
     for (i = 2; i < argc; i++) {
