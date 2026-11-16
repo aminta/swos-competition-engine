@@ -115,7 +115,7 @@ the season, the moves and the arena unchanged; and no call may make more records
 said.
 
 **The exe's memory table** (`swosmarket.h`, MC 13/11). The market lives in one DPMI block of
-`SM_MEM_BUDGET` = 2,516,582 B, split into named parts that static asserts hold together (no part
+`SM_MEM_BUDGET` = 2,520,678 B (2.4 MiB + 4 KB since MC 16/11: the host's part, the caps kept), split into named parts that static asserts hold together (no part
 grows without another shrinking or the budget rising):
 
 | part | bytes | what |
@@ -126,7 +126,7 @@ grows without another shrinking or the budget rising):
 | `SM_ARENA_MAX` | 303,104 (296 KB) | the arena: the worst case 288,320 B, see below |
 | `SM_MOVES_MEM` | 215,040 | `SmMove` 16 B x `SM_MOVES_MAX` |
 | `SM_SIDE_MAX` | 29,696 | 12 nc + 8 K: the window's order + caps, the season end's medians, the league driver's rows |
-| `SM_MEM_HOST` | 14,950 | the rest, the host's own (at least `SM_HOST_MIN` = 12,288; the Mod's need today 10,512) |
+| `SM_MEM_HOST` | 17,006 | the rest, the host's own (at least `SM_HOST_MIN` = 12,288; the Mod's need 12,896 at 4.3 h3, 16/11) |
 
 `sm_init` refuses (`SM_E_NOMEM`, nothing taken from the arena) a world past the table:
 `np > SM_NP_INIT_MAX`, `nc > SM_NC_MAX`, `nkeys > SM_NKEYS_MAX` (256; World 2026-27 has 121); every
