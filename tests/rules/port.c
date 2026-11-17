@@ -387,6 +387,13 @@ static void chain(void)
         if (k < 2) EQ(sr_port_add(&P, &H, &m[k + 1]), 0, "chain: the next matchday added after the result, one unit on");
     }
     EQ(P.n, 3, "chain: three fixtures"); EQ(P.state[2], SR_PORT_PLAYED, "chain: all played");
+    sr_port_fixture z = fx(0xA10, 131, 131, PRO, NAP, 1, SR_PORT_LV_PENS, 0);
+    EQ(sr_port_add(&P, &H, &z), SR_PORT_E_R5, "control: a tie on a played one's unit (Pro Patria twice at 131)");
+    z.unit1 = z.unit2 = 130; z.home = JUV;
+    EQ(sr_port_add(&P, &H, &z), SR_PORT_E_R5, "control: Juventus again at 130, inside the played chain");
+    EQ(sr_port_advance(&P, &H, 131), 0, "the host's advance to 131");
+    z.unit1 = z.unit2 = 127;
+    EQ(sr_port_add(&P, &H, &z), SR_PORT_E_R2, "control: a tie at 127, before the played ones: rule 2 (past), not 5");
     round_trip(&P, "save: the 129 / 130 / 131 chain played");
     EQ(sr_port_check(m, 3, 120, 200, &H, &bad), SR_PORT_E_R5, "control: the same table unplayed (no state): rule 5");
     EQ(bad, 1, "control: the second matchday");
@@ -402,7 +409,7 @@ static void chain(void)
     r = res(m[0].match_id, 1, 0, 0, 0, NG, NG, NG, NG, 0);
     EQ(sr_port_result_in(&P, &H, &r), 0, "overlap: 129 played");
     EQ(sr_port_add(&P, &H, &m[2]), SR_PORT_E_R5, "overlap: 132 with 131 unplayed: still rule 5");
-    cases += 4;
+    cases += 5;
 }
 
 /* rule 6 (probe Q6, MC's review fixport-r6): no port fixture in a slot-4 reserved window [B, E] of either club's
@@ -539,7 +546,7 @@ int main(void)
     cases++;
     q_b(); rules(); winners(); run(); club_change(); gaps(); chain(); windows(); revalidate_played();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
-           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 5 chain (played skipped), rule 6 windows, "
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 5 chain (a played tie: its span only), rule 6 windows, "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }

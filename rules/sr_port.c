@@ -77,15 +77,20 @@ static int32_t check(const sr_port_fixture *f, int32_t n, int32_t from, const ui
         for (int32_t j = 0; !e && j < i; j++) {
             const sr_port_fixture *y = &f[j];
             if (y->match_id == x->match_id) e = SR_PORT_E_ID;
-            else if (live && (!state || state[j] != SR_PORT_PLAYED) && shares(x, y) &&
-                     !(y->unit2 < inst(h, x->unit1) || x->unit2 < inst(h, y->unit1)))
-                e = SR_PORT_E_R5;           /* rule 5, what it protects: slot 4 holds ONE unplayed port fixture (no
-                                               slot clear: the next install overwrites it, probe Q2 / Q3). So two
-                                               UNPLAYED fixtures sharing a club: the earlier ends strictly before the
-                                               later one's install advance (any club's, a job change keeps it); a
-                                               PLAYED one holds nothing (its result is in), so it is skipped -- a
-                                               producer adding the next tie after the previous result (lane 1's
-                                               129 / 130 / 131 chain) is accepted */
+            else if (shares(x, y)) {      /* rule 5, what it protects: slot 4 holds ONE unplayed port fixture (no
+                                               slot clear: the next install overwrites it, probe Q2 / Q3), and a club
+                                               plays one fixture at a time. Two UNPLAYED fixtures sharing a club: the
+                                               earlier ends strictly before the later one's install advance (any
+                                               club's, a job change keeps it). A PLAYED one needs slot 4 no more (its
+                                               result is in; what is left there the next install overwrites): only
+                                               the spans must not meet -- a producer adding the next tie after the
+                                               previous result (lane 1's 129 / 130 / 131 chain) is accepted, a tie at
+                                               or before a played one's units is not */
+                const int pl = !live || (state && state[j] == SR_PORT_PLAYED);
+                if (!(y->unit2 < (pl ? (int32_t)x->unit1 : inst(h, x->unit1)) ||
+                      x->unit2 < (pl ? (int32_t)y->unit1 : inst(h, y->unit1))))
+                    e = SR_PORT_E_R5;
+            }
         }
         if (!e && live && h && h->league_plays)
             for (int32_t s = 0; s < 2 && !e; s++)
