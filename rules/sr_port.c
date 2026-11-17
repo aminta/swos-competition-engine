@@ -77,9 +77,15 @@ static int32_t check(const sr_port_fixture *f, int32_t n, int32_t from, const ui
         for (int32_t j = 0; !e && j < i; j++) {
             const sr_port_fixture *y = &f[j];
             if (y->match_id == x->match_id) e = SR_PORT_E_ID;
-            else if (shares(x, y) && !(y->unit2 < inst(h, x->unit1) || x->unit2 < inst(h, y->unit1)))
-                e = SR_PORT_E_R5;           /* (the later one is installed over slot 4 at the advance before it: the
-                                               earlier ends strictly before that; any club's, a job change keeps it) */
+            else if (live && (!state || state[j] != SR_PORT_PLAYED) && shares(x, y) &&
+                     !(y->unit2 < inst(h, x->unit1) || x->unit2 < inst(h, y->unit1)))
+                e = SR_PORT_E_R5;           /* rule 5, what it protects: slot 4 holds ONE unplayed port fixture (no
+                                               slot clear: the next install overwrites it, probe Q2 / Q3). So two
+                                               UNPLAYED fixtures sharing a club: the earlier ends strictly before the
+                                               later one's install advance (any club's, a job change keeps it); a
+                                               PLAYED one holds nothing (its result is in), so it is skipped -- a
+                                               producer adding the next tie after the previous result (lane 1's
+                                               129 / 130 / 131 chain) is accepted */
         }
         if (!e && live && h && h->league_plays)
             for (int32_t s = 0; s < 2 && !e; s++)

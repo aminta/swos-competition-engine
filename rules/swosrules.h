@@ -1095,8 +1095,9 @@ typedef struct {
     void     (*done)(void *ctx, const sr_port_fixture *f, const sr_port_result *r);  /* the producer's outcome */
     int32_t  (*prev_unit)(void *ctx, uint16_t unit);    /* the game's advance before unit (its calendar skips units:
                                        56 57 58 59 61 63 ...), -1 none; NULL: every unit (unit - 1). Rule 5: a club's
-                                       next fixture is installed there, so the one before must end strictly earlier
-                                       (no slot clear: the next install overwrites slot 4, probe Q2 / Q3) */
+                                       next fixture is installed there, so the one before, if not PLAYED, must end
+                                       strictly earlier (no slot clear: the next install overwrites slot 4, probe
+                                       Q2 / Q3); a PLAYED one holds slot 4 no more */
     int32_t  (*slot4_windows)(void *ctx, uint16_t team, uint16_t (*out)[2], int32_t max);   /* rule 6: the slot-4
                                        windows [B, E] the exe's own users reserve for team's division (B: the unit whose
                                        advance builds the contest, E: its last match; dplay / gp_lend at the season

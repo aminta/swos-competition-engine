@@ -365,6 +365,46 @@ static void gaps(void)
     cases += 3;
 }
 
+/* rule 5 as its invariant (G5, Nazionali's q13 chain): slot 4 holds ONE unplayed port fixture. A club's next tie
+   added after the previous one's result: accepted even at the next unit (129 / 130 / 131, lane 1's matchday chain);
+   wider spacing: all pending at once; a real overlap of two UNPLAYED ties: still refused */
+static void chain(void)
+{
+    sr_port P;
+    sr_port_fixture f, m[3];
+    sr_port_result r;
+    int32_t bad = -1;
+    nlg = nsim = ndone = 0;
+    for (int k = 0; k < 3; k++) m[k] = fx(0xA01 + (uint32_t)k, (uint16_t)(129 + k), (uint16_t)(129 + k), JUV, PRO, 1, SR_PORT_LV_PENS, 0);
+    sr_port_init(&P, JUV, 120, 200, 7);
+    EQ(sr_port_add(&P, &H, &m[0]), 0, "chain: matchday 129 queued");
+    EQ(sr_port_add(&P, &H, &m[1]), SR_PORT_E_R5, "chain: 130 while 129 is unplayed (installed at 129): a real overlap");
+    for (int k = 0; k < 3; k++) {
+        EQ(sr_port_poll(&P, &H, (uint16_t)(128 + k), (uint16_t)(129 + k), &f), 1, "chain: the matchday installed");
+        EQ(f.match_id, m[k].match_id, "chain: the right matchday");
+        r = res(m[k].match_id, 1, 0, 0, 0, NG, NG, NG, NG, 0);
+        EQ(sr_port_result_in(&P, &H, &r), 0, "chain: its result in");
+        if (k < 2) EQ(sr_port_add(&P, &H, &m[k + 1]), 0, "chain: the next matchday added after the result, one unit on");
+    }
+    EQ(P.n, 3, "chain: three fixtures"); EQ(P.state[2], SR_PORT_PLAYED, "chain: all played");
+    round_trip(&P, "save: the 129 / 130 / 131 chain played");
+    EQ(sr_port_check(m, 3, 120, 200, &H, &bad), SR_PORT_E_R5, "control: the same table unplayed (no state): rule 5");
+    EQ(bad, 1, "control: the second matchday");
+    /* wider spacing: 129 / 131 / 133, all pending at once */
+    for (int k = 0; k < 3; k++) m[k].unit1 = m[k].unit2 = (uint16_t)(129 + 2 * k);
+    sr_port_init(&P, JUV, 120, 200, 7);
+    for (int k = 0; k < 3; k++) EQ(sr_port_add(&P, &H, &m[k]), 0, "spacing 2: all three queued, unplayed");
+    /* a played tie frees slot 4 only for itself: a third, pending one still overlapping the second is refused */
+    m[0].unit1 = m[0].unit2 = 129; m[1].unit1 = m[1].unit2 = 131; m[2].unit1 = m[2].unit2 = 132;
+    sr_port_init(&P, JUV, 120, 200, 7);
+    EQ(sr_port_add(&P, &H, &m[0]), 0, "overlap: 129"); EQ(sr_port_add(&P, &H, &m[1]), 0, "overlap: 131");
+    EQ(sr_port_poll(&P, &H, 128, 129, &f), 1, "overlap: 129 installed");
+    r = res(m[0].match_id, 1, 0, 0, 0, NG, NG, NG, NG, 0);
+    EQ(sr_port_result_in(&P, &H, &r), 0, "overlap: 129 played");
+    EQ(sr_port_add(&P, &H, &m[2]), SR_PORT_E_R5, "overlap: 132 with 131 unplayed: still rule 5");
+    cases += 4;
+}
+
 /* rule 6 (probe Q6, MC's review fixport-r6): no port fixture in a slot-4 reserved window [B, E] of either club's
    division -- statically at add / check and live at poll (a club change, a window known late); a refused due tie
    simulated, one not yet due left queued (no result before its date), slot 4 left to the exe's user */
@@ -497,9 +537,9 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played();
+    q_b(); rules(); winners(); run(); club_change(); gaps(); chain(); windows(); revalidate_played();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
-           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, "
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 5 chain (played skipped), rule 6 windows, "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }
