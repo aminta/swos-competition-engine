@@ -110,7 +110,7 @@ static void rules(void)
         { "rule 3: one leg, two units", SR_PORT_E_R3 }, { "rule 3: two legs, leg 2 before leg 1", SR_PORT_E_R3 },
         { "rule 4: a club against itself", SR_PORT_E_R4 }, { "rule 4: no away club", SR_PORT_E_R4 },
         { "rule 6: leg 2 in the season end's slot-4 units", SR_PORT_E_SEASON_END },
-        { "a unit of SR_PORT_NONE (no unit)", SR_PORT_E_R3 }, { "level 0 (BETTER: a table rule)", SR_PORT_E_LEVEL },
+        { "a unit of SR_PORT_NONE (no unit)", SR_PORT_E_R3 }, { "level 0 (NONE: a draw) on two legs", SR_PORT_E_LEVEL },
         { "level 6 (BETTER_PTS)", SR_PORT_E_LEVEL }, { "away goals on one leg", SR_PORT_E_LEVEL },
         { "match id 0", SR_PORT_E_ID }, { "a replay without its first match", SR_PORT_E_ID },
         { "a match id twice", SR_PORT_E_ID } };
@@ -130,7 +130,7 @@ static void rules(void)
         case 7: f.away = SR_PORT_NONE; break;
         case 8: f.legs = 2; f.unit2 = S4; break;
         case 9: f.unit1 = f.unit2 = SR_PORT_NONE; break;
-        case 10: f.level = 0; break;
+        case 10: f.level = SR_PORT_LV_NONE; f.legs = 2; f.unit2 = 12; break;
         case 11: f.level = 6; break;
         case 12: f.level = SR_PORT_LV_AWAY_PENS; break;
         case 13: f.match_id = 0; break;
@@ -188,6 +188,13 @@ static void winners(void)
         { &two, SR_PORT_LV_AWAY_BETTER, res(2, 1, 0, 1, 0, NG, NG, NG, NG, 0), 0, "AWAY_BETTER: the listed side" },
         { &two, SR_PORT_LV_AWAY_BETTER, res(2, 1, 0, 1, 0, 0, 0, NG, NG, 0), -1, "AWAY_BETTER: no extra time" },
         { &two, SR_PORT_LV_ET_PENS, res(2, 1, 1, 0, 0, 0, 0, 4, 2, 0), 1, "ET_PENS on two legs: no away goals" },
+        { &one, SR_PORT_LV_NONE, res(1, 1, 1, 0, 0, NG, NG, NG, NG, 0), 2, "NONE: 1-1, a draw" },
+        { &one, SR_PORT_LV_NONE, res(1, 0, 0, 0, 0, NG, NG, NG, NG, 0), 2, "NONE: 0-0, a draw" },
+        { &one, SR_PORT_LV_NONE, res(1, 2, 1, 0, 0, NG, NG, NG, NG, 0), 0, "NONE: 2-1, the home side" },
+        { &one, SR_PORT_LV_NONE, res(1, 0, 1, 0, 0, NG, NG, NG, NG, 0), 1, "NONE: 0-1, the away side" },
+        { &one, SR_PORT_LV_NONE, res(1, 1, 1, 0, 0, 1, 0, NG, NG, 0), -1, "NONE: no extra time" },
+        { &one, SR_PORT_LV_NONE, res(1, 1, 1, 0, 0, NG, NG, 4, 3, 0), -1, "NONE: no penalties" },
+        { &two, SR_PORT_LV_NONE, res(2, 1, 0, 1, 0, NG, NG, NG, NG, 0), -1, "NONE on two legs: no draw (rule refused)" },
     };
     for (int c = 0; c < (int)(sizeof k / sizeof k[0]); c++) {
         sr_port_fixture f = *k[c].f;
@@ -226,10 +233,10 @@ static void round_trip(const sr_port *P, const char *what)
     EQ(sr_port_load(&L, buf, n - 1, P->pack_hash), SR_PORT_E_SAVE, "a truncated section");
     buf[n] = 0;
     EQ(sr_port_load(&L, buf, n + 1, P->pack_hash), SR_PORT_E_SAVE, "a byte past the section");
-    buf[0] = 1;
-    EQ(sr_port_load(&L, buf, n, P->pack_hash), SR_PORT_E_SAVE, "version 1 (a draft is 0)");
+    buf[0] = SR_PORT_VERSION + 1;
+    EQ(sr_port_load(&L, buf, n, P->pack_hash), SR_PORT_E_SAVE, "a version past SR_PORT_VERSION");
     EQ(L.n, 0, "a refused load leaves no port");
-    buf[0] = 0;
+    buf[0] = SR_PORT_VERSION;
     cases++;
 }
 
@@ -362,6 +369,43 @@ static void gaps(void)
     EQ(sr_port_poll(&P, &G, 59, 61, &f), 0, "advance 59, next 61");
     EQ(sr_port_poll(&P, &G, 63, 65, &f), SR_PORT_E_MISSED, "advance 63 with the tie never installed: MISSED (no poll at 61)");
     EQ(sr_port_missed(&P, &G, 63, 65), 1, "the missed tie simulated");
+    cases += 3;
+}
+
+/* G1: LV_NONE, a one-leg match that may end level (a friendly): winner 2; the FP section's version 1, a v0 section
+   (no LV_NONE fixture possible) still read */
+static void draws(void)
+{
+    static uint8_t buf[4096];
+    static sr_port P, L;
+    sr_port_fixture f, d = fx(0xD01, 12, 12, JUV, PRO, 1, SR_PORT_LV_NONE, 0);
+    sr_port_result r;
+    nlg = nsim = ndone = 0;
+    sr_port_init(&P, JUV, 3, S4, 0xD0);
+    EQ(sr_port_add(&P, &H, &d), 0, "NONE: a one-leg friendly queued");
+    round_trip(&P, "save: a NONE fixture queued");
+    EQ(sr_port_poll(&P, &H, 11, 12, &f), 1, "NONE: installed"); EQ(f.match_id, d.match_id, "the friendly");
+    r = res(d.match_id, 1, 1, 0, 0, NG, NG, NG, NG, 0);
+    EQ(sr_port_result_in(&P, &H, &r), SR_PORT_E_WINNER, "NONE: 1-1 reported as a home win");
+    r.winner = 2;
+    EQ(sr_port_result_in(&P, &H, &r), 0, "NONE: 1-1, winner 2");
+    EQ(P.r[0].winner, 2, "the draw stored"); EQ(ndone, 1, "its outcome to the producer");
+    round_trip(&P, "save: a drawn friendly");
+    int32_t n = sr_port_save(&P, buf, sizeof buf);
+    EQ(buf[0] | buf[1] << 8, SR_PORT_VERSION, "the FP section's version"); EQ(SR_PORT_VERSION, 1, "version 1");
+    buf[0] = 0;
+    EQ(sr_port_load(&L, buf, n, P.pack_hash), SR_PORT_E_SAVE, "a v0 section with a NONE fixture");
+    buf[0] = 2;
+    EQ(sr_port_load(&L, buf, n, P.pack_hash), SR_PORT_E_SAVE, "version 2");
+    /* an old v0 section (no NONE level): read as it was */
+    sr_port_init(&P, JUV, 0, S4, 0xC0FFEE);
+    EQ(sr_port_add(&P, &H, &SUP), 0, "v0: Supercoppa"); EQ(sr_port_add(&P, &H, &REC), 0, "v0: Recopa");
+    EQ(sr_port_advance(&P, &H, 2), 1, "v0: the Supercoppa simulated");
+    n = sr_port_save(&P, buf, sizeof buf);
+    buf[0] = 0; buf[1] = 0;
+    EQ(sr_port_load(&L, buf, n, P.pack_hash), 0, "an old v0 section read");
+    EQ(L.n, 2, "v0: two fixtures"); EQ(L.state[0], SR_PORT_PLAYED, "v0: the played one");
+    EQ(saved_same(&P, &L), 1, "v0 read, saved again as v1: the same bytes");
     cases += 3;
 }
 
@@ -544,9 +588,9 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change(); gaps(); chain(); windows(); revalidate_played();
+    q_b(); rules(); winners(); run(); club_change(); gaps(); chain(); draws(); windows(); revalidate_played();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
-           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 5 chain (a played tie: its span only), rule 6 windows, "
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 5 chain (a played tie: its span only), LV_NONE draws + FP v0 read, rule 6 windows, "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }
