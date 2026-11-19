@@ -88,3 +88,4 @@ Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/
 - `KODR` kind 3 `RPAIR`: a ranked pair, `a` / `b` = `sel | order << 8` of the home / away slot (pairing "ranked", deterministic, no RNG).
 - `NRNK` CRIT: `a` = criterion code | (when << 12) (when: 0 always, 1 more_than_two, 2 exactly_two); the same `when` sits in bits 6-7 of a TIEB code byte. A ranking without `interim_overall` is a comparator only (an `order_by` target).
 - A `league_phase` stage of nations carries its matches per team in `SwcStage.legs`; `fixtures` is "prefill" (the pinned real fixtures); "draw_swiss" is reserved and refused.
+- Compatibility of `sel`: until d9db2bd the KOEN last byte was a pad that every writer wrote 0 and `swc_spec_open` refused when not 0 (`SWC_E_RESERVED`), so no engine_min 3 spec can hold a non-zero pad: reusing it as `sel` keeps engine_min 3 (a reader of the old layout sees sel 0 for the first selector of a stage, the only value it ever met).

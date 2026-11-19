@@ -72,6 +72,7 @@ static void ko(const char *path)
     CHECK(s.h.engine_min == SWC_VERSION_NT3 && s.nkoen == 3 && s.nkodr > 0 && s.nnrnk > 0);
     CHECK(swc_spec_check_nations(&s, 16) == SWC_OK && swc_spec_check_nations(&s, 1) == SWC_E_NTREG);
     for (i = 0; i < s.nkoen; i++) CHECK(s.koen[i].sel < 8);
+    CHECK(s.koen[0].sel == 0 && s.koen[1].sel == 0 && s.koen[2].sel == 1);       /* sel = the selector's index in its stage */
     /* engine_min 2 with the sections: refused */
     memcpy(kotmp, kobuf, n); SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT);
     CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);
