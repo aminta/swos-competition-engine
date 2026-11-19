@@ -223,7 +223,7 @@
    "stages": [
     {
      "id": "qf",
-     "type": "knockout",
+     "type": "playoff",
      "entrants": [
       {
        "from": "nt.l.a:league",
@@ -253,10 +253,16 @@
        "draw": {
         "pots": [
          {
-          "id": "seed"
+          "id": "seed",
+          "group_pos": [
+           1
+          ]
          },
          {
-          "id": "unseeded"
+          "id": "unseeded",
+          "group_pos": [
+           2
+          ]
          }
         ],
         "constraints": [
@@ -269,16 +275,6 @@
          "url": "https://example.org/reg.pdf"
         }
        }
-      },
-      {
-       "ties": 1,
-       "legs": 1,
-       "home": "neutral",
-       "pairing": "draw",
-       "decider": [
-        "extra_time",
-        "penalties"
-       ]
       }
      ],
      "calendar": {
@@ -381,10 +377,16 @@
        "draw": {
         "pots": [
          {
-          "id": "higher"
+          "id": "higher",
+          "selectors": [
+           0
+          ]
          },
          {
-          "id": "lower"
+          "id": "lower",
+          "selectors": [
+           1
+          ]
          }
         ],
         "leg1_host": "lower_league",
@@ -467,26 +469,53 @@
     "bands": [
      {
       "places": "1-2",
-      "source": {
-       "kind": "stage_winners",
-       "comp": "nt.ko",
-       "stage": "qf"
-      }
+      "sources": [
+       {
+        "kind": "stage_winners",
+        "comp": "nt.ko",
+        "stage": "qf"
+       }
+      ]
      },
      {
       "places": "3-4",
-      "source": {
-       "kind": "stage_losers",
-       "comp": "nt.ko",
-       "stage": "qf"
-      }
+      "sources": [
+       {
+        "kind": "stage_losers",
+        "comp": "nt.ko",
+        "stage": "qf"
+       }
+      ]
      },
      {
-      "places": "5-16",
-      "source": {
-       "kind": "select",
-       "selector": "rest by interim"
-      }
+      "places": "5-8",
+      "sources": [
+       {
+        "kind": "group_pos",
+        "league": "nt.l.a",
+        "group_pos": [
+         3,
+         4
+        ],
+        "take": "all"
+       }
+      ]
+     },
+     {
+      "places": "9-16",
+      "sources": [
+       {
+        "kind": "group_pos",
+        "league": "nt.l.b",
+        "group_pos": [
+         1,
+         2,
+         3,
+         4
+        ],
+        "take": "all"
+       }
+      ]
      }
     ],
     "ref": {

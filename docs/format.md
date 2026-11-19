@@ -73,3 +73,12 @@ exactly as a file loaded from disk.
 - `NTCP`: one `SwcNatComp` per competition with hosts / guests: ranges into NATN (12 bytes: comp, host_first, nhost, guest_first, nguest, pad).
 - `engine_min` is `SWC_VERSION_NT` only for a spec with a nations competition; every other spec keeps 1 (byte-identical). Stage flag bit 1 = `h2h: recursive`.
 - `swc_spec_check_nations(spec, nslots)` refuses a slot past the registry. refs, discipline and out_rules are validated by swcc and not compiled (the NT engine reads them from the pack's JSON in v1).
+
+## v1.x national teams: knockouts and rankings, sections KOEN, KODR, NRNK (engine_min 3)
+Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/nt-ko-sections-layout-20261119.h` in the Mod; MC-reviewed).
+- `KOEN` (`SwcKoen`: stage, kind, pos_mask, from, league, rank_lo, rank_hi, count, pad): the entrant selectors of a nations knockout stage.
+  kind 0 = group positions of an earlier stage (`from` = its STAG index), kind 1 = a place range of an interim overall ranking (`from` = ranking number, `league` = COMP index, `pos_mask` = where.group_pos).
+- `KODR` (`SwcKodr`: round, kind, idx, a, b, c, d): per round, in this order: one DRAW row (a = flags: bit0 different_group, bit1 leg1_host names a pot; b = the pot number or 0xFFFF for "lower_league"; c = number of pots), the POT rows (a = selector mask, b = group-position mask), or the real PAIR rows (a, b = NT registry slots).
+- `NRNK` (`SwcNrnk`: ranking, kind, idx, a, b, c, d; the ranking RULES, not STATE's NTRANK points): HEAD (flags: exclusion on / when "always"; exclusion position mask), CRIT (criterion code, 0x100 = group position), LEAGUE (COMP index, in interim order), BAND (places lo | hi << 8, number of sources), BSRC (kind winners / losers / group_pos; STAG or COMP index; pos mask; take << 8 | n).
+- `engine_min` is 3 only for a spec that has these rows; 2 for a spec with nations only; 1 otherwise (byte-identical).
+- Every reserved / pad / undefined bit must be 0: `swc_spec_open` returns `SWC_E_RESERVED` (10) otherwise, and also when the sections come with an engine_min below 3. An index out of range is `SWC_E_TRUNC`. `swc_spec_check_nations` also checks the KODR pair slots.

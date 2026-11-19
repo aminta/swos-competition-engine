@@ -14,7 +14,8 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0002          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION        0x0003          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION_NT3    0x0003          /* engine_min of a spec that uses KOEN / KODR / NRNK (nations knockouts + rankings) */
 #define SWC_VERSION_NT     0x0002          /* engine_min of a spec with a nations competition (older specs keep 1; final value set at merge) */
 #define SWC_FORMAT         2               /* binary spec format (2: big-endian; 1 was little-endian, S0 only) */
 
@@ -29,7 +30,8 @@ typedef enum {
     SWC_E_TRUNC = 6,        /* a section or record runs past the buffer, or a reference is out of range */
     SWC_E_HASH = 7,         /* the content hash does not match */
     SWC_E_MISSING = 8,      /* a required section is absent */
-    SWC_E_NTREG = 9         /* a nations competition names a registry slot the host's NT registry does not have */
+    SWC_E_NTREG = 9,        /* a nations competition names a registry slot the host's NT registry does not have */
+    SWC_E_RESERVED = 10     /* a reserved / pad / undefined flag bit is not 0, or a section needs a newer engine_min than the header says */
 } SwcStatus;
 
 /* ---- arena ----------------------------------------------------------------------------------------------------- */
@@ -114,6 +116,9 @@ typedef struct { uint32_t tag, off, len; } SwcSection;       /* directory entry,
 #define SWC_S_SRCE  SWC_TAG('S','R','C','E')   /* SwcSource records: a linked competition's source competitions */
 #define SWC_S_NATN  SWC_TAG('N','A','T','N')   /* uint16 NT registry slots: a nations competition's fixed participant lists (hosts, guests included) */
 #define SWC_S_NTCP  SWC_TAG('N','T','C','P')   /* SwcNatComp records: the hosts / guests ranges of a nations competition */
+#define SWC_S_KOEN  SWC_TAG('K','O','E','N')   /* SwcKoen: entrant selectors of a nations knockout stage (engine_min 3) */
+#define SWC_S_KODR  SWC_TAG('K','O','D','R')   /* SwcKodr: draw header / pots / real pairs of a nations round (engine_min 3) */
+#define SWC_S_NRNK  SWC_TAG('N','R','N','K')   /* SwcNrnk: the ranking RULES (criteria, exclusion, leagues, bands; not STATE's NTRANK points) (engine_min 3) */
 
 #define SWC_LANGS   4                          /* it, en, fr, de: the order of SwcName.str */
 
@@ -178,6 +183,21 @@ typedef struct { uint16_t comp, source; } SwcSource;
 #define SWC_CF_NATIONS 0x80
 typedef struct { uint16_t comp, host_first, nhost, guest_first, nguest, pad; } SwcNatComp;
 
+/* Nations knockouts and rankings (layout: internal/handoff/nt-ko-sections-layout-20261119.h, MC-reviewed). 12-byte rows,
+   indices only, every reserved / pad / undefined bit 0 (swc_spec_open refuses others with SWC_E_RESERVED). */
+enum { SWC_KOEN_POS = 0, SWC_KOEN_RANK = 1 };
+typedef struct { uint16_t stage; uint8_t kind, pos_mask; uint16_t from, league; uint8_t rank_lo, rank_hi, count, pad; } SwcKoen;
+enum { SWC_KODR_DRAW = 0, SWC_KODR_POT = 1, SWC_KODR_PAIR = 2 };
+#define SWC_KODR_F_DIFFGROUP 1                 /* DRAW.a bit0: constraint different_group */
+#define SWC_KODR_F_LEG1POT   2                 /* DRAW.a bit1: leg1_host names a pot (else "lower_league", b = 0xFFFF) */
+typedef struct { uint16_t round; uint8_t kind, idx; uint16_t a, b, c, d; } SwcKodr;
+enum { SWC_NRNK_HEAD = 0, SWC_NRNK_CRIT = 1, SWC_NRNK_LEAGUE = 2, SWC_NRNK_BAND = 3, SWC_NRNK_BSRC = 4 };
+#define SWC_NRNK_F_EXCL   1                    /* HEAD.a bit0: the exclusion of results vs the last-placed team is on */
+#define SWC_NRNK_F_ALWAYS 2                    /* HEAD.a bit1: when == "always" (else "unequal_group_sizes") */
+#define SWC_NRNK_CRIT_GROUP_POSITION 0x100     /* CRIT.a: the group position (the other codes are TIEB codes) */
+enum { SWC_BSRC_WINNERS = 0, SWC_BSRC_LOSERS = 1, SWC_BSRC_GROUP_POS = 2 };
+typedef struct { uint16_t ranking; uint8_t kind, idx; uint16_t a, b, c, d; } SwcNrnk;
+
 /* Tie-breaker criteria (TIEB) and deciders (DECI): dense codes shared with swcc. 0 ends a list. */
 typedef enum { SWC_TB_END = 0, SWC_TB_POINTS, SWC_TB_GOAL_DIFFERENCE, SWC_TB_GOALS_FOR, SWC_TB_GOALS_AGAINST,
                SWC_TB_WINS, SWC_TB_AWAY_WINS, SWC_TB_AWAY_GOALS_FOR, SWC_TB_H2H_POINTS, SWC_TB_H2H_GOAL_DIFFERENCE,
@@ -209,6 +229,9 @@ typedef struct {
     const SwcSource *srce;  uint32_t nsrce;
     const uint16_t *natn;   uint32_t nnatn;
     const SwcNatComp *ntcp; uint32_t nntcp;
+    const SwcKoen *koen;    uint32_t nkoen;
+    const SwcKodr *kodr;    uint32_t nkodr;
+    const SwcNrnk *nrnk;    uint32_t nnrnk;
 } SwcSpec;
 
 /* Checks the header, the directory, the hash and every section's bounds and record size, and decodes the records
@@ -216,7 +239,7 @@ typedef struct {
 SwcStatus   swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a);
 const char *swc_str(const SwcSpec *s, uint32_t off);         /* "" when out of range */
 
-SwcStatus   swc_spec_check_nations(const SwcSpec *s, uint32_t nslots);   /* every NATN slot < nslots, else SWC_E_NTREG */
+SwcStatus   swc_spec_check_nations(const SwcSpec *s, uint32_t nslots);   /* every NATN slot and KODR pair slot < nslots, else SWC_E_NTREG */
 
 uint32_t swc_version(void);
 

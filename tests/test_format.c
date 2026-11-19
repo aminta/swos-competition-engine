@@ -34,6 +34,67 @@ static void nations(const char *path)       /* a compiled nations spec: opens, s
     }
 }
 
+
+/* a compiled nations knockout spec: the KOEN / KODR / NRNK sections (MC's layout) open, and every refusal class holds */
+static uint8_t kobuf[16384], kotmp[16384];
+static uint32_t dir_find(const uint8_t *b, uint32_t tag, uint32_t *off, uint32_t *len, uint32_t *at)
+{
+    uint32_t i, nsect = SWC_BE_READ_U16(b + 14);
+    for (i = 0; i < nsect; i++) {
+        const uint8_t *e = b + 32 + i * 12;
+        if (SWC_BE_READ_U32(e) == tag) { *off = SWC_BE_READ_U32(e + 4); *len = SWC_BE_READ_U32(e + 8); *at = 32 + i * 12; return 1; }
+    }
+    return 0;
+}
+static void rehash(uint8_t *b, uint32_t n)
+{
+    uint32_t body = 32u + SWC_BE_READ_U16(b + 14) * 12u;
+    SWC_BE_WRITE_U32(b + 16, swc_fnv1a(b + body, n - body));
+}
+static SwcStatus open_ko(const uint8_t *b, uint32_t n)
+{
+    static uint8_t mem3[65536];
+    SwcArena a3; SwcSpec s;
+    swc_init(&a3, mem3, sizeof mem3);
+    return swc_spec_open(&s, b, n, &a3);
+}
+static void ko(const char *path)
+{
+    static uint8_t mem3[65536];
+    SwcArena a3; SwcSpec s;
+    uint32_t n, off, len, at, i;
+    FILE *f = fopen(path, "rb");
+    n = f ? (uint32_t)fread(kobuf, 1, sizeof kobuf, f) : 0;
+    if (f) fclose(f);
+    CHECK(n > 32);
+    swc_init(&a3, mem3, sizeof mem3);
+    CHECK(swc_spec_open(&s, kobuf, n, &a3) == SWC_OK);
+    CHECK(s.h.engine_min == SWC_VERSION_NT3 && s.nkoen == 3 && s.nkodr > 0 && s.nnrnk > 0);
+    CHECK(swc_spec_check_nations(&s, 16) == SWC_OK && swc_spec_check_nations(&s, 1) == SWC_E_NTREG);
+    for (i = 0; i < s.nkoen; i++) CHECK(s.koen[i].pad == 0);
+    /* engine_min 2 with the sections: refused */
+    memcpy(kotmp, kobuf, n); SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT);
+    CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);
+    /* a truncated row (length not a multiple of 12): refused */
+    memcpy(kotmp, kobuf, n);
+    CHECK(dir_find(kotmp, SWC_S_KODR, &off, &len, &at));
+    SWC_BE_WRITE_U32(kotmp + at + 8, len - 1);
+    CHECK(open_ko(kotmp, n) == SWC_E_TRUNC);
+    /* every undefined bit must be 0: KOEN pad, KODR d, DRAW flag bit 2, NRNK HEAD c, NRNK CRIT b */
+#define TWIN(TAG, ROW, OFFSET, VAL, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, TAG, &off, &len, &at)); \
+        SWC_BE_WRITE_U16(kotmp + off + (ROW) * 12 + (OFFSET), VAL); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
+    TWIN(SWC_S_KOEN, 0, 10 + 1, 0x0100, SWC_E_RESERVED);            /* pad (the last byte pair 10..11 holds count, pad) */
+    TWIN(SWC_S_KODR, 0, 10, 1, SWC_E_RESERVED);                     /* d */
+    TWIN(SWC_S_KODR, 0, 4, 4, SWC_E_RESERVED);                      /* DRAW flags bit 2 */
+    TWIN(SWC_S_NRNK, 0, 8, 1, SWC_E_RESERVED);                      /* HEAD c */
+    TWIN(SWC_S_NRNK, 1, 6, 1, SWC_E_RESERVED);                      /* CRIT b */
+    /* an index out of range */
+    TWIN(SWC_S_KOEN, 0, 0, 0x7FFF, SWC_E_TRUNC);                    /* stage */
+    TWIN(SWC_S_KODR, 0, 0, 0x7FFF, SWC_E_TRUNC);                    /* round */
+    TWIN(SWC_S_NRNK, 0, 0, 0, SWC_OK);                              /* (sanity: ranking 0 is the real one) */
+#undef TWIN
+}
+
 static void sample(const char *path);
 
 int main(int argc, char **argv)
@@ -98,6 +159,7 @@ int main(int argc, char **argv)
     CHECK(swc_version() == SWC_VERSION);
     if (argc > 1) sample(argv[1]);
     if (argc > 2) nations(argv[2]);
+    if (argc > 3) ko(argv[3]);
     printf("test_format: %s\n", fails ? "FAILED" : "all passed");
     return fails != 0;
 }

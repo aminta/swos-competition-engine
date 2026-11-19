@@ -98,6 +98,9 @@ const char *swc_layout(uint32_t tag)
     case SWC_S_SRCE: return "22";
     case SWC_S_NATN: return "2";
     case SWC_S_NTCP: return "222222";
+    case SWC_S_KOEN: return "211221111";
+    case SWC_S_KODR: return "2112222";
+    case SWC_S_NRNK: return "2112222";
     default:         return 0;
     }
 }
@@ -198,6 +201,9 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
     SEC(SWC_S_SRCE, SwcSource, srce, nsrce, 0)
     SEC(SWC_S_NATN, uint16_t, natn, nnatn, 0)
     SEC(SWC_S_NTCP, SwcNatComp, ntcp, nntcp, 0)
+    SEC(SWC_S_KOEN, SwcKoen, koen, nkoen, 0)
+    SEC(SWC_S_KODR, SwcKodr, kodr, nkodr, 0)
+    SEC(SWC_S_NRNK, SwcNrnk, nrnk, nnrnk, 0)
 #undef SEC
     if (!s->nstrs || s->strs[s->nstrs - 1]) return SWC_E_TRUNC;       /* the string table ends with a NUL */
     for (i = 0; i < s->ncomps; i++) {                                  /* cross-references in range */
@@ -232,6 +238,48 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             (uint32_t)n->host_first + n->nhost > s->nnatn || (uint32_t)n->guest_first + n->nguest > s->nnatn)
             return SWC_E_TRUNC;
     }
+    if ((s->nkoen || s->nkodr || s->nnrnk) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
+    {
+        uint32_t nrk = 0, nstg = s->nstages;
+        for (i = 0; i < s->nnrnk; i++) if (s->nrnk[i].kind == SWC_NRNK_HEAD) nrk++;
+        for (i = 0; i < s->nkoen; i++) {
+            const SwcKoen *k = &s->koen[i];
+            if (k->stage >= nstg || k->kind > SWC_KOEN_RANK) return SWC_E_TRUNC;
+            if (k->pad) return SWC_E_RESERVED;
+            if (k->kind == SWC_KOEN_POS) {
+                if (k->from >= nstg) return SWC_E_TRUNC;
+                if (k->league != 0xFFFF || k->rank_lo || k->rank_hi || !k->pos_mask) return SWC_E_RESERVED;
+            } else {
+                if (k->from >= nrk || k->league >= s->ncomps || k->rank_lo < 1 || k->rank_hi < k->rank_lo) return SWC_E_TRUNC;
+            }
+        }
+        for (i = 0; i < s->nkodr; i++) {
+            const SwcKodr *d = &s->kodr[i];
+            if (d->round >= s->nrounds || d->kind > SWC_KODR_PAIR) return SWC_E_TRUNC;
+            if (d->d) return SWC_E_RESERVED;
+            if (d->kind == SWC_KODR_DRAW) {
+                if (d->a & ~(uint32_t)(SWC_KODR_F_DIFFGROUP | SWC_KODR_F_LEG1POT) || d->idx) return SWC_E_RESERVED;
+                if ((d->a & SWC_KODR_F_LEG1POT) ? d->b >= d->c : d->b != 0xFFFF) return SWC_E_TRUNC;
+            } else if (d->kind == SWC_KODR_POT) {
+                if (d->c || d->a >> 8 || d->b >> 8) return SWC_E_RESERVED;
+            } else if (d->c) return SWC_E_RESERVED;
+        }
+        for (i = 0; i < s->nnrnk; i++) {
+            const SwcNrnk *r = &s->nrnk[i];
+            if (r->kind > SWC_NRNK_BSRC) return SWC_E_TRUNC;
+            if (r->kind == SWC_NRNK_HEAD) { if ((r->a & ~(uint32_t)(SWC_NRNK_F_EXCL | SWC_NRNK_F_ALWAYS)) || r->b >> 8 || r->c || r->d) return SWC_E_RESERVED; }
+            else if (r->kind == SWC_NRNK_CRIT) { if (r->b || r->c || r->d) return SWC_E_RESERVED; }
+            else if (r->kind == SWC_NRNK_LEAGUE) { if (r->a >= s->ncomps) return SWC_E_TRUNC; if (r->b || r->c || r->d) return SWC_E_RESERVED; }
+            else if (r->kind == SWC_NRNK_BAND) {
+                if ((r->a & 0xFF) < 1 || (r->a >> 8) < (r->a & 0xFF)) return SWC_E_TRUNC;
+                if (r->c || r->d) return SWC_E_RESERVED;
+            } else {
+                if (r->a > SWC_BSRC_GROUP_POS) return SWC_E_TRUNC;
+                if (r->a == SWC_BSRC_GROUP_POS) { if (r->b >= s->ncomps) return SWC_E_TRUNC; if (r->c >> 8 || !r->c || (r->d >> 8) > 2) return SWC_E_RESERVED; }
+                else { if (r->b >= nstg) return SWC_E_TRUNC; if (r->c || r->d) return SWC_E_RESERVED; }
+            }
+        }
+    }
     for (i = 0; i < s->noutc; i++)
         if (s->outc[i].stage >= s->nstages || (s->outc[i].target < 0xFFFE && s->outc[i].target >= s->ncomps))
             return SWC_E_TRUNC;
@@ -246,5 +294,7 @@ SwcStatus swc_spec_check_nations(const SwcSpec *s, uint32_t nslots)
     uint32_t i;
     if (!s) return SWC_E_ARG;
     for (i = 0; i < s->nnatn; i++) if (s->natn[i] >= nslots) return SWC_E_NTREG;
+    for (i = 0; i < s->nkodr; i++)
+        if (s->kodr[i].kind == SWC_KODR_PAIR && (s->kodr[i].a >= nslots || s->kodr[i].b >= nslots)) return SWC_E_NTREG;
     return SWC_OK;
 }
