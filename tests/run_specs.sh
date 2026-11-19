@@ -30,6 +30,11 @@ for f in tests/specs/nt-bad/*.json; do
   if "$SWCC" validate "$f" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err"; then echo "FAIL (nt, should be refused): $f"; fail=1
   elif ! grep -qF -- "$exp" "$TMP/err"; then echo "FAIL (nt, message): $f: expected: $exp"; cat "$TMP/err"; fail=1; fi
 done
+for f in tests/specs/nt-pending/*.json; do                            # a schedule "pending" stage: validates, a real build refuses it by name
+  if ! "$SWCC" validate "$f" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err"; then echo "FAIL (nt pending, validate): $f"; cat "$TMP/err"; fail=1; fi
+  if "$SWCC" compile "$f" -o "$TMP/p.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! grep -qF 'stage "finals" is schedule "pending"' "$TMP/err"; then
+    echo "FAIL (nt pending, a real build must be refused naming the stage): $f"; fail=1; fi
+done
 for p in packs/*/world.json; do                     # packs: compile + the dump equals tests/golden/<pack>.dump
   n=$(basename "$(dirname "$p")")
   if ! "$SWCC" compile "$p" -o "$TMP/$n.swc" >/dev/null 2>"$TMP/err"; then echo "FAIL (pack): $p"; cat "$TMP/err"; fail=1; continue; fi
@@ -38,5 +43,5 @@ for p in packs/*/world.json; do                     # packs: compile + the dump 
   if ! cmp -s "tests/golden/$n.swc" "$TMP/$n.swc"; then echo "FAIL (golden bytes): $p differs from tests/golden/$n.swc"; fail=1; fi
 done
 rm -rf "$TMP"
-[ $fail = 0 ] && echo "run_specs: $(ls tests/specs/ok/*.json | wc -l | tr -d ' ') valid, $(ls tests/specs/bad/*.json | wc -l | tr -d ' ') refused with the expected message, $(ls tests/specs/nt-ok/*.json | wc -l | tr -d ' ') NT valid + $(ls tests/specs/nt-bad/*.json | wc -l | tr -d ' ') NT refused, $(ls packs/*/world.json | wc -l | tr -d ' ') pack(s) = golden"
+[ $fail = 0 ] && echo "run_specs: $(ls tests/specs/ok/*.json | wc -l | tr -d ' ') valid, $(ls tests/specs/bad/*.json | wc -l | tr -d ' ') refused with the expected message, $(ls tests/specs/nt-ok/*.json | wc -l | tr -d ' ') NT valid + $(ls tests/specs/nt-bad/*.json | wc -l | tr -d ' ') NT refused, $(ls tests/specs/nt-pending/*.json | wc -l | tr -d ' ') NT pending, $(ls packs/*/world.json | wc -l | tr -d ' ') pack(s) = golden"
 exit $fail

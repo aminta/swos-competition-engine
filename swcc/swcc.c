@@ -72,6 +72,7 @@ typedef struct {
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
     int nslots, nt_used, ko_used;
+    const char *pending_stage;   /* the first schedule:"pending" stage (a real build refuses it) */
     uint32_t arena;
 } C;
 
@@ -1415,6 +1416,27 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             t = enum_member(c, type, "type", sp, STYPES, NE(STYPES));
             if (t > 0) s.type = (uint8_t)t;
             all_st[*nall].groups = 1;
+            if ((v = json_get(st, "schedule"))) {          /* a stage whose regulation / dates are unpublished: structure only (MC 19/11) */
+                static const char *const NOPE[] = { "entrants", "teams", "legs", "rounds", "groups", "calendar", "window", "windows", "matchdays",
+                    "fifa_windows", "pots", "pairs", "group_nations", "fixtures", "matches_per_team", "home_per_team", "tiebreakers", "date", "dates", NULL };
+                int k2;
+                if (v->type != J_STR || strcmp(v->str, "pending")) ERR(v, sp, "schedule must be \"pending\"");
+                else {
+                    for (k2 = 0; NOPE[k2]; k2++)
+                        if (json_get(st, NOPE[k2])) ERR(json_get(st, NOPE[k2]), sp, "a schedule \"pending\" stage carries no '%s' (an unpublished stage has no counts, dates or selectors: nothing is invented)", NOPE[k2]);
+                    if (!c->pending_stage) c->pending_stage = sid ? sid->str : "?";
+                }
+                json_get(st, "long_table"); json_get(st, "per_group"); json_get(st, "h2h"); json_get(st, "tiebreakers_ref");
+                s.teams = 0; s.flags |= 4;
+                unknown_keys(c, st, sp);
+                bput(&c->stag, &s, sizeof s);
+                all_st[*nall].id = sid ? sid->str : "";
+                all_st[*nall].teams = 0;
+                all_st[*nall].type = t;
+                (*nall)++;
+                rec.nstages++;
+                continue;
+            }
             entrants = json_get(st, "entrants");
             if (entrants && entrants->type == J_ARR) {
                 if (!(rec.flags & SWC_CF_NATIONS) && !comp_nations(c, ci, 0)) ERR(entrants, sp, "entrants selectors belong to a nations competition");
@@ -1881,6 +1903,8 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
     c->arena += 4096u + (uint32_t)c->nclubs * 8u;
     if (c->errors == 0 && c->arena_max && c->arena > c->arena_max)
         ERR(c->root, "", "the engine would need %u bytes of arena, the host gives %u", c->arena, c->arena_max);
+    if (c->errors == 0 && bin && c->pending_stage)
+        ERR(c->root, "", "stage \"%s\" is schedule \"pending\": a real build refuses it (use validate: the regulation / dates are unpublished)", c->pending_stage);
     if (c->errors == 0 && bin) {
         size_t n;
         *bin = write_bin(c, (int)world, &n);
