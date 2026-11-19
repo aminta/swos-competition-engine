@@ -480,6 +480,38 @@ static int enum_member(C *c, JNode *v, const char *key, const char *path, const 
     return k;
 }
 
+
+/* the tie-break list: each entry is a criterion name, or {criterion, when} with when in always | more_than_two | exactly_two
+   (the number of teams level at that step; Concacaf 12.6.5-12.6.7). The code byte carries `when` in bits 6-7 (0 = always: old specs unchanged). */
+static uint16_t tieb_list(C *c, JNode *arr, const char *path, int *count)
+{
+    static const char *const WHENS[] = { "always", "more_than_two", "exactly_two" };
+    uint16_t at = (uint16_t)c->tieb.n;
+    uint8_t zero = 0;
+    JNode *m;
+    int k = 0;
+    for (m = arr ? arr->child : NULL; m; m = m->next) {
+        JNode *crit = m, *wh = NULL;
+        int e, w = 0;
+        if (m->type == J_OBJ) {
+            crit = need(c, m, "criterion", J_STR, path);
+            wh = opt(c, m, "when", J_STR, path);
+            if (wh) {
+                for (w = 0; w < 3 && strcmp(WHENS[w], wh->str); w++) ;
+                if (w == 3) { ERR(wh, path, "tie-breaker when: always, more_than_two or exactly_two"); w = 0; }
+            }
+            unknown_keys(c, m, path);
+            if (!crit) continue;
+        }
+        e = enum_member(c, crit, "tie-breaker", path, TIEBS, NE(TIEBS));
+        if (e > 0 && w && strncmp(TIEBS[e], "head_to_head", 12)) ERR(wh, path, "tie-breaker when applies to the head-to-head criteria only");
+        if (e > 0) { uint8_t u = (uint8_t)(e | (w << 6)); bput(&c->tieb, &u, 1); k++; }
+    }
+    bput(&c->tieb, &zero, 1);
+    if (count) *count = k;
+    return at;
+}
+
 static uint16_t code_list(C *c, Buf *b, JNode *arr, const char *key, const char *path, const char *const *names, int n,
                           int *count)
 {
@@ -987,7 +1019,7 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
         int gi = 0, pos = 0, gsz0 = -1;
         pathf(p2, sizeof p2, "%s.group_nations", sp);
         if (!is_nt) ERR(v, p2, "group_nations belongs to a nations competition");
-        if (type != SWC_ST_GROUPS) ERR(v, p2, "group_nations goes on a groups stage");
+        if (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) ERR(v, p2, "group_nations goes on a groups or league_phase stage");
         if (json_get(st, "pots")) ERR(v, p2, "group_nations (fixed membership) and pots (a draw) are exclusive");
         if (v->type != J_ARR) { ERR(v, p2, "group_nations is a list of groups, each a list of FIFA codes"); return; }
         if (s->groups && v->n != s->groups) ERR(v, p2, "%d groups listed, 'groups' says %d", v->n, s->groups);
@@ -1013,6 +1045,21 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
         }
         if (nat && pos != nat->n) ERR(v, p2, "%d nations in groups, participants.nations has %d (a participant in no group)", pos, nat->n);
     }
+    if (type == SWC_ST_LEAGUE_PHASE && is_nt) {                       /* Swiss-style league phase: a fixed number of matches per team */
+        JNode *fx = need(c, st, "fixtures", J_STR, sp), *mp = need(c, st, "matches_per_team", J_NUM, sp), *hp = need(c, st, "home_per_team", J_NUM, sp), *gn = json_get(st, "group_nations");
+        long m = 0, h = 0;
+        pathf(p2, sizeof p2, "%s", sp);
+        if (fx) {
+            if (!strcmp(fx->str, "draw_swiss")) ERR(fx, p2, "fixtures \"draw_swiss\" is reserved: no cited draw procedure exists yet (use \"prefill\" with the real fixtures)");
+            else if (strcmp(fx->str, "prefill")) ERR(fx, p2, "fixtures is \"prefill\" (the pinned real fixtures)");
+        }
+        if (int_in(c, mp, "matches_per_team", p2, 1, 40, &m) & int_in(c, hp, "home_per_team", p2, 0, 40, &h)) {
+            if (h * 2 != m) ERR(hp, p2, "home_per_team %ld and matches_per_team %ld: half at home, half away", h, m);
+            else s->legs = (uint8_t)m;                                    /* a league_phase stage carries its matches per team in `legs` */
+            if (gn && gn->type == J_ARR) { JNode *g; for (g = gn->child; g; g = g->next) if (g->type == J_ARR && g->n - 1 < m) ERR(g, p2, "matches_per_team %ld: a group of %d has only %d opponents", m, g->n, g->n - 1); }
+        }
+        if (!gn) ERR(st, p2, "a league_phase stage of nations names its groups (group_nations): the draw is made");
+    } else if (json_get(st, "fixtures") || json_get(st, "matches_per_team") || json_get(st, "home_per_team")) ERR(st, sp, "fixtures / matches_per_team / home_per_team belong to a league_phase stage of a nations competition");
     if ((v = opt(c, st, "pots", J_OBJ, sp))) {
         JNode *fr, *sn;
         pathf(p2, sizeof p2, "%s.pots", sp);
@@ -1099,11 +1146,21 @@ static void nt_members(C *c, JNode *cp, int ci, SwcComp *rec, const char *path, 
             long x;
             ys = need(c, v, "yellow_suspension", J_NUM, dp); int_in(c, ys, "yellow_suspension", dp, 1, 20, &x);
             rm = need(c, v, "red_min_matches", J_NUM, dp); int_in(c, rm, "red_min_matches", dp, 1, 20, &x);
-            yr = need(c, v, "yellow_reset_after", J_STR, dp);
-            if (yr && strcmp(yr->str, "never")) {
-                int ok = 0, q;
-                for (q = 0; q < nst; q++) ok |= !strcmp(st[q].id, yr->str);
-                if (!ok) ERR(yr, dp, "yellow_reset_after: no stage \"%s\" in this competition (or \"never\")", yr->str);
+            yr = json_get(v, "yellow_reset_after");
+            if (!yr) ERR(v, dp, "missing 'yellow_reset_after'");
+            else if (yr->type != J_STR && yr->type != J_ARR) ERR(yr, dp, "yellow_reset_after is a list of stage ids (a single id or \"never\" still parses)");
+            else {
+                JNode *e = yr->type == J_STR ? yr : yr->child;
+                int cnt = 0;
+                for (; e; e = e->next, cnt++) {
+                    int ok = 0, q;
+                    if (e->type != J_STR) { ERR(e, dp, "yellow_reset_after: stage ids are strings"); continue; }
+                    if (!strcmp(e->str, "never")) { if (yr->type == J_ARR && yr->n > 1) ERR(e, dp, "yellow_reset_after: \"never\" stands alone"); continue; }
+                    for (q = 0; q < nst; q++) ok |= !strcmp(st[q].id, e->str);
+                    if (!ok) ERR(e, dp, "yellow_reset_after: no stage \"%s\" in this competition (or \"never\")", e->str);
+                    if (yr->type == J_STR) break;
+                }
+                if (yr->type == J_ARR && !cnt) ERR(yr, dp, "yellow_reset_after: at least one stage id");
             }
             if ((ci2 = opt(c, v, "carry_in_from", J_ARR, dp))) {
                 for (m = ci2->child; m; m = m->next) {
@@ -1314,7 +1371,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 int per;
                 if (!legs) ERR(st, sp, "a %s stage needs 'legs' (meetings per pair)", STYPES[t]);
                 tb = need(c, st, "tiebreakers", J_ARR, sp);
-                s.tieb = code_list(c, &c->tieb, tb, "tie-breaker", sp, TIEBS, NE(TIEBS), &ntb);
+                s.tieb = tieb_list(c, tb, sp, &ntb);
                 if (tb && !ntb) ERR(tb, sp, "tiebreakers: at least one criterion");
                 per = all_st[*nall].gmax;
                 if (per > c->long_table_rows)
@@ -1322,6 +1379,10 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 else if (per > c->table_rows && !(json_get(st, "long_table") && json_get(st, "long_table")->b))
                     ERR(st, sp, "%d clubs in one table: over %d needs \"long_table\": true (scrolling table)", per, c->table_rows);
                 if (s.teams && s.teams < 2) ERR(st, sp, "a table needs at least 2 clubs");
+            } else if (t == SWC_ST_LEAGUE_PHASE && (rec.flags & SWC_CF_NATIONS)) {          /* the table of a Swiss-style phase */
+                tb = need(c, st, "tiebreakers", J_ARR, sp);
+                s.tieb = tieb_list(c, tb, sp, &ntb);
+                if (tb && !ntb) ERR(tb, sp, "tiebreakers: at least one criterion");
             } else if (t == SWC_ST_KNOCKOUT || t == SWC_ST_PLAYOFF) {
                 JNode *r;
                 int ri = 0, left = s.teams;

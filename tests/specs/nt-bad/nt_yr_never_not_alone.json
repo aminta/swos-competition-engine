@@ -1,0 +1,177 @@
+{
+ "_expect": "stands alone",
+ "schema": "swc/1",
+ "id": "test.lp",
+ "host_world": 9,
+ "languages": [
+  "it",
+  "en",
+  "fr",
+  "de"
+ ],
+ "countries": {
+  "TST": {
+   "names": {
+    "it": "TESTLANDIA",
+    "en": "TESTLAND",
+    "fr": "TESTLANDE",
+    "de": "TESTLAND"
+   }
+  }
+ },
+ "clubs": [],
+ "nt_registry": {
+  "file": "swnt_slots.json",
+  "hash": "0badf00d"
+ },
+ "competitions": [
+  {
+   "id": "test.lp",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "QUALI",
+     "QUALI"
+    ],
+    "en": [
+     "QUALI",
+     "QUALI"
+    ],
+    "fr": [
+     "QUALI",
+     "QUALI"
+    ],
+    "de": [
+     "QUALI",
+     "QUALI"
+    ]
+   },
+   "participants": {
+    "count": 6,
+    "nations": [
+     "ALB",
+     "ARM",
+     "AUT",
+     "BEL",
+     "CRO",
+     "DEN"
+    ]
+   },
+   "hosts": [
+    "AUT"
+   ],
+   "guests": [
+    "DEN"
+   ],
+   "stages": [
+    {
+     "id": "groups",
+     "type": "league_phase",
+     "groups": 2,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for",
+      "head_to_head_points",
+      {
+       "criterion": "head_to_head_goal_difference",
+       "when": "more_than_two"
+      },
+      {
+       "criterion": "head_to_head_goals_for",
+       "when": "more_than_two"
+      },
+      {
+       "criterion": "head_to_head_away_goals",
+       "when": "exactly_two"
+      },
+      "fair_play",
+      "draw_lots"
+     ],
+     "tiebreakers_ref": {
+      "doc": "Test regulations",
+      "article": "Art. 1",
+      "url": "https://example.org/reg.pdf"
+     },
+     "calendar": {
+      "fifa_windows": [
+       "w2026-09",
+       "w2027-03",
+       "w2026-11"
+      ],
+      "days_per_md": 2
+     },
+     "group_nations": [
+      [
+       "ALB",
+       "ARM",
+       "AUT"
+      ],
+      [
+       "BEL",
+       "CRO",
+       "DEN"
+      ]
+     ],
+     "fixtures": "prefill",
+     "matches_per_team": 2,
+     "home_per_team": 1
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "groups",
+     "positions": "1",
+     "tag": "champion"
+    }
+   ],
+   "out_rules": [
+    {
+     "status": "excluded",
+     "stage": "group",
+     "results": "annulled",
+     "ref": {
+      "doc": "UNL regs 2026/27",
+      "article": "Art. 26.03",
+      "url": "https://documents.uefa.com/r/x"
+     }
+    },
+    {
+     "status": "withdrawn",
+     "stage": "knockout",
+     "results": "awarded",
+     "awarded_score": [
+      3,
+      0
+     ],
+     "played_min": 0.5,
+     "ref": {
+      "doc": "T",
+      "article": "A",
+      "url": "https://example.org/t"
+     }
+    }
+   ],
+   "discipline": {
+    "yellow_suspension": 2,
+    "yellow_reset_after": [
+     "groups",
+     "never"
+    ],
+    "red_min_matches": 1,
+    "ref": {
+     "doc": "Test regulations",
+     "article": "Art. 1",
+     "url": "https://example.org/reg.pdf"
+    }
+   },
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
+  }
+ ]
+}
