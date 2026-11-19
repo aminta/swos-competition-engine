@@ -31,7 +31,8 @@ typedef enum {
     SWC_E_HASH = 7,         /* the content hash does not match */
     SWC_E_MISSING = 8,      /* a required section is absent */
     SWC_E_NTREG = 9,        /* a nations competition names a registry slot the host's NT registry does not have */
-    SWC_E_RESERVED = 10     /* a reserved / pad / undefined flag bit is not 0, or a section needs a newer engine_min than the header says */
+    SWC_E_RESERVED = 10,    /* a reserved / pad / undefined flag bit is not 0, or a section needs a newer engine_min than the header says */
+    SWC_E_RANGE = 11        /* an index (stage, round, league, comp, ranking, band source) or a place range is out of range */
 } SwcStatus;
 
 /* ---- arena ----------------------------------------------------------------------------------------------------- */

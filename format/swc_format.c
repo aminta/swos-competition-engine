@@ -244,39 +244,39 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         for (i = 0; i < s->nnrnk; i++) if (s->nrnk[i].kind == SWC_NRNK_HEAD) nrk++;
         for (i = 0; i < s->nkoen; i++) {
             const SwcKoen *k = &s->koen[i];
-            if (k->stage >= nstg || k->kind > SWC_KOEN_RANK) return SWC_E_TRUNC;
+            if (k->stage >= nstg || k->kind > SWC_KOEN_RANK) return SWC_E_RANGE;
             if (k->pad) return SWC_E_RESERVED;
             if (k->kind == SWC_KOEN_POS) {
-                if (k->from >= nstg) return SWC_E_TRUNC;
+                if (k->from >= nstg) return SWC_E_RANGE;
                 if (k->league != 0xFFFF || k->rank_lo || k->rank_hi || !k->pos_mask) return SWC_E_RESERVED;
             } else {
-                if (k->from >= nrk || k->league >= s->ncomps || k->rank_lo < 1 || k->rank_hi < k->rank_lo) return SWC_E_TRUNC;
+                if (k->from >= nrk || k->league >= s->ncomps || k->rank_lo < 1 || k->rank_hi < k->rank_lo) return SWC_E_RANGE;
             }
         }
         for (i = 0; i < s->nkodr; i++) {
             const SwcKodr *d = &s->kodr[i];
-            if (d->round >= s->nrounds || d->kind > SWC_KODR_PAIR) return SWC_E_TRUNC;
+            if (d->round >= s->nrounds || d->kind > SWC_KODR_PAIR) return SWC_E_RANGE;
             if (d->d) return SWC_E_RESERVED;
             if (d->kind == SWC_KODR_DRAW) {
                 if (d->a & ~(uint32_t)(SWC_KODR_F_DIFFGROUP | SWC_KODR_F_LEG1POT) || d->idx) return SWC_E_RESERVED;
-                if ((d->a & SWC_KODR_F_LEG1POT) ? d->b >= d->c : d->b != 0xFFFF) return SWC_E_TRUNC;
+                if ((d->a & SWC_KODR_F_LEG1POT) ? d->b >= d->c : d->b != 0xFFFF) return SWC_E_RANGE;
             } else if (d->kind == SWC_KODR_POT) {
                 if (d->c || d->a >> 8 || d->b >> 8) return SWC_E_RESERVED;
             } else if (d->c) return SWC_E_RESERVED;
         }
         for (i = 0; i < s->nnrnk; i++) {
             const SwcNrnk *r = &s->nrnk[i];
-            if (r->kind > SWC_NRNK_BSRC) return SWC_E_TRUNC;
+            if (r->kind > SWC_NRNK_BSRC) return SWC_E_RANGE;
             if (r->kind == SWC_NRNK_HEAD) { if ((r->a & ~(uint32_t)(SWC_NRNK_F_EXCL | SWC_NRNK_F_ALWAYS)) || r->b >> 8 || r->c || r->d) return SWC_E_RESERVED; }
             else if (r->kind == SWC_NRNK_CRIT) { if (r->b || r->c || r->d) return SWC_E_RESERVED; }
-            else if (r->kind == SWC_NRNK_LEAGUE) { if (r->a >= s->ncomps) return SWC_E_TRUNC; if (r->b || r->c || r->d) return SWC_E_RESERVED; }
+            else if (r->kind == SWC_NRNK_LEAGUE) { if (r->a >= s->ncomps) return SWC_E_RANGE; if (r->b || r->c || r->d) return SWC_E_RESERVED; }
             else if (r->kind == SWC_NRNK_BAND) {
-                if ((r->a & 0xFF) < 1 || (r->a >> 8) < (r->a & 0xFF)) return SWC_E_TRUNC;
+                if ((r->a & 0xFF) < 1 || (r->a >> 8) < (r->a & 0xFF)) return SWC_E_RANGE;
                 if (r->c || r->d) return SWC_E_RESERVED;
             } else {
-                if (r->a > SWC_BSRC_GROUP_POS) return SWC_E_TRUNC;
-                if (r->a == SWC_BSRC_GROUP_POS) { if (r->b >= s->ncomps) return SWC_E_TRUNC; if (r->c >> 8 || !r->c || (r->d >> 8) > 2) return SWC_E_RESERVED; }
-                else { if (r->b >= nstg) return SWC_E_TRUNC; if (r->c || r->d) return SWC_E_RESERVED; }
+                if (r->a > SWC_BSRC_GROUP_POS) return SWC_E_RANGE;
+                if (r->a == SWC_BSRC_GROUP_POS) { if (r->b >= s->ncomps) return SWC_E_RANGE; if (r->c >> 8 || !r->c || (r->d >> 8) > 2) return SWC_E_RESERVED; }
+                else { if (r->b >= nstg) return SWC_E_RANGE; if (r->c || r->d) return SWC_E_RESERVED; }
             }
         }
     }

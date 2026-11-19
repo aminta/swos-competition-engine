@@ -89,8 +89,8 @@ static void ko(const char *path)
     TWIN(SWC_S_NRNK, 0, 8, 1, SWC_E_RESERVED);                      /* HEAD c */
     TWIN(SWC_S_NRNK, 1, 6, 1, SWC_E_RESERVED);                      /* CRIT b */
     /* an index out of range */
-    TWIN(SWC_S_KOEN, 0, 0, 0x7FFF, SWC_E_TRUNC);                    /* stage */
-    TWIN(SWC_S_KODR, 0, 0, 0x7FFF, SWC_E_TRUNC);                    /* round */
+    TWIN(SWC_S_KOEN, 0, 0, 0x7FFF, SWC_E_RANGE);                    /* stage */
+    TWIN(SWC_S_KODR, 0, 0, 0x7FFF, SWC_E_RANGE);                    /* round */
     TWIN(SWC_S_NRNK, 0, 0, 0, SWC_OK);                              /* (sanity: ranking 0 is the real one) */
 #undef TWIN
 }
