@@ -1,6 +1,7 @@
 #!/bin/sh
 # Every tests/specs/ok/*.json must validate, compile and read back; every tests/specs/bad/*.json must fail with the
 # message in its "_expect" member (bad/syntax.json: a syntax error).
+NTREG=tests/specs/nt-registry.json
 SWCC=$1; TMP=${TMPDIR:-/tmp}/swcc-tests.$$; mkdir -p "$TMP"; fail=0
 for f in tests/specs/ok/*.json examples/*.json; do
   if ! "$SWCC" compile "$f" -o "$TMP/out.swc" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/out.swc" >/dev/null; then
@@ -18,6 +19,17 @@ for f in tests/specs/bad/*.json; do
   if "$SWCC" validate "$f" >/dev/null 2>"$TMP/err"; then echo "FAIL (should be refused): $f"; fail=1
   elif ! grep -qF -- "$exp" "$TMP/err"; then echo "FAIL (message): $f: expected: $exp"; cat "$TMP/err"; fail=1; fi
 done
+for f in tests/specs/nt-ok/*.json; do                                 # v1.x national teams: valid with the registry, refused without
+  if ! "$SWCC" compile "$f" -o "$TMP/nt.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/nt.swc" >/dev/null; then
+    echo "FAIL (nt, should be valid): $f"; cat "$TMP/err"; fail=1; fi
+  if "$SWCC" validate "$f" >/dev/null 2>"$TMP/err" || ! grep -qF "needs the NT registry" "$TMP/err"; then
+    echo "FAIL (nt, no registry must be refused): $f"; fail=1; fi
+done
+for f in tests/specs/nt-bad/*.json; do
+  exp=$(sed -n 's/.*"_expect": "\(.*\)".*/\1/p' "$f" | sed 's/\\"/"/g')
+  if "$SWCC" validate "$f" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err"; then echo "FAIL (nt, should be refused): $f"; fail=1
+  elif ! grep -qF -- "$exp" "$TMP/err"; then echo "FAIL (nt, message): $f: expected: $exp"; cat "$TMP/err"; fail=1; fi
+done
 for p in packs/*/world.json; do                     # packs: compile + the dump equals tests/golden/<pack>.dump
   n=$(basename "$(dirname "$p")")
   if ! "$SWCC" compile "$p" -o "$TMP/$n.swc" >/dev/null 2>"$TMP/err"; then echo "FAIL (pack): $p"; cat "$TMP/err"; fail=1; continue; fi
@@ -26,5 +38,5 @@ for p in packs/*/world.json; do                     # packs: compile + the dump 
   if ! cmp -s "tests/golden/$n.swc" "$TMP/$n.swc"; then echo "FAIL (golden bytes): $p differs from tests/golden/$n.swc"; fail=1; fi
 done
 rm -rf "$TMP"
-[ $fail = 0 ] && echo "run_specs: $(ls tests/specs/ok/*.json | wc -l | tr -d ' ') valid, $(ls tests/specs/bad/*.json | wc -l | tr -d ' ') refused with the expected message, $(ls packs/*/world.json | wc -l | tr -d ' ') pack(s) = golden"
+[ $fail = 0 ] && echo "run_specs: $(ls tests/specs/ok/*.json | wc -l | tr -d ' ') valid, $(ls tests/specs/bad/*.json | wc -l | tr -d ' ') refused with the expected message, $(ls tests/specs/nt-ok/*.json | wc -l | tr -d ' ') NT valid + $(ls tests/specs/nt-bad/*.json | wc -l | tr -d ' ') NT refused, $(ls packs/*/world.json | wc -l | tr -d ' ') pack(s) = golden"
 exit $fail

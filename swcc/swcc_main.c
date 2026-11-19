@@ -69,26 +69,28 @@ static int dump(const char *path)
 
 int main(int argc, char **argv)
 {
-    const char *cmd = argc > 1 ? argv[1] : "", *spec = NULL, *prof = NULL, *out = NULL, *cname = NULL;
+    const char *cmd = argc > 1 ? argv[1] : "", *spec = NULL, *prof = NULL, *out = NULL, *cname = NULL, *ntreg = NULL;
     char *ptext, *stext, *diag;
     size_t pn, sn, bn = 0;
     unsigned char *bin = NULL;
     int i, errors;
     if (!strcmp(cmd, "dump") && argc == 3) return dump(argv[2]);
     if (strcmp(cmd, "validate") && strcmp(cmd, "compile")) {
-        fprintf(stderr, "usage: swcc validate|compile SPEC.json [--profile P.json] [-o OUT.SWC] | swcc dump OUT.SWC\n");
+        fprintf(stderr, "usage: swcc validate|compile SPEC.json [--profile P.json] [-o OUT.SWC] [--nt-registry swnt_slots.json] | swcc dump OUT.SWC\n");
         return 2;
     }
     for (i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--profile") && i + 1 < argc) prof = argv[++i];
         else if (!strcmp(argv[i], "-o") && i + 1 < argc) out = argv[++i];
         else if (!strcmp(argv[i], "--c") && i + 1 < argc) cname = argv[++i];
+        else if (!strcmp(argv[i], "--nt-registry") && i + 1 < argc) ntreg = argv[++i];
         else spec = argv[i];
     }
     if (!spec || (!strcmp(cmd, "compile") && !out)) { fprintf(stderr, "swcc: missing SPEC or -o\n"); return 2; }
     if (!prof) prof = SWCC_DEFAULT_PROFILE;
     ptext = slurp(prof, &pn);
     stext = slurp(spec, &sn);
+    if (ntreg) { size_t rn; char *rtext = slurp(ntreg, &rn); swcc_set_nt_registry(rtext, rn); free(rtext); }
     errors = swcc_compile(stext, sn, spec, ptext, pn, out ? &bin : NULL, &bn, &diag);
     fputs(diag, stderr);
     if (!errors && out) {

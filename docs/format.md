@@ -66,3 +66,10 @@ bumps `format`. `tests/golden/sample.swc` is the reference file (the sample pack
 `swcc compile SPEC.json -o pack.c --c NAME` writes the same bytes as a C array (`const unsigned char NAME[]` +
 `NAME_size`), for hosts that build their data into the binary (OpenSWOS's JSON -> C habit). The engine reads it
 exactly as a file loaded from disk.
+
+## v1.x national teams: sections NATN and NTCP
+- `NATN`: uint16 registry slots (the host's NT registry; the Mod: `swnt_slots.json`). When `SwcComp.flags` bit 7 (`SWC_CF_NATIONS`) is set,
+  `entr` / `nentr` index NATN instead of ENTR and `country` is the confederation code. A nations competition with no entrants needs a SRCE link.
+- `NTCP`: one `SwcNatComp` per competition with hosts / guests: ranges into NATN (12 bytes: comp, host_first, nhost, guest_first, nguest, pad).
+- `engine_min` is `SWC_VERSION_NT` only for a spec with a nations competition; every other spec keeps 1 (byte-identical). Stage flag bit 1 = `h2h: recursive`.
+- `swc_spec_check_nations(spec, nslots)` refuses a slot past the registry. refs, discipline and out_rules are validated by swcc and not compiled (the NT engine reads them from the pack's JSON in v1).

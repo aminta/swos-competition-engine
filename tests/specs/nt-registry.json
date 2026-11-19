@@ -1,0 +1,41 @@
+{
+ "_note": "test registry (same shape as swnt_slots.json)",
+ "slots": [
+  {
+   "slot": 0,
+   "fifa": "ALB",
+   "team": 20480,
+   "kind": "game"
+  },
+  {
+   "slot": 1,
+   "fifa": "ARM",
+   "team": 20481,
+   "kind": "game"
+  },
+  {
+   "slot": 2,
+   "fifa": "AUT",
+   "team": 20482,
+   "kind": "game"
+  },
+  {
+   "slot": 3,
+   "fifa": "BEL",
+   "team": 20483,
+   "kind": "game"
+  },
+  {
+   "slot": 4,
+   "fifa": "CRO",
+   "team": 20484,
+   "kind": "game"
+  },
+  {
+   "slot": 5,
+   "fifa": "DEN",
+   "team": 20485,
+   "kind": "game"
+  }
+ ]
+}

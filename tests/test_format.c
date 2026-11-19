@@ -9,6 +9,31 @@
 static int fails;
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); fails++; } } while (0)
 
+static void nations(const char *path)       /* a compiled nations spec: opens, slots checked against the registry size */
+{
+    static uint8_t mem2[8192];
+    static uint8_t buf[8192];
+    SwcArena a2;
+    SwcSpec s;
+    FILE *f = fopen(path, "rb");
+    size_t n = f ? fread(buf, 1, sizeof buf, f) : 0;
+    if (f) fclose(f);
+    CHECK(n > 32);
+    swc_init(&a2, mem2, sizeof mem2);
+    CHECK(swc_spec_open(&s, buf, (uint32_t)n, &a2) == SWC_OK);
+    CHECK(s.h.engine_min == SWC_VERSION_NT && s.ncomps == 1 && (s.comps[0].flags & SWC_CF_NATIONS) && s.nnatn >= 6 && s.nntcp == 1);
+    CHECK(swc_spec_check_nations(&s, 6) == SWC_OK);
+    CHECK(swc_spec_check_nations(&s, 5) == SWC_E_TRUNC);              /* a slot past the registry: refused */
+    buf[n - 1] ^= 0;                                                  /* (hash covers the body: a flip is E_HASH) */
+    {
+        uint8_t save = buf[n - 5];
+        buf[n - 5] ^= 1;
+        swc_init(&a2, mem2, sizeof mem2);
+        CHECK(swc_spec_open(&s, buf, (uint32_t)n, &a2) != SWC_OK);
+        buf[n - 5] = save;
+    }
+}
+
 static void sample(const char *path);
 
 int main(int argc, char **argv)
@@ -72,6 +97,7 @@ int main(int argc, char **argv)
     }
     CHECK(swc_version() == SWC_VERSION);
     if (argc > 1) sample(argv[1]);
+    if (argc > 2) nations(argv[2]);
     printf("test_format: %s\n", fails ? "FAILED" : "all passed");
     return fails != 0;
 }

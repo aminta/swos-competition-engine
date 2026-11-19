@@ -9,6 +9,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -67,7 +68,9 @@ typedef struct {
     void *stinfo;               /* StageInfo[], all stages in order */
     int nstinfo;
     /* output */
-    Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce;
+    Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp;
+    JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
+    int nslots, nt_used;
     uint32_t arena;
 } C;
 
@@ -502,6 +505,190 @@ static int stage_index(StageInfo *si, int n, const char *id)
     return -1;
 }
 
+
+/* ---- national teams (v1.x additions) ------------------------------------------------------------------------------ */
+static char *g_ntreg; static size_t g_ntreg_len;
+void swcc_set_nt_registry(const char *json, size_t len)
+{
+    free(g_ntreg); g_ntreg = NULL; g_ntreg_len = 0;
+    if (json) { g_ntreg = (char *)malloc(len + 1); if (g_ntreg) { memcpy(g_ntreg, json, len); g_ntreg[len] = 0; g_ntreg_len = len; } }
+}
+
+static const char *const CONFS[] = { "UEFA", "CAF", "CONMEBOL", "CONCACAF", "AFC", "OFC" };
+
+/* the registry slot of a FIFA code, -1 when unknown */
+static int nt_slot(C *c, const char *code)
+{
+    JNode *sl = c->ntreg ? json_get(c->ntreg, "slots") : NULL, *r;
+    if (!sl || sl->type != J_ARR) return -1;
+    for (r = sl->child; r; r = r->next) {
+        JNode *f = json_get(r, "fifa"), *n = json_get(r, "slot");
+        if (f && f->type == J_STR && !strcmp(f->str, code) && n && n->type == J_NUM) return (int)n->num;
+    }
+    return -1;
+}
+
+/* does competition ci's participants name nations (directly, or through the first competition it links from)? */
+static int comp_nations(C *c, int ci, int depth)
+{
+    JNode *p = json_get(c->comps[ci], "participants"), *src;
+    if (!p || p->type != J_OBJ || depth > 4) return 0;
+    if (json_get(p, "nations")) return 1;
+    src = json_get(p, "source");
+    if (src && src->type == J_ARR && src->child && src->child->type == J_STR) {
+        int k = find_comp(c, src->child->str);
+        if (k >= 0 && k != ci) return comp_nations(c, k, depth + 1);
+    }
+    return 0;
+}
+
+/* the ONE reference object: {doc, article, url} */
+static void ref_check(C *c, JNode *r, const char *path, const char *what)
+{
+    JNode *d, *a, *u;
+    if (!r) { ERR(NULL, path, "%s: a 'ref' {doc, article, url} is required (a rule is cited from the official regulation, never invented)", what); return; }
+    if (r->type != J_OBJ) { ERR(r, path, "%s: 'ref' is an object {doc, article, url}", what); return; }
+    d = need(c, r, "doc", J_STR, path); a = need(c, r, "article", J_STR, path); u = need(c, r, "url", J_STR, path);
+    if (d && !*d->str) ERR(d, path, "%s: ref.doc is empty", what);
+    if (a && !*a->str) ERR(a, path, "%s: ref.article is empty", what);
+    if (u && strncmp(u->str, "http://", 7) && strncmp(u->str, "https://", 8)) ERR(u, path, "%s: ref.url must start with http:// or https://", what);
+    unknown_keys(c, r, path);
+}
+
+static void code_in_nations(C *c, JNode *m, JNode *nat, const char *p2, const char *what)
+{
+    JNode *o;
+    for (o = nat ? nat->child : NULL; o; o = o->next) if (o->type == J_STR && !strcmp(o->str, m->str)) return;
+    ERR(m, p2, "%s \"%s\" must also be in participants.nations", what, m->str);
+}
+
+/* the optional NT members of a stage: calendar {fifa_windows, days_per_md}, pots {from, snapshot}, h2h, tiebreakers_ref */
+static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcStage *s)
+{
+    JNode *v, *m;
+    char p2[340];
+    if ((v = opt(c, st, "calendar", J_OBJ, sp))) {
+        JNode *fw, *dm;
+        pathf(p2, sizeof p2, "%s.calendar", sp);
+        if (!is_nt) ERR(v, p2, "calendar.fifa_windows belongs to a nations competition");
+        if (json_get(v, "window") || json_get(v, "matchdays")) ERR(v, p2, "fifa_windows cannot be combined with window / matchdays in one stage");
+        fw = need(c, v, "fifa_windows", J_ARR, p2);
+        if (fw) {
+            JNode *o;
+            if (!fw->n) ERR(fw, p2, "fifa_windows: at least one window id");
+            for (m = fw->child; m; m = m->next) {
+                if (m->type != J_STR || !*m->str) { ERR(m, p2, "a window id is a non-empty string"); continue; }
+                for (o = fw->child; o != m; o = o->next) if (o->type == J_STR && !strcmp(o->str, m->str)) { ERR(m, p2, "window \"%s\" listed twice", m->str); break; }
+            }
+        }
+        if ((dm = opt(c, v, "days_per_md", J_NUM, p2))) { long x; int_in(c, dm, "days_per_md", p2, 1, 40, &x); }
+        unknown_keys(c, v, p2);
+    }
+    if ((v = opt(c, st, "pots", J_OBJ, sp))) {
+        JNode *fr, *sn;
+        pathf(p2, sizeof p2, "%s.pots", sp);
+        if (!is_nt) ERR(v, p2, "pots.from \"fifa_ranking\" belongs to a nations competition");
+        if (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) ERR(v, p2, "pots go on a groups or league_phase stage");
+        fr = need(c, v, "from", J_STR, p2);
+        if (fr && strcmp(fr->str, "fifa_ranking")) ERR(fr, p2, "pots.from must be \"fifa_ranking\" (no other pot source in this schema yet)");
+        sn = json_get(v, "snapshot");
+        if (fr && !strcmp(fr->str, "fifa_ranking") && (!sn || sn->type != J_STR || !*sn->str))
+            ERR(v, p2, "pots.from \"fifa_ranking\" needs a 'snapshot' id (never a live ranking)");
+        unknown_keys(c, v, p2);
+    }
+    if ((v = opt(c, st, "h2h", J_STR, sp))) {
+        if (type != SWC_ST_ROUND_ROBIN && type != SWC_ST_GROUPS) ERR(v, sp, "h2h goes on a round_robin or groups stage");
+        else if (!strcmp(v->str, "recursive")) s->flags |= 2;
+        else if (strcmp(v->str, "once")) ERR(v, sp, "h2h must be \"once\" or \"recursive\"");
+    }
+    if ((v = json_get(st, "tiebreakers_ref"))) ref_check(c, v, sp, "tiebreakers_ref");
+}
+
+/* the optional NT members of a competition: hosts, guests, out_rules, discipline */
+static void nt_members(C *c, JNode *cp, int ci, SwcComp *rec, const char *path, StageInfo *st, int nst)
+{
+    JNode *parts = json_get(cp, "participants"), *nat = parts ? json_get(parts, "nations") : NULL, *v, *m;
+    int is_nt = (rec->flags & SWC_CF_NATIONS) != 0, k;
+    static const char *const KEYS[] = { "hosts", "guests", "out_rules", "discipline" };
+    for (k = 0; k < 4; k++)
+        if (json_get(cp, KEYS[k]) && !is_nt) ERR(json_get(cp, KEYS[k]), path, "'%s' belongs to a nations competition (participants.nations)", KEYS[k]);
+    if (!is_nt) return;
+    {
+        SwcNatComp nc;
+        int have = 0, gi;
+        memset(&nc, 0, sizeof nc);
+        nc.comp = (uint16_t)ci;
+        for (gi = 0; gi < 2; gi++) {
+            const char *key = gi ? "guests" : "hosts";
+            if (!(v = opt(c, cp, key, J_ARR, path))) continue;
+            if (!nat) { ERR(v, path, "'%s' need a fixed participants.nations list", key); continue; }
+            if (gi) nc.guest_first = (uint16_t)(c->natn.n / 2); else nc.host_first = (uint16_t)(c->natn.n / 2);
+            for (m = v->child; m; m = m->next) {
+                int sl;
+                if (m->type != J_STR) { ERR(m, path, "%s: a FIFA code", key); continue; }
+                code_in_nations(c, m, nat, path, gi ? "guest" : "host");
+                sl = nt_slot(c, m->str);
+                if (sl >= 0) { uint16_t u = (uint16_t)sl; bput(&c->natn, &u, 2); if (gi) nc.nguest++; else nc.nhost++; }
+            }
+            have = 1;
+        }
+        if (have) bput(&c->ntcp, &nc, sizeof nc);
+    }
+    if ((v = opt(c, cp, "out_rules", J_ARR, path))) {
+        static const char *const ST[] = { "withdrawn", "excluded" }, *const SG[] = { "group", "league", "knockout" },
+                                *const RS[] = { "annulled", "awarded", "kept" };
+        int seen[2][3] = {{0}}, i = 0;
+        if (!v->n) ERR(v, path, "out_rules: at least one row (or leave the member out)");
+        for (m = v->child; m; m = m->next, i++) {
+            char op[300];
+            JNode *a, *b, *r, *as, *pm;
+            int si, gi2, ri;
+            pathf(op, sizeof op, "%s.out_rules[%d]", path, i);
+            if (m->type != J_OBJ) { ERR(m, op, "a row is an object"); continue; }
+            a = need(c, m, "status", J_STR, op); b = need(c, m, "stage", J_STR, op); r = need(c, m, "results", J_STR, op);
+            si = a ? enum_of(a->str, ST, 2) : -1; gi2 = b ? enum_of(b->str, SG, 3) : -1; ri = r ? enum_of(r->str, RS, 3) : -1;
+            if (a && si < 0) ERR(a, op, "status must be withdrawn or excluded");
+            if (b && gi2 < 0) ERR(b, op, "stage must be group, league or knockout");
+            if (r && ri < 0) ERR(r, op, "results must be annulled, awarded or kept");
+            if (si >= 0 && gi2 >= 0) { if (seen[si][gi2]++) ERR(m, op, "two rows for (%s, %s)", a->str, b->str); }
+            as = opt(c, m, "awarded_score", J_ARR, op);
+            if (ri == 1 && !as) ERR(m, op, "results \"awarded\" needs awarded_score [home, away]");
+            if (ri >= 0 && ri != 1 && as) ERR(as, op, "awarded_score goes with results \"awarded\" only");
+            if (as) { long h, w; if (as->n != 2 || !int_in(c, json_at(as, 0), "awarded_score", op, 0, 99, &h) || !int_in(c, json_at(as, 1), "awarded_score", op, 0, 99, &w)) ERR(as, op, "awarded_score is [home, away], two goals 0..99"); }
+            if ((pm = opt(c, m, "played_min", J_NUM, op)) && (pm->num <= 0 || pm->num > 1)) ERR(pm, op, "played_min is a share of matches played, above 0 up to 1");
+            ref_check(c, json_get(m, "ref"), op, "out_rules row");
+            unknown_keys(c, m, op);
+        }
+    }
+    if ((v = json_get(cp, "discipline"))) {
+        if (v->type == J_STR) { if (strcmp(v->str, "off")) ERR(v, path, "discipline: \"off\" or an object"); }
+        else if (v->type != J_OBJ) ERR(v, path, "discipline: \"off\" or an object");
+        else {
+            char dp[300];
+            JNode *ys, *yr, *rm, *ci2;
+            pathf(dp, sizeof dp, "%s.discipline", path);
+            long x;
+            ys = need(c, v, "yellow_suspension", J_NUM, dp); int_in(c, ys, "yellow_suspension", dp, 1, 20, &x);
+            rm = need(c, v, "red_min_matches", J_NUM, dp); int_in(c, rm, "red_min_matches", dp, 1, 20, &x);
+            yr = need(c, v, "yellow_reset_after", J_STR, dp);
+            if (yr && strcmp(yr->str, "never")) {
+                int ok = 0, q;
+                for (q = 0; q < nst; q++) ok |= !strcmp(st[q].id, yr->str);
+                if (!ok) ERR(yr, dp, "yellow_reset_after: no stage \"%s\" in this competition (or \"never\")", yr->str);
+            }
+            if ((ci2 = opt(c, v, "carry_in_from", J_ARR, dp))) {
+                for (m = ci2->child; m; m = m->next) {
+                    int k2 = m->type == J_STR ? find_comp(c, m->str) : -1;
+                    if (k2 < 0) ERR(m, dp, "carry_in_from: no competition \"%s\" in this world", m->type == J_STR ? m->str : "?");
+                    else if (k2 == ci) ERR(m, dp, "carry_in_from: a competition cannot carry into itself");
+                }
+            }
+            ref_check(c, json_get(v, "ref"), dp, "discipline");
+            unknown_keys(c, v, dp);
+        }
+    }
+}
+
 static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
 {
     JNode *cp = c->comps[ci], *id, *names, *kind, *country, *parts, *points, *stages, *outcomes, *modes, *level, *v;
@@ -523,7 +710,16 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
     kind = need(c, cp, "kind", J_STR, path);
     if ((k = enum_member(c, kind, "kind", path, KINDS, NE(KINDS))) > 0) rec.kind = (uint8_t)k;
     country = need(c, cp, "country", J_STR, path);
-    if (country) {
+    if (comp_nations(c, ci, 0)) {                                   /* a nations competition: country = the confederation code */
+        rec.flags |= SWC_CF_NATIONS;
+        rec.entr = (uint16_t)(c->natn.n / 2);
+        c->nt_used = 1;
+        if (!c->ntreg) ERR(cp, path, "a nations competition needs the NT registry (swcc --nt-registry FILE)");
+        if (country) {
+            if (enum_of(country->str, CONFS, 6) < 0) ERR(country, path, "country \"%s\": a nations competition names its confederation (UEFA, CAF, CONMEBOL, CONCACAF, AFC, OFC)", country->str);
+            rec.country = str_add(c, country->str);
+        }
+    } else if (country) {
         if (!c->countries || !json_get(c->countries, country->str)) ERR(country, path, "country \"%s\" is not in 'countries'", country->str);
         rec.country = str_add(c, country->str);
     }
@@ -534,14 +730,31 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
     }
     if (rec.kind == SWC_K_LEAGUE && !level) ERR(cp, path, "a league needs its pyramid 'level'");
     names = need(c, cp, "names", J_OBJ, path);
-    rec.name = names_rec(c, names, country ? country->str : NULL, path, rec.id);
+    rec.name = names_rec(c, names, (country && !(rec.flags & SWC_CF_NATIONS)) ? country->str : NULL, path, rec.id);
 
     if ((parts = need(c, cp, "participants", J_OBJ, path))) {
         JNode *cnt = need(c, parts, "count", J_NUM, path), *list = opt(c, parts, "clubs", J_ARR, path),
-              *from = opt(c, parts, "from", J_STR, path);
+              *from = opt(c, parts, "from", J_STR, path), *nlist = opt(c, parts, "nations", J_ARR, path);
         pathf(p2, sizeof p2, "%s.participants", path);
         if (int_in(c, cnt, "count", p2, 2, c->max_teams, &x)) teams = (int)x;
-        if (!list == !from) ERR(parts, p2, "give either 'clubs' (a fixed list) or 'from': \"link\"");
+        if (nlist && list) ERR(parts, p2, "'nations' and 'clubs' are exclusive in one competition");
+        else if (!list == !from && !nlist) ERR(parts, p2, "give either 'clubs' (a fixed list), 'nations' or 'from': \"link\"");
+        else if (nlist && from) ERR(parts, p2, "'nations' (a fixed list) and 'from': \"link\" are exclusive");
+        if (nlist) {
+            JNode *m;
+            int i = 0;
+            if (teams && nlist->n != teams) ERR(nlist, p2, "%d nations listed, 'count' says %d", nlist->n, teams);
+            for (m = nlist->child; m; m = m->next, i++) {
+                int sl;
+                JNode *o;
+                if (m->type != J_STR) { ERR(m, p2, "nations[%d] must be a FIFA code", i); continue; }
+                sl = c->ntreg ? nt_slot(c, m->str) : -1;
+                if (c->ntreg && sl < 0) { ERR(m, p2, "nation \"%s\" is not in the NT registry", m->str); continue; }
+                for (o = nlist->child; o != m; o = o->next)
+                    if (o->type == J_STR && !strcmp(o->str, m->str)) { ERR(m, p2, "nation \"%s\" listed twice", m->str); break; }
+                if (sl >= 0) { uint16_t u = (uint16_t)sl; bput(&c->natn, &u, 2); rec.nentr++; }
+            }
+        }
         if (from && strcmp(from->str, "link")) ERR(from, p2, "'from' must be \"link\" (entrants come from other competitions' outcomes)");
         {
             JNode *src = opt(c, parts, "source", J_ARR, p2), *q;
@@ -555,6 +768,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
         if (list) {
             JNode *m;
             int i = 0;
+            if (rec.flags & SWC_CF_NATIONS) ERR(list, p2, "a nations competition lists 'nations', not 'clubs'");
             if (teams && list->n != teams) ERR(list, p2, "%d clubs listed, 'count' says %d", list->n, teams);
             for (m = list->child; m; m = m->next, i++) {
                 int ix, j;
@@ -752,6 +966,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             }
             json_get(st, "long_table");
             json_get(st, "per_group");
+            nt_stage(c, st, sp, t, (rec.flags & SWC_CF_NATIONS) != 0, &s);
             unknown_keys(c, st, sp);
             bput(&c->stag, &s, sizeof s);
             all_st[*nall].id = sid ? sid->str : "";
@@ -825,6 +1040,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
         bput(&c->reg, &rg, sizeof rg);
     } else WARN(cp, path, "no 'modes': the competition is offered in no game mode (every world should be playable in all modes)");
     if ((v = json_get(cp, "_note"))) (void)v;
+    nt_members(c, cp, ci, &rec, path, all_st + first_stage, *nall - first_stage);
     unknown_keys(c, cp, path);
     bput(&c->comp, &rec, sizeof rec);
 }
@@ -892,7 +1108,8 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
         { SWC_S_STRS, &c->strs }, { SWC_S_NAME, &c->names }, { SWC_S_CLUB, &c->club }, { SWC_S_COMP, &c->comp },
         { SWC_S_STAG, &c->stag }, { SWC_S_ENTR, &c->entr }, { SWC_S_TIEB, &c->tieb }, { SWC_S_DECI, &c->deci },
         { SWC_S_ROUN, &c->roun }, { SWC_S_OUTC, &c->outc }, { SWC_S_REG, &c->reg }, { SWC_S_META, &c->meta },
-        { SWC_S_FIXT, &c->fixt }, { SWC_S_GRPS, &c->grps }, { SWC_S_SRCE, &c->srce } };
+        { SWC_S_FIXT, &c->fixt }, { SWC_S_GRPS, &c->grps }, { SWC_S_SRCE, &c->srce }, { SWC_S_NATN, &c->natn },
+        { SWC_S_NTCP, &c->ntcp } };
     int ns = (int)(sizeof sec / sizeof sec[0]), i;
     while (ns > 13 && !sec[ns - 1].b->n) ns--;           /* sections added after the first release: only when used */
     if (ns > 13 && !sec[13].b->n && sec[14].b->n) ns = 15;
@@ -921,7 +1138,7 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
     h = out.p;
     SWC_BE_WRITE_U32(h, SWC_MAGIC);
     SWC_BE_WRITE_U16(h + 4, SWC_FORMAT);
-    SWC_BE_WRITE_U16(h + 6, SWC_VERSION);
+    SWC_BE_WRITE_U16(h + 6, c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
     SWC_BE_WRITE_U32(h + 8, 0);
     SWC_BE_WRITE_U16(h + 12, world);
     SWC_BE_WRITE_U16(h + 14, ns);
@@ -954,6 +1171,21 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
         ERR(NULL, "profile", "%s", err);
         c->file = f;
     } else load_profile(c, proot);
+    if (g_ntreg) {
+        char e2[200];
+        c->ntreg = json_parse(g_ntreg, g_ntreg_len, e2, sizeof e2);
+        if (!c->ntreg) { const char *f = c->file; c->file = "nt-registry"; ERR(NULL, "nt-registry", "%s", e2); c->file = f; }
+        else {
+            JNode *sl = json_get(c->ntreg, "slots"), *r, *r2;
+            c->nslots = sl && sl->type == J_ARR ? sl->n : 0;
+            if (!c->nslots) c->ntreg = NULL;
+            for (r = c->nslots ? sl->child : NULL; r; r = r->next) {      /* every slot < the count, once */
+                JNode *n = json_get(r, "slot");
+                if (!n || n->type != J_NUM || n->num < 0 || n->num >= c->nslots) { const char *f = c->file; c->file = "nt-registry"; ERR(r, "nt-registry", "a slot must be an integer below the registry's count (%d)", c->nslots); c->file = f; break; }
+                for (r2 = sl->child; r2 != r; r2 = r2->next) { JNode *n2 = json_get(r2, "slot"); if (n2 && n2->num == n->num) { const char *f = c->file; c->file = "nt-registry"; ERR(r, "nt-registry", "slot %d twice", (int)n->num); c->file = f; break; } }
+            }
+        }
+    }
     c->root = json_parse(spec, len, err, sizeof err);
     if (!c->root) {
         int l = 1, col = 1;
@@ -1022,6 +1254,14 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
                 for (i = 0; i < c->ncomps; i++) do_comp(c, i, st, &nst);
                 if (c->errors == 0) check_links(c);
             }
+            if ((v = opt(c, c->root, "nt_registry", J_OBJ, ""))) {       /* {file, hash}: the registry the NT specs were written against */
+                JNode *f = need(c, v, "file", J_STR, "nt_registry"), *hh = need(c, v, "hash", J_STR, "nt_registry");
+                size_t q;
+                if (hh && strlen(hh->str) != 8) ERR(hh, "nt_registry", "hash is 8 hex digits (the registry's FNV-1a)");
+                for (q = 0; hh && hh->str[q] && q < 8; q++) if (!isxdigit((unsigned char)hh->str[q])) { ERR(hh, "nt_registry", "hash is 8 hex digits (the registry's FNV-1a)"); break; }
+                if (f && hh && c->nt_used && c->errors == 0) { str_add(c, f->str); str_add(c, hh->str); }
+                unknown_keys(c, v, "nt_registry");
+            } else if (c->nt_used) ERR(c->root, "", "a spec with nations competitions needs 'nt_registry' {file, hash}");
             unknown_keys(c, c->root, "");
         }
     }
@@ -1039,7 +1279,7 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
     json_free(proot);
     free(c->clubs); free(c->comps); free(st);
     free(c->strs.p); free(c->names.p); free(c->club.p); free(c->comp.p); free(c->stag.p); free(c->entr.p);
-    free(c->tieb.p); free(c->deci.p); free(c->roun.p); free(c->outc.p); free(c->reg.p); free(c->meta.p); free(c->fixt.p); free(c->grps.p); free(c->srce.p);
+    free(c->tieb.p); free(c->deci.p); free(c->roun.p); free(c->outc.p); free(c->reg.p); free(c->meta.p); free(c->fixt.p); free(c->grps.p); free(c->srce.p); free(c->natn.p); free(c->ntcp.p);
     return c->errors;
 }
 

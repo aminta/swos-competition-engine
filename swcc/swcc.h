@@ -10,5 +10,8 @@
 int  swcc_compile(const char *spec, size_t len, const char *name, const char *profile, size_t plen,
                   unsigned char **bin, size_t *blen, char **diag_out);
 void swcc_free(void *p);
+/* v1.x national teams: the host's NT registry (JSON text {slots:[{slot, fifa, ..}]}); NULL clears it. Without one, a spec
+   with a nations competition is refused. */
+void swcc_set_nt_registry(const char *json, size_t len);
 
 #endif

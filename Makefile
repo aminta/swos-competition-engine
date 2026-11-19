@@ -55,7 +55,8 @@ $(OUT)/groups_guard: tests/rules/groups_guard.c $(RULES) rules/swosrules.h | $(O
 
 test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec_check $(OUT)/team_order $(OUT)/groups_guard
 	$(OUT)/swcc compile packs/sample/world.json -o $(OUT)/sample.swc >/dev/null
-	$(OUT)/test_format $(OUT)/sample.swc
+	$(OUT)/swcc compile tests/specs/nt-ok/nt-groups.json -o $(OUT)/nt.swc --nt-registry tests/specs/nt-registry.json >/dev/null
+	$(OUT)/test_format $(OUT)/sample.swc $(OUT)/nt.swc
 	sh tests/run_specs.sh $(OUT)/swcc
 	python3 tests/contract/check.py tests/contract/*/*.json
 	@if nm $(OUT)/swc_i486.o | grep -q ' U '; then echo "i486 object has undefined symbols:"; nm $(OUT)/swc_i486.o | grep ' U '; exit 1; fi

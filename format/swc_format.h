@@ -14,7 +14,8 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0001          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION        0x0002          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION_NT     0x0002          /* engine_min of a spec with a nations competition (older specs keep 1; final value set at merge) */
 #define SWC_FORMAT         2               /* binary spec format (2: big-endian; 1 was little-endian, S0 only) */
 
 /* ---- status (stable numbers) ------------------------------------------------------------------------------------ */
@@ -110,6 +111,8 @@ typedef struct { uint32_t tag, off, len; } SwcSection;       /* directory entry,
 #define SWC_S_FIXT  SWC_TAG('F','I','X','T')   /* SwcFixed records: fixed draws (pairing "fixed") */
 #define SWC_S_GRPS  SWC_TAG('G','R','P','S')   /* SwcGroup records: group sizes of a stage with unequal groups */
 #define SWC_S_SRCE  SWC_TAG('S','R','C','E')   /* SwcSource records: a linked competition's source competitions */
+#define SWC_S_NATN  SWC_TAG('N','A','T','N')   /* uint16 NT registry slots: a nations competition's fixed participant lists (hosts, guests included) */
+#define SWC_S_NTCP  SWC_TAG('N','T','C','P')   /* SwcNatComp records: the hosts / guests ranges of a nations competition */
 
 #define SWC_LANGS   4                          /* it, en, fr, de: the order of SwcName.str */
 
@@ -169,6 +172,10 @@ typedef struct { uint32_t id, version; } SwcMeta;                 /* STRS offset
 typedef struct { uint16_t round, home, away; } SwcFixed;           /* ROUN index; ENTR-style club indices */
 typedef struct { uint16_t stage, size; } SwcGroup;                 /* one per group, in order */
 typedef struct { uint16_t comp, source; } SwcSource;
+/* NATIONS: SwcComp.flags bit 7 = SWC_CF_NATIONS; then SwcComp.entr / nentr index NATN (registry slots), not ENTR, and
+   SwcComp.country is the confederation code. SwcNatComp: the hosts and guests of one such competition, as ranges of NATN. */
+#define SWC_CF_NATIONS 0x80
+typedef struct { uint16_t comp, host_first, nhost, guest_first, nguest, pad; } SwcNatComp;
 
 /* Tie-breaker criteria (TIEB) and deciders (DECI): dense codes shared with swcc. 0 ends a list. */
 typedef enum { SWC_TB_END = 0, SWC_TB_POINTS, SWC_TB_GOAL_DIFFERENCE, SWC_TB_GOALS_FOR, SWC_TB_GOALS_AGAINST,
@@ -199,12 +206,16 @@ typedef struct {
     const SwcFixed *fixt;   uint32_t nfixt;
     const SwcGroup *grps;   uint32_t ngrps;
     const SwcSource *srce;  uint32_t nsrce;
+    const uint16_t *natn;   uint32_t nnatn;
+    const SwcNatComp *ntcp; uint32_t nntcp;
 } SwcSpec;
 
 /* Checks the header, the directory, the hash and every section's bounds and record size, and decodes the records
    into native arrays allocated from the arena (strings and byte lists stay in the buffer, which must outlive s). */
 SwcStatus   swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a);
 const char *swc_str(const SwcSpec *s, uint32_t off);         /* "" when out of range */
+
+SwcStatus   swc_spec_check_nations(const SwcSpec *s, uint32_t nslots);   /* every NATN slot < nslots, else SWC_E_TRUNC */
 
 uint32_t swc_version(void);
 

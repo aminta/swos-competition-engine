@@ -96,6 +96,8 @@ const char *swc_layout(uint32_t tag)
     case SWC_S_FIXT: return "222";
     case SWC_S_GRPS: return "22";
     case SWC_S_SRCE: return "22";
+    case SWC_S_NATN: return "2";
+    case SWC_S_NTCP: return "222222";
     default:         return 0;
     }
 }
@@ -194,12 +196,15 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
     SEC(SWC_S_FIXT, SwcFixed, fixt, nfixt, 0)
     SEC(SWC_S_GRPS, SwcGroup, grps, ngrps, 0)
     SEC(SWC_S_SRCE, SwcSource, srce, nsrce, 0)
+    SEC(SWC_S_NATN, uint16_t, natn, nnatn, 0)
+    SEC(SWC_S_NTCP, SwcNatComp, ntcp, nntcp, 0)
 #undef SEC
     if (!s->nstrs || s->strs[s->nstrs - 1]) return SWC_E_TRUNC;       /* the string table ends with a NUL */
     for (i = 0; i < s->ncomps; i++) {                                  /* cross-references in range */
         const SwcComp *c = &s->comps[i];
         if (c->name >= s->nnames || (uint32_t)c->first_stage + c->nstages > s->nstages ||
-            (uint32_t)c->entr + c->nentr > s->nentr || (uint32_t)c->first_outc + c->noutc > s->noutc)
+            (uint32_t)c->entr + c->nentr > ((c->flags & SWC_CF_NATIONS) ? s->nnatn : s->nentr) ||
+            (uint32_t)c->first_outc + c->noutc > s->noutc)
             return SWC_E_TRUNC;
     }
     for (i = 0; i < s->nstages; i++)
@@ -213,6 +218,20 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             return SWC_E_TRUNC;
     for (i = 0; i < s->nreg; i++)
         if (s->reg[i].comp >= s->ncomps) return SWC_E_TRUNC;
+    for (i = 0; i < s->ncomps; i++) {                                  /* a nations competition has entrants or a link */
+        const SwcComp *cc = &s->comps[i];
+        uint32_t k;
+        int linked = 0;
+        if (!(cc->flags & SWC_CF_NATIONS) || cc->nentr) continue;
+        for (k = 0; k < s->nsrce; k++) linked |= s->srce[k].comp == i;
+        if (!linked) return SWC_E_TRUNC;
+    }
+    for (i = 0; i < s->nntcp; i++) {
+        const SwcNatComp *n = &s->ntcp[i];
+        if (n->comp >= s->ncomps || !(s->comps[n->comp].flags & SWC_CF_NATIONS) ||
+            (uint32_t)n->host_first + n->nhost > s->nnatn || (uint32_t)n->guest_first + n->nguest > s->nnatn)
+            return SWC_E_TRUNC;
+    }
     for (i = 0; i < s->noutc; i++)
         if (s->outc[i].stage >= s->nstages || (s->outc[i].target < 0xFFFE && s->outc[i].target >= s->ncomps))
             return SWC_E_TRUNC;
@@ -220,3 +239,12 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
 }
 
 const char *swc_str(const SwcSpec *s, uint32_t off) { return off < s->nstrs ? s->strs + off : ""; }
+
+/* The slots of every nations competition must exist in the host's NT registry (nslots entries). */
+SwcStatus swc_spec_check_nations(const SwcSpec *s, uint32_t nslots)
+{
+    uint32_t i;
+    if (!s) return SWC_E_ARG;
+    for (i = 0; i < s->nnatn; i++) if (s->natn[i] >= nslots) return SWC_E_TRUNC;
+    return SWC_OK;
+}
