@@ -1,5 +1,5 @@
 {
- "_expect": "placeholder window list",
+ "_expect": "windows table",
  "schema": "swc/1",
  "id": "test.nt",
  "host_world": 9,
@@ -86,7 +86,7 @@
      "calendar": {
       "fifa_windows": [
        "w2031-02",
-       "w2026-10",
+       "w2027-03",
        "w2026-11"
       ],
       "days_per_md": 2
