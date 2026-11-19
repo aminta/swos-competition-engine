@@ -245,6 +245,6 @@ SwcStatus swc_spec_check_nations(const SwcSpec *s, uint32_t nslots)
 {
     uint32_t i;
     if (!s) return SWC_E_ARG;
-    for (i = 0; i < s->nnatn; i++) if (s->natn[i] >= nslots) return SWC_E_TRUNC;
+    for (i = 0; i < s->nnatn; i++) if (s->natn[i] >= nslots) return SWC_E_NTREG;
     return SWC_OK;
 }

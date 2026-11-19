@@ -28,7 +28,8 @@ typedef enum {
     SWC_E_ENGINE = 5,       /* the spec needs a newer reader */
     SWC_E_TRUNC = 6,        /* a section or record runs past the buffer, or a reference is out of range */
     SWC_E_HASH = 7,         /* the content hash does not match */
-    SWC_E_MISSING = 8       /* a required section is absent */
+    SWC_E_MISSING = 8,      /* a required section is absent */
+    SWC_E_NTREG = 9         /* a nations competition names a registry slot the host's NT registry does not have */
 } SwcStatus;
 
 /* ---- arena ----------------------------------------------------------------------------------------------------- */
@@ -215,7 +216,7 @@ typedef struct {
 SwcStatus   swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a);
 const char *swc_str(const SwcSpec *s, uint32_t off);         /* "" when out of range */
 
-SwcStatus   swc_spec_check_nations(const SwcSpec *s, uint32_t nslots);   /* every NATN slot < nslots, else SWC_E_TRUNC */
+SwcStatus   swc_spec_check_nations(const SwcSpec *s, uint32_t nslots);   /* every NATN slot < nslots, else SWC_E_NTREG */
 
 uint32_t swc_version(void);
 

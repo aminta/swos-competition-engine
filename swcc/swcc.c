@@ -10,6 +10,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1259,6 +1260,11 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
                 size_t q;
                 if (hh && strlen(hh->str) != 8) ERR(hh, "nt_registry", "hash is 8 hex digits (the registry's FNV-1a)");
                 for (q = 0; hh && hh->str[q] && q < 8; q++) if (!isxdigit((unsigned char)hh->str[q])) { ERR(hh, "nt_registry", "hash is 8 hex digits (the registry's FNV-1a)"); break; }
+                if (hh && c->nt_used && c->ntreg) {                           /* ONE registry identity: equality with the registry's own hash */
+                    JNode *rh = json_get(c->ntreg, "hash");
+                    if (!rh || rh->type != J_STR || strlen(rh->str) != 8) ERR(hh, "nt_registry", "the registry file carries no 8-hex 'hash' (written by the mod's swnt.py): nothing to compare against");
+                    else if (strcasecmp(rh->str, hh->str)) ERR(hh, "nt_registry", "hash %s differs from the registry's %s: the spec was written against another NT registry", hh->str, rh->str);
+                }
                 if (f && hh && c->nt_used && c->errors == 0) { str_add(c, f->str); str_add(c, hh->str); }
                 unknown_keys(c, v, "nt_registry");
             } else if (c->nt_used) ERR(c->root, "", "a spec with nations competitions needs 'nt_registry' {file, hash}");

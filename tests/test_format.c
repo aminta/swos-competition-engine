@@ -23,7 +23,7 @@ static void nations(const char *path)       /* a compiled nations spec: opens, s
     CHECK(swc_spec_open(&s, buf, (uint32_t)n, &a2) == SWC_OK);
     CHECK(s.h.engine_min == SWC_VERSION_NT && s.ncomps == 1 && (s.comps[0].flags & SWC_CF_NATIONS) && s.nnatn >= 6 && s.nntcp == 1);
     CHECK(swc_spec_check_nations(&s, 6) == SWC_OK);
-    CHECK(swc_spec_check_nations(&s, 5) == SWC_E_TRUNC);              /* a slot past the registry: refused */
+    CHECK(swc_spec_check_nations(&s, 5) == SWC_E_NTREG);              /* a slot past the registry: refused */
     buf[n - 1] ^= 0;                                                  /* (hash covers the body: a flip is E_HASH) */
     {
         uint8_t save = buf[n - 5];
