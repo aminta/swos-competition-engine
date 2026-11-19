@@ -71,7 +71,7 @@ static void ko(const char *path)
     CHECK(swc_spec_open(&s, kobuf, n, &a3) == SWC_OK);
     CHECK(s.h.engine_min == SWC_VERSION_NT3 && s.nkoen == 3 && s.nkodr > 0 && s.nnrnk > 0);
     CHECK(swc_spec_check_nations(&s, 16) == SWC_OK && swc_spec_check_nations(&s, 1) == SWC_E_NTREG);
-    for (i = 0; i < s.nkoen; i++) CHECK(s.koen[i].pad == 0);
+    for (i = 0; i < s.nkoen; i++) CHECK(s.koen[i].sel < 8);
     /* engine_min 2 with the sections: refused */
     memcpy(kotmp, kobuf, n); SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT);
     CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);
@@ -83,7 +83,7 @@ static void ko(const char *path)
     /* every undefined bit must be 0: KOEN pad, KODR d, DRAW flag bit 2, NRNK HEAD c, NRNK CRIT b */
 #define TWIN(TAG, ROW, OFFSET, VAL, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, TAG, &off, &len, &at)); \
         SWC_BE_WRITE_U16(kotmp + off + (ROW) * 12 + (OFFSET), VAL); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
-    TWIN(SWC_S_KOEN, 0, 10 + 1, 0x0100, SWC_E_RESERVED);            /* pad (the last byte pair 10..11 holds count, pad) */
+    TWIN(SWC_S_KOEN, 0, 6, 0x0001, SWC_E_RESERVED);                /* POS row: league must be 0xFFFF */
     TWIN(SWC_S_KODR, 0, 10, 1, SWC_E_RESERVED);                     /* d */
     TWIN(SWC_S_KODR, 0, 4, 4, SWC_E_RESERVED);                      /* DRAW flags bit 2 */
     TWIN(SWC_S_NRNK, 0, 8, 1, SWC_E_RESERVED);                      /* HEAD c */

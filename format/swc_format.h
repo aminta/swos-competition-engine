@@ -186,9 +186,13 @@ typedef struct { uint16_t comp, host_first, nhost, guest_first, nguest, pad; } S
 
 /* Nations knockouts and rankings (layout: internal/handoff/nt-ko-sections-layout-20261119.h, MC-reviewed). 12-byte rows,
    indices only, every reserved / pad / undefined bit 0 (swc_spec_open refuses others with SWC_E_RESERVED). */
-enum { SWC_KOEN_POS = 0, SWC_KOEN_RANK = 1 };
-typedef struct { uint16_t stage; uint8_t kind, pos_mask; uint16_t from, league; uint8_t rank_lo, rank_hi, count, pad; } SwcKoen;
-enum { SWC_KODR_DRAW = 0, SWC_KODR_POT = 1, SWC_KODR_PAIR = 2 };
+enum { SWC_KOEN_POS = 0, SWC_KOEN_RANK = 1, SWC_KOEN_BEST = 2, SWC_KOEN_FIXED = 3, SWC_KOEN_RESULT = 4 };
+/* BEST: the n best (rank_lo 1) / worst (2) teams at group position(s) pos_mask of stage `from`, ordered by ranking number `league`;
+   FIXED: ONE row per nation, from = NT registry slot, rank_lo = its order (1-based), league 0xFFFF;
+   RESULT: the winners (rank_lo 1) / losers (2) of stage `from`, ordered by ranking number `league`. `sel` = the selector's index in its stage (0..7);
+   a selector's teams are ordered 1..count (the ranked pairing's slots). */
+typedef struct { uint16_t stage; uint8_t kind, pos_mask; uint16_t from, league; uint8_t rank_lo, rank_hi, count, sel; } SwcKoen;
+enum { SWC_KODR_DRAW = 0, SWC_KODR_POT = 1, SWC_KODR_PAIR = 2, SWC_KODR_RPAIR = 3 };   /* RPAIR: a ranked pair, a / b = sel | order << 8 of home / away */
 #define SWC_KODR_F_DIFFGROUP 1                 /* DRAW.a bit0: constraint different_group */
 #define SWC_KODR_F_LEG1POT   2                 /* DRAW.a bit1: leg1_host names a pot (else "lower_league", b = 0xFFFF) */
 typedef struct { uint16_t round; uint8_t kind, idx; uint16_t a, b, c, d; } SwcKodr;
