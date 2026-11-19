@@ -563,8 +563,26 @@ static void code_in_nations(C *c, JNode *m, JNode *nat, const char *p2, const ch
     ERR(m, p2, "%s \"%s\" must also be in participants.nations", what, m->str);
 }
 
+/* FIFA window ids: w<yyyy>-<mm>. The host's window table (E4) is not there yet: until it lands, this explicit list stands in for
+   it, and an id outside it is refused. Add an id here only together with the competition that uses it. */
+static int window_id_ok(const char *s)
+{
+    int i;
+    if (s[0] != 'w' || strlen(s) != 8 || s[5] != '-') return 0;
+    for (i = 1; i < 8; i++) if (i != 5 && (s[i] < '0' || s[i] > '9')) return 0;
+    return (s[6] == '0' && s[7] >= '1' && s[7] <= '9') || (s[6] == '1' && s[7] >= '0' && s[7] <= '2');
+}
+static int window_id_known(const char *s)
+{
+    static const char *const K[] = { "w2026-09", "w2026-10", "w2026-11", "w2027-03", "w2027-06", "w2027-09", "w2027-10", "w2027-11",
+                                     "w2028-03", "w2028-06", NULL };
+    int i;
+    for (i = 0; K[i]; i++) if (!strcmp(K[i], s)) return 1;
+    return 0;
+}
+
 /* the optional NT members of a stage: calendar {fifa_windows, days_per_md}, pots {from, snapshot}, h2h, tiebreakers_ref */
-static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcStage *s)
+static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcStage *s, JNode *cp)
 {
     JNode *v, *m;
     char p2[340];
@@ -579,11 +597,44 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
             if (!fw->n) ERR(fw, p2, "fifa_windows: at least one window id");
             for (m = fw->child; m; m = m->next) {
                 if (m->type != J_STR || !*m->str) { ERR(m, p2, "a window id is a non-empty string"); continue; }
+                if (!window_id_ok(m->str)) { ERR(m, p2, "window id \"%s\": the format is w<yyyy>-<mm> (w2026-09)", m->str); continue; }
+                if (!window_id_known(m->str)) { ERR(m, p2, "window id \"%s\" is not in the placeholder window list (the host's window table is pending)", m->str); continue; }
                 for (o = fw->child; o != m; o = o->next) if (o->type == J_STR && !strcmp(o->str, m->str)) { ERR(m, p2, "window \"%s\" listed twice", m->str); break; }
             }
         }
         if ((dm = opt(c, v, "days_per_md", J_NUM, p2))) { long x; int_in(c, dm, "days_per_md", p2, 1, 40, &x); }
         unknown_keys(c, v, p2);
+    }
+    if ((v = json_get(st, "group_nations"))) {                       /* the real draw is done: fixed membership, XOR a draw source */
+        JNode *g, *nat = json_get(json_get(cp, "participants"), "nations"), *sz = json_get(st, "sizes"), *pn;
+        int gi = 0, pos = 0, gsz0 = -1;
+        pathf(p2, sizeof p2, "%s.group_nations", sp);
+        if (!is_nt) ERR(v, p2, "group_nations belongs to a nations competition");
+        if (type != SWC_ST_GROUPS) ERR(v, p2, "group_nations goes on a groups stage");
+        if (json_get(st, "pots")) ERR(v, p2, "group_nations (fixed membership) and pots (a draw) are exclusive");
+        if (v->type != J_ARR) { ERR(v, p2, "group_nations is a list of groups, each a list of FIFA codes"); return; }
+        if (s->groups && v->n != s->groups) ERR(v, p2, "%d groups listed, 'groups' says %d", v->n, s->groups);
+        pn = nat ? nat->child : NULL;
+        for (g = v->child; g; g = g->next, gi++) {
+            JNode *k; int cnt = 0;
+            if (g->type != J_ARR) { ERR(g, p2, "group %d: a list of FIFA codes", gi + 1); continue; }
+            for (k = g->child; k; k = k->next, cnt++, pos++) {
+                JNode *o; int seen = 0;
+                if (k->type != J_STR) { ERR(k, p2, "group %d: a FIFA code is a string", gi + 1); continue; }
+                if (c->ntreg && nt_slot(c, k->str) < 0) ERR(k, p2, "group %d: \"%s\" is not in the NT registry", gi + 1, k->str);
+                for (o = nat ? nat->child : NULL; o; o = o->next) if (o->type == J_STR && !strcmp(o->str, k->str)) seen = 1;
+                if (!seen) ERR(k, p2, "group %d: \"%s\" is not in participants.nations", gi + 1, k->str);
+                else if (!pn || pn->type != J_STR || strcmp(pn->str, k->str))
+                    ERR(k, p2, "participants.nations must list the nations in group order (group %d: \"%s\" is out of place)", gi + 1, k->str);
+                if (pn) pn = pn->next;
+                { int n = 0; JNode *g2, *k2; for (g2 = v->child; g2; g2 = g2->next) if (g2->type == J_ARR) for (k2 = g2->child; k2; k2 = k2->next) if (k2->type == J_STR && !strcmp(k2->str, k->str)) n++;
+                  if (n > 1) ERR(k, p2, "\"%s\" is in %d groups", k->str, n); }
+            }
+            if (sz) { JNode *e = sz->child; int i; for (i = 0; e && i < gi; i++) e = e->next;
+                      if (e && e->type == J_NUM && (int)e->num != cnt) ERR(g, p2, "group %d has %d nations, sizes says %d", gi + 1, cnt, (int)e->num); }
+            else { if (gsz0 < 0) gsz0 = cnt; else if (cnt != gsz0) ERR(g, p2, "group %d has %d nations, the others %d (give 'sizes' for unequal groups)", gi + 1, cnt, gsz0); }
+        }
+        if (nat && pos != nat->n) ERR(v, p2, "%d nations in groups, participants.nations has %d (a participant in no group)", pos, nat->n);
     }
     if ((v = opt(c, st, "pots", J_OBJ, sp))) {
         JNode *fr, *sn;
@@ -967,7 +1018,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             }
             json_get(st, "long_table");
             json_get(st, "per_group");
-            nt_stage(c, st, sp, t, (rec.flags & SWC_CF_NATIONS) != 0, &s);
+            nt_stage(c, st, sp, t, (rec.flags & SWC_CF_NATIONS) != 0, &s, cp);
             unknown_keys(c, st, sp);
             bput(&c->stag, &s, sizeof s);
             all_st[*nall].id = sid ? sid->str : "";
