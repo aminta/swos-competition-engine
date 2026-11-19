@@ -463,7 +463,7 @@ static const char *const DECIS[] = { NULL, "aggregate", "away_goals", "extra_tim
                                      "draw_lots", "golden_goal" };
 static const char *const TAGS[] = { NULL, "champion", "promoted", "relegated", "playoff", "playout", "continental", "qualified" };
 static const char *const ZONES[] = { NULL, "CL", "EL", "CONF", "PROM", "P.OFF", "P.OUT", "RETR" };
-static const char *const HOMES[] = { "draw", "better_placed", "better_placed_second_leg", "neutral", "fixed" };
+static const char *const HOMES[] = { "draw", "better_placed", "better_placed_second_leg", "neutral", "fixed", "lower_league_first_leg" };
 static const char *const PAIRS[] = { "draw", "seeded", "bracket", "fixed" };
 static const char *const MODES[] = { "career", "season", "preset", "friendly" };
 
@@ -580,6 +580,229 @@ static int window_id_known(const char *s)
     int i;
     for (i = 0; K[i]; i++) if (!strcmp(K[i], s)) return 1;
     return 0;
+}
+
+
+/* ---- national teams: knockout members (draw / pairs / entrant selectors) and the world's `rankings` ------------------ */
+static int nations_count(C *c, const char *comp_id)
+{
+    int k = find_comp(c, comp_id);
+    JNode *p, *n;
+    if (k < 0) return -1;
+    p = json_get(c->comps[k], "participants");
+    n = p && p->type == J_OBJ ? json_get(p, "nations") : NULL;
+    return n && n->type == J_ARR ? n->n : -1;
+}
+
+static int places_range(const char *s, int *a, int *b)       /* "5-8" or "7" */
+{
+    char *e;
+    long x = strtol(s, &e, 10), y;
+    if (e == s || x < 1) return 0;
+    if (!*e) { *a = *b = (int)x; return 1; }
+    if (*e != '-') return 0;
+    s = e + 1; y = strtol(s, &e, 10);
+    if (e == s || *e || y < x) return 0;
+    *a = (int)x; *b = (int)y;
+    return 1;
+}
+
+/* one round of a nations knockout stage: `draw` XOR `pairs` (the real draw), both cited */
+static void nt_round(C *c, JNode *r, const char *rp, long ties, int pairing_fixed)
+{
+    JNode *dr = json_get(r, "draw"), *pa = json_get(r, "pairs"), *v;
+    char p2[400];
+    if (dr && pa) ERR(dr, rp, "draw and pairs (the real draw) are exclusive");
+    if (pa) {
+        JNode *pair, *q;
+        int pi = 0;
+        pathf(p2, sizeof p2, "%s.pairs", rp);
+        if (!pairing_fixed) ERR(pa, p2, "pairs need \"pairing\": \"fixed\"");
+        if (pa->type != J_ARR) { ERR(pa, p2, "pairs is a list of [home, away] FIFA codes"); return; }
+        if (pa->n != ties) ERR(pa, p2, "%d pairs listed, 'ties' says %ld", pa->n, ties);
+        for (pair = pa->child; pair; pair = pair->next, pi++) {
+            int k;
+            if (pair->type != J_ARR || pair->n != 2) { ERR(pair, p2, "pairs[%d]: [home code, away code]", pi); continue; }
+            for (k = 0; k < 2; k++) {
+                JNode *m = json_at(pair, k);
+                if (m->type != J_STR) { ERR(m, p2, "pairs[%d]: a FIFA code is a string", pi); continue; }
+                if (c->ntreg && nt_slot(c, m->str) < 0) ERR(m, p2, "pairs[%d]: \"%s\" is not in the NT registry", pi, m->str);
+                for (q = pa->child; q != pair; q = q->next) {
+                    JNode *a = json_at(q, 0), *b = json_at(q, 1);
+                    if (q->type == J_ARR && q->n == 2 && ((a->type == J_STR && !strcmp(a->str, m->str)) || (b->type == J_STR && !strcmp(b->str, m->str))))
+                        { ERR(m, p2, "pairs[%d]: \"%s\" is drawn twice in this round", pi, m->str); break; }
+                }
+            }
+            { JNode *a = json_at(pair, 0), *b = json_at(pair, 1);
+              if (a->type == J_STR && b->type == J_STR && !strcmp(a->str, b->str)) ERR(b, p2, "pairs[%d]: a nation cannot play itself", pi); }
+        }
+        v = json_get(r, "pairs_ref"); ref_check(c, v, p2, "pairs (the real draw)");
+    } else if (pairing_fixed) ERR(r, rp, "a nations round with pairing \"fixed\" lists its 'pairs' (codes)");
+    if (dr) {
+        JNode *pots, *po, *cons, *l1;
+        int npot = 0, found = 0;
+        pathf(p2, sizeof p2, "%s.draw", rp);
+        if (dr->type != J_OBJ) { ERR(dr, p2, "draw is an object {pots, constraints, leg1_host, ref}"); return; }
+        pots = need(c, dr, "pots", J_ARR, p2);
+        l1 = need(c, dr, "leg1_host", J_STR, p2);
+        for (po = pots ? pots->child : NULL; po; po = po->next, npot++) {
+            JNode *id = po->type == J_OBJ ? need(c, po, "id", J_STR, p2) : NULL, *q;
+            if (po->type != J_OBJ) { ERR(po, p2, "a pot is an object {id, ...}"); continue; }
+            json_get(po, "label");
+            for (q = pots->child; q != po; q = q->next) { JNode *o = json_get(q, "id"); if (id && o && o->type == J_STR && !strcmp(o->str, id->str)) ERR(po, p2, "pot \"%s\" listed twice", id->str); }
+            if (id && l1 && !strcmp(id->str, l1->str)) found = 1;
+            unknown_keys(c, po, p2);
+        }
+        if (pots && npot < 2) ERR(pots, p2, "a draw needs at least two pots (seeded / unseeded)");
+        if (l1 && !found && strcmp(l1->str, "lower_league")) ERR(l1, p2, "leg1_host must name a pot id (or \"lower_league\"): \"%s\" is neither", l1->str);
+        if ((cons = opt(c, dr, "constraints", J_ARR, p2))) {
+            for (po = cons->child; po; po = po->next)
+                if (po->type != J_STR || strcmp(po->str, "different_group")) ERR(po, p2, "constraints: only \"different_group\" in this schema");
+        }
+        json_get(dr, "extra_conditions");
+        ref_check(c, json_get(dr, "ref"), p2, "draw");
+        unknown_keys(c, dr, p2);
+    }
+}
+
+/* the array form of a stage's `entrants`: selectors over group positions / the interim overall ranking */
+static void nt_entrants(C *c, JNode *en, const char *sp, int stage_teams)
+{
+    JNode *s;
+    int si = 0, total = 0, bad = 0;
+    char p2[400];
+    pathf(p2, sizeof p2, "%s.entrants", sp);
+    for (s = en->child; s; s = s->next, si++) {
+        JNode *from, *cnt, *rk, *wh, *gp;
+        long n = 0;
+        if (s->type != J_OBJ) { ERR(s, p2, "a selector is an object {from, count, ...}"); bad = 1; continue; }
+        from = need(c, s, "from", J_STR, p2);
+        cnt = need(c, s, "count", J_NUM, p2);
+        if (!int_in(c, cnt, "count", p2, 1, 64, &n)) bad = 1;
+        total += (int)n;
+        rk = json_get(s, "rank"); wh = json_get(s, "where"); gp = json_get(s, "group_pos");
+        if (from && !strncmp(from->str, "rank:", 5)) {      /* an interim overall ranking of the world's `rankings` */
+            JNode *rks = json_get(c->root, "rankings"), *rkm = NULL, *q;
+            int a = 0, b = 0, band_lo = 0, band_hi = 0, cum = 0, li;
+            if (rks && rks->type == J_ARR) for (q = rks->child; q; q = q->next) { JNode *id = json_get(q, "id"); if (id && id->type == J_STR && !strcmp(id->str, from->str + 5)) rkm = q; }
+            if (!rkm) { ERR(from, p2, "selector %d: no ranking \"%s\" in the world's 'rankings'", si, from->str + 5); bad = 1; continue; }
+            if (!rk || rk->type != J_STR || !places_range(rk->str, &a, &b)) { ERR(s, p2, "selector %d: 'rank' is a place range such as \"11-12\"", si); bad = 1; continue; }
+            if (b - a + 1 != n) { ERR(rk, p2, "selector %d: rank %s has %d places, count says %ld", si, rk->str, b - a + 1, n); bad = 1; }
+            if (wh && wh->type == J_OBJ) {
+                JNode *lg = json_get(wh, "league"), *il = json_get(json_get(rkm, "interim_overall"), "leagues"), *gpos = json_get(wh, "group_pos");
+                if (!lg || lg->type != J_STR) ERR(wh, p2, "selector %d: where.league names a league competition", si);
+                else if (il && il->type == J_ARR) {
+                    JNode *l; int found = 0;
+                    for (l = il->child, li = 0; l; l = l->next, li++) {
+                        int cn = l->type == J_STR ? nations_count(c, l->str) : 0;
+                        if (l->type == J_STR && !strcmp(l->str, lg->str)) { found = 1; band_lo = cum + 1; band_hi = cum + (cn > 0 ? cn : 0); }
+                        cum += cn > 0 ? cn : 0;
+                    }
+                    if (!found) { ERR(lg, p2, "selector %d: league \"%s\" is not in the ranking's interim_overall.leagues", si, lg->str); bad = 1; }
+                    else if (a < band_lo || b > band_hi) { ERR(rk, p2, "selector %d: ranks %d-%d lie outside %s's interim band %d-%d", si, a, b, lg->str, band_lo, band_hi); bad = 1; }
+                }
+                if (gpos && (gpos->type != J_NUM || gpos->num < 1 || gpos->num > 8)) ERR(gpos, p2, "selector %d: where.group_pos is 1..8", si);
+                unknown_keys(c, wh, p2);
+            } else if (wh) ERR(wh, p2, "selector %d: 'where' is an object {league, group_pos}", si);
+        } else if (from) {                                   /* "<competition>:<stage>" + group_pos */
+            char *colon = strchr(from->str, ':'), cid[200];
+            int k;
+            if (!colon || (size_t)(colon - from->str) >= sizeof cid) { ERR(from, p2, "selector %d: from is \"competition:stage\" or \"rank:<id>\"", si); bad = 1; continue; }
+            memcpy(cid, from->str, (size_t)(colon - from->str)); cid[colon - from->str] = 0;
+            k = find_comp(c, cid);
+            if (k < 0) { ERR(from, p2, "selector %d: no competition \"%s\" in this world", si, cid); bad = 1; continue; }
+            if (!gp) ERR(s, p2, "selector %d: a stage selector needs group_pos (a number or a list)", si);
+            else {
+                int cntpos = gp->type == J_ARR ? gp->n : 1, ng = 0;
+                JNode *sts = json_get(c->comps[k], "stages"), *st0 = sts && sts->type == J_ARR ? sts->child : NULL, *g;
+                for (; st0; st0 = st0->next) { JNode *id = json_get(st0, "id"); if (id && id->type == J_STR && !strcmp(id->str, colon + 1)) { JNode *gr = json_get(st0, "groups"); ng = gr && gr->type == J_NUM ? (int)gr->num : 1; } }
+                if (!ng) { ERR(from, p2, "selector %d: no stage \"%s\" in %s", si, colon + 1, cid); bad = 1; }
+                else if (n != (long)cntpos * ng) { ERR(cnt, p2, "selector %d: %d position(s) x %d groups = %d teams, count says %ld", si, cntpos, ng, cntpos * ng, n); bad = 1; }
+                if (gp->type == J_ARR) for (g = gp->child; g; g = g->next) if (g->type != J_NUM || g->num < 1 || g->num > 8) ERR(g, p2, "selector %d: group_pos is 1..8", si);
+            }
+        }
+        ref_check(c, json_get(s, "ref"), p2, "entrants selector");
+        unknown_keys(c, s, p2);
+    }
+    if (!bad && stage_teams && total != stage_teams) ERR(en, p2, "selectors take %d teams, the stage has %d", total, stage_teams);
+}
+
+/* the world's `rankings`: ONE definition of the individual / interim / final overall rankings, cited */
+static void nt_rankings(C *c)
+{
+    JNode *rs = opt(c, c->root, "rankings", J_ARR, ""), *r;
+    int ri = 0;
+    for (r = rs ? rs->child : NULL; r; r = r->next, ri++) {
+        char p2[300];
+        JNode *id, *ind, *it, *fo, *l;
+        int n_places = 0, interim_total = 0;
+        pathf(p2, sizeof p2, "rankings[%d]", ri);
+        if (r->type != J_OBJ) { ERR(r, p2, "a ranking is an object"); continue; }
+        id = need(c, r, "id", J_STR, p2);
+        if (!c->nt_used) ERR(r, p2, "rankings belong to a spec with nations competitions");
+        ind = need(c, r, "individual", J_OBJ, p2);
+        if (ind) {
+            JNode *cr = need(c, ind, "criteria", J_ARR, p2), *ex = opt(c, ind, "exclude_vs_last", J_OBJ, p2), *q;
+            for (q = cr ? cr->child : NULL; q; q = q->next) {
+                int ok = q->type == J_STR && !strcmp(q->str, "group_position"), i;
+                for (i = 1; q->type == J_STR && !ok && i < NE(TIEBS); i++) ok = !strcmp(TIEBS[i], q->str);
+                if (!ok) ERR(q, p2, "individual.criteria: unknown criterion");
+            }
+            if (cr && !cr->n) ERR(cr, p2, "individual.criteria: at least one");
+            if (ex) {
+                JNode *ps = need(c, ex, "positions", J_ARR, p2), *wn = need(c, ex, "when", J_STR, p2), *g;
+                for (g = ps ? ps->child : NULL; g; g = g->next) if (g->type != J_NUM || g->num < 1 || g->num > 8) ERR(g, p2, "exclude_vs_last.positions: 1..8");
+                if (wn && strcmp(wn->str, "unequal_group_sizes") && strcmp(wn->str, "always")) ERR(wn, p2, "exclude_vs_last.when: \"unequal_group_sizes\" or \"always\" (the cited text decides)");
+                unknown_keys(c, ex, p2);
+            }
+            ref_check(c, json_get(ind, "ref"), p2, "individual ranking");
+            unknown_keys(c, ind, p2);
+        }
+        it = need(c, r, "interim_overall", J_OBJ, p2);
+        if (it) {
+            JNode *ls = need(c, it, "leagues", J_ARR, p2);
+            for (l = ls ? ls->child : NULL; l; l = l->next) {
+                int cn = l->type == J_STR ? nations_count(c, l->str) : -1;
+                if (cn < 0) ERR(l, p2, "interim_overall.leagues: \"%s\" is not a nations competition of this world", l->type == J_STR ? l->str : "?");
+                else interim_total += cn;
+            }
+            ref_check(c, json_get(it, "ref"), p2, "interim overall ranking");
+            unknown_keys(c, it, p2);
+        }
+        fo = opt(c, r, "final_overall", J_OBJ, p2);
+        if (fo) {
+            JNode *bs = need(c, fo, "bands", J_ARR, p2), *b;
+            int *seen = calloc((size_t)interim_total + 2, sizeof(int)), bi = 0;
+            for (b = bs ? bs->child : NULL; b; b = b->next, bi++) {
+                JNode *pl = b->type == J_OBJ ? need(c, b, "places", J_STR, p2) : NULL, *src = b->type == J_OBJ ? need(c, b, "source", J_OBJ, p2) : NULL;
+                int a = 0, e = 0, k;
+                if (b->type != J_OBJ) { ERR(b, p2, "a band is an object {places, source}"); continue; }
+                if (pl && !places_range(pl->str, &a, &e)) { ERR(pl, p2, "band %d: places such as \"5-8\"", bi); continue; }
+                if (src) {
+                    JNode *kd = need(c, src, "kind", J_STR, p2);
+                    if (kd && strcmp(kd->str, "stage_winners") && strcmp(kd->str, "stage_losers") && strcmp(kd->str, "select"))
+                        ERR(kd, p2, "band %d: source.kind is stage_winners, stage_losers or select", bi);
+                    json_get(src, "comp"); json_get(src, "stage"); json_get(src, "selector");
+                    unknown_keys(c, src, p2);
+                }
+                for (k = a; pl && k <= e; k++) {
+                    if (k > interim_total) { ERR(pl, p2, "band %d: place %d is past the %d ranked teams", bi, k, interim_total); break; }
+                    if (seen[k]++) { ERR(pl, p2, "band %d: place %d is in two bands", bi, k); break; }
+                }
+                n_places += e - a + 1;
+                json_get(b, "label");
+                unknown_keys(c, b, p2);
+            }
+            { int k, first_gap = 0;
+              for (k = 1; k <= interim_total; k++) if (!seen[k]) { first_gap = k; break; }
+              if (bs && first_gap) ERR(bs, p2, "final_overall: place %d is in no band (the bands must tile 1..%d)", first_gap, interim_total); }
+            free(seen);
+            ref_check(c, json_get(fo, "ref"), p2, "final overall ranking");
+            unknown_keys(c, fo, p2);
+        }
+        (void)id; (void)n_places;
+        unknown_keys(c, r, p2);
+    }
 }
 
 /* the optional NT members of a stage: calendar {fifa_windows, days_per_md}, pots {from, snapshot}, h2h, tiebreakers_ref */
@@ -876,7 +1099,13 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             t = enum_member(c, type, "type", sp, STYPES, NE(STYPES));
             if (t > 0) s.type = (uint8_t)t;
             all_st[*nall].groups = 1;
-            if ((entrants = opt(c, st, "entrants", J_STR, sp))) {           /* "table#3-6" inside this competition */
+            entrants = json_get(st, "entrants");
+            if (entrants && entrants->type == J_ARR) {
+                if (!(rec.flags & SWC_CF_NATIONS) && !comp_nations(c, ci, 0)) ERR(entrants, sp, "entrants selectors belong to a nations competition");
+                nt_entrants(c, entrants, sp, s.teams);
+                entrants = NULL;
+            } else entrants = opt(c, st, "entrants", J_STR, sp);
+            if (entrants) {           /* "table#3-6" inside this competition */
                 char *hash = strchr(entrants->str, '#');
                 int a, b, ix;
                 if (!hash || !positions(hash + 1, &a, &b)) ERR(entrants, sp, "entrants \"%s\": write 'stage#N', 'stage#N-M' or 'stage#LN-LM' (from the bottom)", entrants->str);
@@ -964,7 +1193,13 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                     else if (dec->type != J_ARR) ERR(dec, rp, "'decider' must be an array");
                     rr.deci = code_list(c, &c->deci, dec, "decider", rp, DECIS, NE(DECIS), &nd);
                     if (dec && dec->type == J_ARR && !nd) ERR(dec, rp, "decider: at least one entry");
-                    if (pr == 3) {                          /* pairing "fixed": the draw as really made */
+                    if (comp_nations(c, ci, 0) && (json_get(r, "draw") || json_get(r, "pairs") || pr == 3)) {
+                        nt_round(c, r, rp, ties, pr == 3);
+                        pr = pr == 3 ? 3 : pr;
+                    } else if (json_get(r, "draw") || json_get(r, "pairs")) ERR(r, rp, "draw / pairs belong to a nations competition");
+                    if (pr == 3 && comp_nations(c, ci, 0)) {
+                        /* nations: the pairs (codes) were checked by nt_round */
+                    } else if (pr == 3) {                   /* pairing "fixed": the draw as really made */
                         JNode *fx = need(c, r, "fixed", J_ARR, rp), *pair;
                         int fi = 0;
                         if (fx && fx->n != ties) ERR(fx, rp, "fixed: %d pairs listed, 'ties' says %ld", fx->n, ties);
@@ -1165,7 +1400,6 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
         { SWC_S_NTCP, &c->ntcp } };
     int ns = (int)(sizeof sec / sizeof sec[0]), i;
     while (ns > 13 && !sec[ns - 1].b->n) ns--;           /* sections added after the first release: only when used */
-    if (ns > 13 && !sec[13].b->n && sec[14].b->n) ns = 15;
     Buf out = { 0 };
     uint8_t *h;
     size_t body;
@@ -1307,6 +1541,7 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
                 for (i = 0; i < c->ncomps; i++) do_comp(c, i, st, &nst);
                 if (c->errors == 0) check_links(c);
             }
+            nt_rankings(c);
             if ((v = opt(c, c->root, "nt_registry", J_OBJ, ""))) {       /* {file, hash}: the registry the NT specs were written against */
                 JNode *f = need(c, v, "file", J_STR, "nt_registry"), *hh = need(c, v, "hash", J_STR, "nt_registry");
                 size_t q;

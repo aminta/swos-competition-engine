@@ -36,6 +36,66 @@
    "fifa": "DEN",
    "team": 20485,
    "kind": "game"
+  },
+  {
+   "slot": 6,
+   "fifa": "ESP",
+   "team": 20486,
+   "kind": "game"
+  },
+  {
+   "slot": 7,
+   "fifa": "FRA",
+   "team": 20487,
+   "kind": "game"
+  },
+  {
+   "slot": 8,
+   "fifa": "GER",
+   "team": 20488,
+   "kind": "game"
+  },
+  {
+   "slot": 9,
+   "fifa": "ITA",
+   "team": 20489,
+   "kind": "game"
+  },
+  {
+   "slot": 10,
+   "fifa": "NED",
+   "team": 20490,
+   "kind": "game"
+  },
+  {
+   "slot": 11,
+   "fifa": "POR",
+   "team": 20491,
+   "kind": "game"
+  },
+  {
+   "slot": 12,
+   "fifa": "SUI",
+   "team": 20492,
+   "kind": "game"
+  },
+  {
+   "slot": 13,
+   "fifa": "SWE",
+   "team": 20493,
+   "kind": "game"
+  },
+  {
+   "slot": 14,
+   "fifa": "ENG",
+   "team": 20494,
+   "kind": "game"
+  },
+  {
+   "slot": 15,
+   "fifa": "WAL",
+   "team": 20495,
+   "kind": "game"
   }
  ],
  "hash": "0badf00d"
