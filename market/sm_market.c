@@ -1212,11 +1212,38 @@ static uint32_t game_find(const SmWorld *w, uint32_t pid)    /* pid's store entr
     return w->game ? i : w->ngame;
 }
 
+#ifndef SM_RED_NOEVICT
 static int in_world(const SmWorld *w, uint32_t pid)          /* a player still in the world (not retired / dropped) */
 {
     uint32_t x = find_pid(w, pid);
     return x < w->np && w->pl[x].pid == pid && w->pl[x].club != SM_RETIRED;
 }
+#endif
+
+/* a full store's dead entry (MC 20/11 Q2): one whose player has left the world - retired, gone, compacted - first; else
+   one whose player was released (a free agent: in no club, no list) - he is retired with it (out of the world for
+   good: never back at a club without his game identity, never renamed). The first such in store order; 0: every
+   entry's player is at a club (live) */
+#ifndef SM_RED_NOEVICT
+static uint8_t *game_evict(SmWorld *w)
+{
+    uint32_t i, x;
+    uint8_t *e;
+    for (i = 0; i < w->ngame; i++)
+        if (!in_world(w, game_pid(w->game + SM_GAME_REC * i))) return w->game + SM_GAME_REC * i;
+    for (i = 0; i < w->ngame; i++) {
+        e = w->game + SM_GAME_REC * i;
+        x = find_pid(w, game_pid(e));
+        if (w->pl[x].club == SM_FA) {
+            w->pl[x].club = SM_RETIRED;
+            w->pl[x].flags &= (uint8_t)~SM_F_LISTED;
+            w->lst_np = 0;                       /* (a record left the lists' world: the next step rebuilds them) */
+            return e;
+        }
+    }
+    return 0;
+}
+#endif
 
 const uint8_t *sm_game_rec(const SmWorld *w, uint32_t pid)
 {
@@ -1235,10 +1262,11 @@ int sm_note_game(SmWorld *w, uint32_t club, const uint8_t *rec, uint16_t born, u
     if (w->open == 2 || w->open == 3) return SM_E_OPEN;
     if (w->np >= w->cap || (w->open == 1 && w->nnew >= 0xFFFFu)) return SM_E_FULL;
     if (w->cl[club].n >= SM_SQUAD_CAP) return SM_E_STATE;
-    if (w->game) {                               /* (the store: a free entry, else one whose player left the world) */
+    if (w->game) {                               /* (the store: a free entry, else a DEAD one evicted - MC 20/11 Q2) */
         if (w->ngame < w->game_cap) e = w->game + SM_GAME_REC * w->ngame;
-        else for (i = 0; i < w->ngame && !e; i++)
-            if (!in_world(w, game_pid(w->game + SM_GAME_REC * i))) e = w->game + SM_GAME_REC * i;
+#ifndef SM_RED_NOEVICT                           /* (the Mod's host red twin: no eviction, the full store refuses) */
+        else e = game_evict(w);
+#endif
     }
     if (!e) return SM_E_FULL;                    /* (MC 20/11: the store full - refused, nothing made; never a plain
                                                     generated player, whose NAMES.W5 name would rename him) */

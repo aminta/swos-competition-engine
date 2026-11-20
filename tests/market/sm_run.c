@@ -806,7 +806,7 @@ static void nnew_test(SmWorld *w, SwcArena *a)
    sm_note_game on the human's club / past nc / no name, sm_note_gone on a human club / a wrong club / twice), a game
    player made at a CPU club (pid next_pid, last arrival, SM_F_GEN | SM_F_GAME, the record kept), a player gone (in no
    club, not a free agent, his entry dropped), a full store (MC 20/11: SM_E_FULL, nothing made - no plain generated
-   player -, no store: the same) and the reuse of a
+   player -, no store: the same), the reuse of a released player's entry (he retires: MC 20/11 Q2) and the reuse of a
    left player's entry; inside a window (SM_F_NEW, nnew; the window closes clean); NAME.MKT format 3 round trip (the
    same bytes, the store and the flags back), a format-2 file read (no game section), and the store's refusals. */
 static uint32_t pidx(const SmWorld *w, uint32_t pid)   /* pl's index of pid (ascending ids) */
@@ -954,6 +954,19 @@ static void game_test(SmWorld *w, SwcArena *a)
         free(m2.b);
         w->ngame = ng;
     }
+    /* MC 20/11 Q2: a full store evicts a released (free agent) player's entry - he retires with it - and refuses only
+       with every entry's player at a club */
+    GT(w->ngame == 3 && w->game_cap == 3, "the store full before the eviction");
+    q = pidx(w, pid[4]);                         /* (game 4 released by hand: a free agent, in no club) */
+    for (i = 0; i < w->cl[3].n && w->cl[3].players[i] != q; i++) ;
+    for (; i + 1 < w->cl[3].n; i++) w->cl[3].players[i] = w->cl[3].players[i + 1];
+    w->cl[3].n--, w->cl[3].rc[SM_G]--, w->pl[q].club = SM_FA;
+    check(sm_note_game(w, 2, rec[1], 1999, SM_M, 400, &pid[1]), "game test: a released player's entry evicted");
+    GT(w->ngame == 3 && w->pl[q].club == SM_RETIRED && !sm_game_rec(w, pid[4]) && !memcmp(sm_game_rec(w, pid[1]), rec[1], 38)
+       && !memcmp(sm_game_rec(w, pid[0]), rec[0], 38) && !memcmp(sm_game_rec(w, pid[5]), rec[5], 38),
+       "the released player's entry not evicted (or he did not retire with it)");
+    np0 = w->np;
+    GT(sm_note_game(w, 2, rec[3], 1999, SM_A, 500, &pid[3]) == SM_E_FULL && w->np == np0, "every entry live: not refused");
     /* inside a window: SM_F_NEW + nnew, a gone player, the window closes clean (SM_CHECKS) */
     w->game_cap = 3, w->ngame = 0;
     for (k = 0; k < w->np; k++) w->pl[k].flags &= (uint8_t)~SM_F_GAME;
