@@ -606,7 +606,7 @@ typedef struct { SmWorld w; SwcArena a; SmWin win; SmSeasonEnd se; SmLeague lg; 
 
 static void mw_free(MWorld *x)
 {
-    free(x->mem); free(x->a.base); free(x->win.order); free(x->win.cap); free(x->win.need); free(x->se.smed); free(x->lg.row);
+    free(x->mem); free(x->a.base); free(x->w.game); free(x->win.order); free(x->win.cap); free(x->win.need); free(x->se.smed); free(x->lg.row);
     free(x->lg.str); free(x->mv.m);
     memset(x, 0, sizeof *x);
 }
@@ -623,6 +623,8 @@ static int mkt_read(MWorld *x, const unsigned char *b, size_t n, size_t chunk, u
     al = x->mem + ((16u - ((uintptr_t)x->mem & 15u)) & 15u);
     if (sm_smw_begin(&sw, &x->w, al, (uint32_t)smw_msize, smw_cap) || sm_smw_feed(&sw, smw_buf, (uint32_t)smw_len)
         || sm_smw_end(&sw, 0)) die("mkt test: the snapshot");
+    x->w.game_cap = (uint16_t)SM_GAME_MAX;       /* (ABI 8: the host's game-origin store, as the exe's) */
+    if (!(x->w.game = malloc(SM_GAME_REC * SM_GAME_MAX))) die("memory");
     if (swc_init(&x->a, x->a.base, arena)) die("arena");
     x->win.order = malloc(2u * x->w.nc + 2); x->win.cap = malloc(4u * x->w.nkeys + 4);
     x->win.need = malloc(4u * SM_NEED_MAX); x->se.smed = malloc(4u * x->w.nkeys + 4);
@@ -713,7 +715,9 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
         mw_free(&x); bad++; } while (0)
     BAD("tag", n, b[0] ^= 1, 1);
     BAD("format 1 (ABI 6)", n, b[4] = 1, 1);
-    BAD("format 3", n, b[4] = 3, 1);
+    BAD("format 4", n, b[4] = 4, 1);
+    BAD("format 2 with a game section (+116)", n, (b[4] = 2, b[116] = 1), 1);
+    BAD("ngame past the host's store", n, (b[116] = (uint8_t)(SM_GAME_MAX + 1u), b[117] = (uint8_t)((SM_GAME_MAX + 1u) >> 8)), 1);
     BAD("rules version", n, b[6]++, 1);
     BAD("total size", n, b[8]++, 1);
     BAD("another world: nc", n, b[28]++, 1);
@@ -795,6 +799,169 @@ static void nnew_test(SmWorld *w, SwcArena *a)
     check_expect = 1;
     sm_window_step(&x.w, &x.win, 0, &x.mv, &x.a);
     die("nnew test: the corrupt nnew not caught");
+}
+
+/* SM_RUN_GAME_TEST=1 (ABI 8, MC 20/11): the game-origin players. sm_note_game / sm_note_gone / sm_game_rec on the
+   sample world (club 0 the human's): the refusals (sm_note_new on a CPU club - the human-only call stays refused -,
+   sm_note_game on the human's club / past nc / no name, sm_note_gone on a human club / a wrong club / twice), a game
+   player made at a CPU club (pid next_pid, last arrival, SM_F_GEN | SM_F_GAME, the record kept), a player gone (in no
+   club, not a free agent, his entry dropped), a full store (SM_MORE: a plain generated player) and the reuse of a
+   left player's entry; inside a window (SM_F_NEW, nnew; the window closes clean); NAME.MKT format 3 round trip (the
+   same bytes, the store and the flags back), a format-2 file read (no game section), and the store's refusals. */
+static uint32_t pidx(const SmWorld *w, uint32_t pid)   /* pl's index of pid (ascending ids) */
+{
+    uint32_t lo = 0, hi = w->np, m;
+    while (lo < hi) { m = (lo + hi) / 2; if (w->pl[m].pid < pid) lo = m + 1; else hi = m; }
+    return lo;
+}
+
+static void game_test(SmWorld *w, SwcArena *a)
+{
+    SmMoves mv;
+    MBuf m = { 0, 0, 0, -1 };
+    SmMktHost h;
+    MWorld x;
+    uint8_t rec[6][38], store[SM_GAME_REC * 3];
+    uint32_t i, k, pid[6], q, x1, y1, n0, np0, nb = 0;
+    int e;
+    const uint8_t *g;
+    const SmClub *c;
+#define GT(c, what) do { if (!(c)) die("game test: " what); nb++; } while (0)
+    mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
+    if (!mv.m) die("memory");
+    if (!lg.row && (!(lg.row = calloc(4u * w->nc + 1, 2)) || !(lg.str = calloc(w->nc + 1u, 2)))) die("memory");
+    for (k = 0; k < 6; k++) {                    /* (the game's invented records: nat, name, position / face, skills) */
+        memset(rec[k], 0, 38);
+        rec[k][0] = (uint8_t)(10 + k), rec[k][2] = (uint8_t)(12 + k);
+        snprintf((char *)rec[k] + 3, 22, "INVENTED N%u", k);
+        rec[k][26] = (uint8_t)((1 + k % 7) << 5 | 1 << 3), rec[k][28] = 0x34, rec[k][29] = 0x56, rec[k][32] = (uint8_t)(20 + k);
+    }
+    w->human = 1;                                /* (club 0: the human's) */
+    w->game = store, w->game_cap = 3, w->ngame = 0;
+    c = &w->cl[1];
+    np0 = w->np;
+    GT(sm_note_new(w, 1, 1, 1999, 1, 300, &pid[0]) == SM_E_ARG, "sm_note_new took a CPU club");
+    GT(sm_note_game(w, 0, rec[0], 1999, 1, 320, &pid[0]) == SM_E_ARG, "sm_note_game took the human's club");
+    GT(sm_note_game(w, w->nc, rec[0], 1999, 1, 320, &pid[0]) == SM_E_ARG, "sm_note_game took a club past nc");
+    GT(sm_note_game(w, 1, 0, 1999, 1, 320, &pid[0]) == SM_E_ARG, "sm_note_game took no record");
+    rec[5][3] = 0;
+    GT(sm_note_game(w, 1, rec[5], 1999, 1, 320, &pid[0]) == SM_E_ARG, "sm_note_game took a record with no name");
+    rec[5][3] = 'X';
+    GT(sm_note_game(w, 1, rec[0], 1999, SM_ROLES, 320, &pid[0]) == SM_E_ARG, "sm_note_game took a bad role");
+    GT(w->np == np0 && w->ngame == 0, "a refusal changed the world");
+    n0 = c->n;
+    check(sm_note_game(w, 1, rec[0], 1999, SM_D, 320, &pid[0]), "game test: sm_note_game");
+    x1 = w->np - 1u;
+    GT(w->pl[x1].pid == pid[0] && pid[0] == w->next_pid - 1u && w->pl[x1].club == 1 && c->n == n0 + 1u
+       && c->players[c->n - 1u] == x1 && w->pl[x1].nat == rec[0][0] && w->pl[x1].q == 320 && w->pl[x1].role == SM_D
+       && (w->pl[x1].flags & (SM_F_GEN | SM_F_GAME | SM_F_NEW)) == (SM_F_GEN | SM_F_GAME), "the game player's record");
+    GT((g = sm_game_rec(w, pid[0])) && !memcmp(g, rec[0], 38) && w->ngame == 1, "sm_game_rec");
+    GT(!sm_game_rec(w, w->pl[0].pid), "sm_game_rec of a shipped player");
+    y1 = c->players[0];                          /* (a shipped player of club 1) */
+    GT(sm_note_gone(w, w->pl[y1].pid, 2) == SM_E_STATE, "sm_note_gone at a wrong club");
+    GT(sm_note_gone(w, w->pl[w->cl[0].players[0]].pid, 0) == SM_E_ARG, "sm_note_gone took the human's club");
+    n0 = c->n;
+    check(sm_note_gone(w, w->pl[y1].pid, 1), "game test: sm_note_gone");
+    for (i = 0, k = 0; i < c->n; i++) k += c->players[i] == y1;
+    GT(w->pl[y1].club == SM_RETIRED && c->n == n0 - 1u && !k && w->lst_np == 0, "the gone player still somewhere");
+    GT(sm_note_gone(w, w->pl[y1].pid, 1) == SM_E_ARG, "sm_note_gone twice");
+    check(sm_note_game(w, 2, rec[1], 1999, SM_M, 400, &pid[1]), "game test: game 2");
+    check(sm_note_game(w, 2, rec[2], 1999, SM_A, 500, &pid[2]), "game test: game 3");
+    GT(w->ngame == 3, "three entries");
+    e = sm_note_game(w, 2, rec[3], 1999, SM_A, 500, &pid[3]);
+    q = pidx(w, pid[3]);
+    GT(e == SM_MORE && (w->pl[q].flags & (SM_F_GEN | SM_F_GAME)) == SM_F_GEN && !sm_game_rec(w, pid[3]) && w->ngame == 3,
+       "a full store: not a plain generated player");
+    check(sm_note_gone(w, pid[1], 2), "game test: a game player gone");
+    GT(w->ngame == 2 && !sm_game_rec(w, pid[1]) && !memcmp(sm_game_rec(w, pid[2]), rec[2], 38)
+       && !memcmp(sm_game_rec(w, pid[0]), rec[0], 38), "a gone game player's entry");
+    check(sm_note_game(w, 3, rec[4], 1999, SM_G, 200, &pid[4]), "game test: game 4");
+    q = pidx(w, pid[2]);                     /* (game 3 retires: a season end's retirement, by hand) */
+    for (i = 0; i < w->cl[2].n && w->cl[2].players[i] != q; i++) ;
+    for (; i + 1 < w->cl[2].n; i++) w->cl[2].players[i] = w->cl[2].players[i + 1];
+    w->cl[2].n--, w->cl[2].rc[SM_A]--, w->pl[q].club = SM_RETIRED;
+    check(sm_note_game(w, 3, rec[5], 1999, SM_M, 300, &pid[5]), "game test: game 5 (reuse)");
+    GT(w->ngame == 3 && !sm_game_rec(w, pid[2]) && !memcmp(sm_game_rec(w, pid[5]), rec[5], 38), "the retired's entry reused");
+    /* NAME.MKT format 3: the store through a save / load */
+    w->game_cap = 3;
+    mkt_host(&h, 0);
+    if (w->c6) memcpy(h.c6_season, w->c6, w->nco);
+    check(sm_mkt_save(w, &win, &se, &lg, &mv, &h, mput, &m), "game test: save");
+    GT(m.b[4] == 3 && m.b[116] == 3 && !m.b[117], "the header's format / ngame");
+    check(mkt_read(&x, m.b, m.n, 7, a->size, mv.max), "game test: load");
+    {
+        uint32_t hp, hc, hp2, hc2;
+        MBuf m2 = { 0, 0, 0, -1 };
+        sm_hash(w, &hp, &hc); sm_hash(&x.w, &hp2, &hc2);
+        GT(hp == hp2 && hc == hc2 && x.w.ngame == 3 && !memcmp(x.w.game, w->game, 3u * SM_GAME_REC), "the loaded store");
+        for (k = 0; k < 6; k++) GT((sm_game_rec(&x.w, pid[k]) != 0) == (k == 0 || k == 4 || k == 5), "a loaded entry");
+        x.lg.played = lg.played;
+        check(sm_mkt_save(&x.w, &x.win, &x.se, &x.lg, &x.mv, &x.h, mput, &m2), "game test: save (loaded)");
+        GT(m2.n == m.n && !memcmp(m.b, m2.b, m.n), "the loaded world saves other bytes");
+        free(m2.b);
+    }
+    mw_free(&x);
+    {   /* the store's refusals (FNV made valid: the semantic checks refuse) */
+        unsigned char *b = malloc(m.n);
+        size_t gs = m.n - 4 - 3u * SM_GAME_REC;  /* (the game section: the last before the FNV) */
+#define GBAD(what, edit) do { memcpy(b, m.b, m.n); edit; mkt_fix_fnv(b, m.n); \
+        GT(mkt_read(&x, b, m.n, 4096, a->size, mv.max) == SM_E_ARG, "not refused: " what); mw_free(&x); } while (0)
+        GBAD("an entry twice", memcpy(b + gs + SM_GAME_REC, b + gs, 4));
+        GBAD("an entry past next_pid", memset(b + gs, 0xFF, 4));
+        GBAD("an entry with no name", b[gs + 4 + 3] = 0);
+        GBAD("a game player without an entry", memcpy(b + gs, &w->pl[0].pid, 4));
+        memcpy(b, m.b, m.n);
+        {   /* a host with no store */
+            MWorld y;
+            mkt_read(&y, 0, 0, 0, a->size, mv.max);
+            free(y.w.game); y.w.game = 0; y.w.game_cap = 0;
+            {
+                SmMkt mk;
+                int r = sm_mkt_begin(&mk, &y.w, &y.win, &y.se, &y.lg, &y.mv, &y.h, &y.a);
+                if (!r) r = sm_mkt_feed(&mk, b, (uint32_t)m.n);
+                if (!r) r = sm_mkt_end(&mk);
+                GT(r == SM_E_ARG, "not refused: a host with no store");
+            }
+            mw_free(&y);
+        }
+#undef GBAD
+        free(b);
+    }
+    free(m.b);
+    /* format 2 (ABI 7's) still read: a save with no store entries, its format 2 */
+    {
+        uint16_t ng = w->ngame;
+        MBuf m2 = { 0, 0, 0, -1 };
+        for (k = 0; k < w->np; k++) w->pl[k].flags &= (uint8_t)~SM_F_GAME;
+        w->ngame = 0;
+        check(sm_mkt_save(w, &win, &se, &lg, &mv, &h, mput, &m2), "game test: save (no store)");
+        GT(m2.b[4] == 3 && !m2.b[116], "ngame 0");
+        m2.b[4] = 2;
+        mkt_fix_fnv(m2.b, m2.n);
+        check(mkt_read(&x, m2.b, m2.n, m2.n, a->size, mv.max), "game test: a format-2 file");
+        GT(x.w.ngame == 0 && x.w.np == w->np, "the format-2 world");
+        mw_free(&x);
+        free(m2.b);
+        w->ngame = ng;
+    }
+    /* inside a window: SM_F_NEW + nnew, a gone player, the window closes clean (SM_CHECKS) */
+    w->game_cap = 3, w->ngame = 0;
+    for (k = 0; k < w->np; k++) w->pl[k].flags &= (uint8_t)~SM_F_GAME;
+    check(sm_window_begin(w, &win, 0, 2u * w->season, a), "game test: begin");
+    do check(sm_window_step(w, &win, 1, &mv, a) == SM_MORE ? SM_OK : -99, "game test: a slice");
+    while (w->open == 3 || win.next < 1);
+    for (k = 1; k < w->nc && (w->cl[k].n >= SM_SQUAD_CAP || w->cl[k].n < 2); k++) ;
+    check(sm_note_game(w, k, rec[0], 1999, SM_D, 320, &pid[0]), "game test: in the window");
+    q = pidx(w, pid[0]);
+    GT((w->pl[q].flags & (SM_F_NEW | SM_F_GAME)) == (SM_F_NEW | SM_F_GAME) && w->nnew == 1, "SM_F_NEW / nnew");
+    check(sm_note_gone(w, w->pl[w->cl[k].players[0]].pid, (int32_t)k), "game test: gone in the window");
+    check(sm_window_step(w, &win, 0, &mv, a), "game test: the closing");
+    GT(!w->open && !w->nnew && !(w->pl[q].flags & SM_F_NEW) && (w->pl[q].flags & SM_F_GAME), "the window's end");
+    GT(!memcmp(sm_game_rec(w, pid[0]), rec[0], 38), "the store after the window");
+#undef GT
+    fprintf(stderr, "sm_run: game test (sm_note_game / sm_note_gone / sm_game_rec, the store full and reused, a window, "
+            "NAME.MKT format 3 round trip + format 2 read + 5 refusals): %u checks ok\n", nb);
+    exit(0);
 }
 
 /* SM_RUN_AGEING_TEST=1 (MC 15/11, ABI 7): a new career on realistic and calm x NO / SI keeps SmWorld.ageing 1 / 2
@@ -1234,6 +1401,8 @@ int main(int argc, char **argv)
         if (w.nco != nco || w.ndv != ndv || w.np != np || w.nc != nc) die("SMW1 header");
     }
 
+    w.game_cap = (uint16_t)SM_GAME_MAX;          /* (ABI 8: the game-origin store, as the exe's) */
+    if (!(w.game = malloc(SM_GAME_REC * SM_GAME_MAX))) die("memory");
     smw_buf = buf, smw_len = blen, smw_cap = w.cap;
     smw_msize = (size_t)w.cap * sizeof(SmPlayer) + nc * sizeof(SmClub) + nco * sizeof(SmCountry)
               + ndv * (sizeof(SmDiv) + sizeof(SmLevel)) + 5u * 16u;
@@ -1364,6 +1533,7 @@ int main(int argc, char **argv)
     if (getenv("SM_RUN_UNDO_TEST") && *getenv("SM_RUN_UNDO_TEST") == '1') undo_test(&w, &a);
     if (getenv("SM_RUN_FAPICK_TEST") && *getenv("SM_RUN_FAPICK_TEST") == '1') fapick_test(&w, &a);
     if (getenv("SM_RUN_NNEW_TEST") && *getenv("SM_RUN_NNEW_TEST") == '1') nnew_test(&w, &a);
+    if (getenv("SM_RUN_GAME_TEST") && *getenv("SM_RUN_GAME_TEST") == '1') game_test(&w, &a);
     if (getenv("SM_RUN_AGEING_TEST") && *getenv("SM_RUN_AGEING_TEST") == '1') ageing_test(seed);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {
         const char *q = getenv("SM_RUN_LEAGUE");

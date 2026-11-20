@@ -258,6 +258,7 @@ int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, uint32_t season, SwcAren
     if (!w->next_pid) w->next_pid = w->np;
     w->open = 0;
     w->nnew = 0;
+    w->ngame = 0;                                /* (ABI 8: a fresh market has no game-origin players) */
     w->lg_open = 0;
     for (i = 0; i < w->np; i++)                  /* ascending ids, below next_pid */
         if ((i && w->pl[i].pid <= w->pl[i - 1].pid) || w->pl[i].pid >= w->next_pid) return SM_E_ARG;
@@ -1195,6 +1196,91 @@ int sm_note_new(SmWorld *w, uint32_t club, uint16_t nat, uint16_t born, uint8_t 
     w->np++;
     if (w->open == 1) w->nnew++;
     if (pid) *pid = p->pid;
+    return SM_OK;
+}
+
+/* ---- game-origin players (ABI 8, MC 20/11): the game decides, the market records ------------------------------- */
+static uint32_t game_pid(const uint8_t *e)
+{
+    return e[0] | (uint32_t)e[1] << 8 | (uint32_t)e[2] << 16 | (uint32_t)e[3] << 24;
+}
+
+static uint32_t game_find(const SmWorld *w, uint32_t pid)    /* pid's store entry, or ngame */
+{
+    uint32_t i;
+    for (i = 0; w->game && i < w->ngame && game_pid(w->game + SM_GAME_REC * i) != pid; i++) ;
+    return w->game ? i : w->ngame;
+}
+
+static int in_world(const SmWorld *w, uint32_t pid)          /* a player still in the world (not retired / dropped) */
+{
+    uint32_t x = find_pid(w, pid);
+    return x < w->np && w->pl[x].pid == pid && w->pl[x].club != SM_RETIRED;
+}
+
+const uint8_t *sm_game_rec(const SmWorld *w, uint32_t pid)
+{
+    uint32_t i;
+    if (!w) return 0;
+    i = game_find(w, pid);
+    return i < w->ngame ? w->game + SM_GAME_REC * i + 4 : 0;
+}
+
+int sm_note_game(SmWorld *w, uint32_t club, const uint8_t *rec, uint16_t born, uint8_t role, uint16_t q, uint32_t *pid)
+{
+    SmPlayer *p;
+    uint8_t *e = 0;
+    uint32_t i;
+    if (!w || club >= w->nc || is_human(w, club) || !rec || !rec[3] || role >= SM_ROLES || q > SM_Q_MAX16) return SM_E_ARG;
+    if (w->open == 2 || w->open == 3) return SM_E_OPEN;
+    if (w->np >= w->cap || (w->open == 1 && w->nnew >= 0xFFFFu)) return SM_E_FULL;
+    if (w->cl[club].n >= SM_SQUAD_CAP) return SM_E_STATE;
+    if (w->game) {                               /* (the store: a free entry, else one whose player left the world) */
+        if (w->ngame < w->game_cap) e = w->game + SM_GAME_REC * w->ngame++;
+        else for (i = 0; i < w->ngame && !e; i++)
+            if (!in_world(w, game_pid(w->game + SM_GAME_REC * i))) e = w->game + SM_GAME_REC * i;
+    }
+    p = &w->pl[w->np];
+    p->pid = w->next_pid++;
+    p->nat = rec[0];
+    p->born = born;
+    p->q = q;
+    p->club = (int16_t)club;
+    p->fa_since = 0;
+    p->role = role;
+    p->flags = (uint8_t)(SM_F_GEN | (e ? SM_F_GAME : 0u) | (w->open == 1 ? SM_F_NEW : 0u)
+                         | ((w->season - 1u) & 1u ? SM_F_AGED : 0u));
+    add(w, &w->cl[club], w->np);
+    w->np++;
+    if (w->open == 1) w->nnew++;
+    if (e) {
+        e[0] = (uint8_t)p->pid, e[1] = (uint8_t)(p->pid >> 8), e[2] = (uint8_t)(p->pid >> 16), e[3] = (uint8_t)(p->pid >> 24);
+        for (i = 0; i < 38; i++) e[4 + i] = rec[i];
+    }
+    if (pid) *pid = p->pid;
+    return e ? SM_OK : SM_MORE;
+}
+
+int sm_note_gone(SmWorld *w, uint32_t pid, int32_t from_seen)
+{
+    uint32_t x, i;
+    SmPlayer *p;
+    if (!w) return SM_E_ARG;
+    if (w->open == 2 || w->open == 3) return SM_E_OPEN;
+    x = find_pid(w, pid);
+    if (x >= w->np || w->pl[x].pid != pid || from_seen < 0 || from_seen >= (int32_t)w->nc
+        || is_human(w, (uint32_t)from_seen) || w->pl[x].club == SM_RETIRED) return SM_E_ARG;
+    p = &w->pl[x];
+    if (p->club != from_seen) return SM_E_STATE;
+    rem(w, &w->cl[from_seen], x);
+    p->club = SM_RETIRED;
+    p->flags &= (uint8_t)~SM_F_LISTED;
+    w->lst_np = 0;                               /* (a record left the lists' world: the next step rebuilds them) */
+    if ((i = game_find(w, pid)) < w->ngame) {    /* (his store entry: the last one moves into its place) */
+        uint8_t *d = w->game + SM_GAME_REC * i, *s = w->game + SM_GAME_REC * (w->ngame - 1u);
+        for (x = 0; x < SM_GAME_REC; x++) d[x] = s[x];
+        w->ngame--;
+    }
     return SM_OK;
 }
 

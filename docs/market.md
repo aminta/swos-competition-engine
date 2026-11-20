@@ -35,6 +35,8 @@ results from the clubs' XI strengths; the host hands all the final tables to the
 | `sm_note_move(pid, to, price, from_seen, block)` | between two steps (or outside a window) | the host's own move (the human's); the human always wins over CPU moves not shown yet: see "The human's moves" in section 5 |
 | `sm_pidmap_open(m, buf, n)`, `sm_pidmap_loc(m, pid)`, `sm_pidmap_retired(m, pid)` | career load / team load | PIDMAP.W5, the player identity map (sm_pidmap.c; the Mod's tools/cpumarket/pidmap.py, mercato-pid.md): checks the header and the body's FNV-1a; pid -> where his record is (team file, ordinal, slot), or a retired pid's last 38-B record |
 | `sm_note_new(club, nat, born, role, q, &pid)` | between two steps (or outside a window) | a player the game made in a human club (a trialist signed, bteam's replacement in the B record): the next pid, no draw; see "The human's club" in section 5 |
+| `sm_note_game(club, rec, born, role, q, &pid)` | as `sm_note_new` | ABI 8 (MC 20/11): a player the GAME made in a CPU club (cseg_56615's invented replacement at the seller of the human's purchase): as `sm_note_new` plus SM_F_GAME, his 38-B record kept in `w->game` (`sm_game_rec`) so the host shows the game's identity for life; a human club is refused (SM_E_ARG); a full store: a plain generated player, SM_MORE |
+| `sm_note_gone(pid, from_seen)` | as `sm_note_move` | ABI 8 (MC 20/11): a CPU club's player the GAME deleted (cseg_56129 writes the human's sold player over the buyer's weakest same-position one): out of the world - club SM_RETIRED, in no list, no free agent; his store entry dropped |
 | `sm_league_begin(leg, cset)` + `sm_league_step(budget)` | a country's leg 0 after its summer window, leg 1 after its winter one (C6: per country) | the league driver: every division the host does not play, a double round robin with Poisson goals; `budget` matches a step (whole divisions) |
 | `sm_league_tables(cset)` | after those countries' leg 1, before their season end | the driven divisions' final tables (points, goal difference, goals for, a draw), in global division order |
 | `sm_room` | before a call | the most new player records that call may make (the cap rule, section 3) |
@@ -485,6 +487,10 @@ size, into a world that holds the shipped snapshot (sm_smw), a fresh arena and t
   returned). The Mod's tools/cpumarket/mkt.py reads the same file: encode(parse(f)) == f and, on a plain run (the
   retired kept), its hashes = the oracle's golden trace at that season end.
 - Size: sm_mkt.o 3,386 B in MARKET.BIN (image 47,748 B at ABI 4).
+- Format 3 (ABI 8, MC 20/11): header +116 u16 `ngame` and, after the block log, the game-origin store (ngame x 42 B:
+  u32 pid + the game's 38-B record; its size from +116, the nine +76 sizes unchanged). A format-2 file is still read
+  (its +116 is 0: no store); refused: format 2 with +116 set, ngame past the host's `game_cap`, an entry twice / past
+  next_pid / with no name, a SM_F_GAME player in the world without his entry (SM_RUN_GAME_TEST).
 
 ## 6. What it does not do (yet)
 

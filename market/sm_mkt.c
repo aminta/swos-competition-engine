@@ -1,16 +1,17 @@
-/* NAME.MKT format 2 (ABI 7, item 3b), the market's save (the Mod's sidecar next to a career's .CAR; MC 13/11 Q1: the engine's one format):
+/* NAME.MKT format 3 (ABI 8: the game-origin store; format 2 = ABI 7, item 3b, still read), the market's save (the Mod's sidecar next to a career's .CAR; MC 13/11 Q1: the engine's one format):
    sm_mkt_save writes it through the caller's put(), sm_mkt_begin / feed / end read it as a stream (chunks of any
    size, as SMW1). The Mod's exe (tools/mkthook.c, through MARKET.BIN's table), the host runner (tests/market/
    sm_run.c, SM_RUN_MKT_TEST) and the Mod's tools/cpumarket/mkt.py use these and nothing else. Freestanding.
 
    Layout (little-endian, docs/market.md "NAME.MKT"): a 128-B header, 9 sections, the FNV-1a of every byte before it.
-     header  +0 'SMK1'  +4 u16 format (2; 1 = ABI 6, refused)  +6 u16 rules (SM_RULES_VERSION)  +8 u32 the file's size
+     header  +0 'SMK1'  +4 u16 format (3; 2 = ABI 7, read: no game section; 1 = ABI 6, refused)  +6 u16 rules (SM_RULES_VERSION)  +8 u32 the file's size
              +12 u32 the .CAR's FNV-1a (pairing)  +16 u32 SmLeague.played's FNV-1a (host)  +20 u8 world  +21 u8 the
              'MK' byte's copy  +22 u8 profile  +23 u8 open  +24 u8 lg_open  +25 u8 ageing  +26 u16 nkeys  +28 u16 nc
              +30 u16 human  +32 u16 human2  +34 u16 start_year  +36 u32 season  +40 next_pid  +44 np  +48 freed
              +52 nlog  +56 u64 seed  +64 i32 q0  +68 drift  +72 base_min  +76 u32 x 9 the sections' sizes
              +112 u8 mode (SM_MKT_MODE_FULL 0: the full state; MC 14/11, reserved for a later form)  +113 0
-             +114 u16 nnew (SmWorld: sm_note_new's players in the open window; <= np, 0 unless open 1 / 3)  +116..127 0
+             +114 u16 nnew (SmWorld: sm_note_new's players in the open window; <= np, 0 unless open 1 / 3)
+             +116 u16 ngame (format 3: the game-origin store's entries, <= SmWorld.game_cap; format 2: 0)  +118..127 0
              (ageing +25: SM_AGEING_NO 1 / SI 2; 0 refused. open +23: 0..3)
      sections  hpid: 32 x u32 (host: the human squad's record -> pid)   c6: u8 x 256 per country the career season
                of its last season end + u16 x 256 its year counter (C6 point 5, MC 13/11: reserved, 0 until C6)
@@ -18,6 +19,7 @@
                clubs: per club SmClub's 32-B head + its n player indices (u32)   win: SM_WIN_SAVE(nc, nkeys) (head 32: phase kind nbuy next kn nn
                wno rng; order; cap; need: SM_NEED_MAX x {u8 role, u8 why, i16 lo})
                se: SM_SE_SAVE(nkeys)   lg: SM_LG_SAVE(nc)   log: SmMove x nlog (the CPU moves not shown yet)
+     then (format 3) game: ngame x SM_GAME_REC (u32 pid + the game's 38-B record; its size from +116, not a +76 slot)
    The reader refuses (SM_E_ARG) another tag / format / rules version / mode, a size that is not exactly what the header's
    counts give, any field out of range, bytes after the end, a truncated file, a bad FNV; past its first error every
    call returns it. The world it reads into is the shipped snapshot's (sm_smw: pl[cap], cl[nc], co, dv, lv; nc and
@@ -25,9 +27,10 @@
 #include "swosmarket.h"
 
 #define MK_MAGIC 0x314B4D53u                                    /* 'SMK1' */
-#define MK_FORMAT 2u                                            /* (ABI 7: 1 -> 2; format 1 refused) */
+#define MK_FORMAT 3u                                            /* (ABI 7: 1 -> 2, format 1 refused; ABI 8: 2 -> 3,
+                                                                   format 2 read - its +116 is 0: no game section) */
 enum { PH_HEAD, PH_HPID, PH_C6S, PH_C6Y, PH_LVB, PH_LVY, PH_PL, PH_CLH, PH_CLP, PH_WINH, PH_WINO, PH_WINC, PH_WINN, PH_SEH,
-       PH_SES, PH_LGH, PH_LGR, PH_LGS, PH_LOG, PH_FNV, PH_DONE, PH_BAD };
+       PH_SES, PH_LGH, PH_LGR, PH_LGS, PH_LOG, PH_GAME, PH_FNV, PH_DONE, PH_BAD };
 
 __attribute__((noinline)) static uint32_t rd(const uint8_t *p)        /* u32 LE */
 {
@@ -125,6 +128,7 @@ __attribute__((noinline)) static uint8_t *region(SmMkt *s, uint32_t *n)         
     case PH_LGR:  p = (uint8_t *)s->lg->row, *n = 8u * w->nc; break;
     case PH_LGS:  p = (uint8_t *)s->lg->str, *n = 2u * w->nc; break;
     case PH_LOG:  p = (uint8_t *)s->log->m, *n = s->z[8]; break;
+    case PH_GAME: p = w->game, *n = SM_GAME_REC * w->ngame; break;
     case PH_FNV:  p = s->b, *n = 4; break;
     default:      p = 0, *n = 0; break;
     }
@@ -137,11 +141,17 @@ __attribute__((noinline)) static int head(SmMkt *s)
     SmWorld *w = s->w;
     const uint8_t *b = s->b;
     void *rec[5] = { w, s->h, s->win, s->se, s->lg };
-    uint32_t i, z[9], sum = 132, np = rd(b + 44), nlog = rd(b + 52);
+    uint32_t i, z[9], sum = 132, np = rd(b + 44), nlog = rd(b + 52), ng = b[116] | (uint32_t)b[117] << 8;
     if (b[112] != SM_MKT_MODE_FULL) return SM_E_ARG;              /* (a later form: not this reader's) */
-    for (i = 113; i < 128; i++) if (b[i] && i != 114 && i != 115) return SM_E_ARG;
-    if (rd(b) != MK_MAGIC || rd(b + 4) != (MK_FORMAT | SM_RULES_VERSION << 16) || pack(s->b, rec, f_head, NF(f_head), 1))
-        return SM_E_ARG;                                        /* (pack also checks nkeys, nc, start_year) */
+    for (i = 113; i < 128; i++) if (b[i] && (i < 114 || i > 117)) return SM_E_ARG;
+    if (rd(b) != MK_MAGIC || (rd(b + 4) != (MK_FORMAT | SM_RULES_VERSION << 16)
+                              && (rd(b + 4) != (2u | SM_RULES_VERSION << 16) || ng))
+        || pack(s->b, rec, f_head, NF(f_head), 1))
+        return SM_E_ARG;                                        /* (pack also checks nkeys, nc, start_year; format 2:
+                                                                   no game section, +116 0) */
+    if (ng > w->game_cap || (ng && !w->game)) return SM_E_ARG;  /* (the host's store: room for the file's entries) */
+    w->ngame = (uint16_t)ng;
+    sum += SM_GAME_REC * ng;
     if (b[22] > 1 || b[23] > 3 || b[24] > 1 || (b[25] != SM_AGEING_NO && b[25] != SM_AGEING_SI) || w->nnew > np
         || (w->nnew && b[23] != 1 && b[23] != 3) || (b[30] | b[31] << 8) > w->nc || (b[32] | b[33] << 8) > w->nc
         || np > w->cap || np > rd(b + 40) || nlog > s->log->max)
@@ -229,7 +239,8 @@ int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const
     uint32_t i, n, total = 132, clubs;
     uint8_t *p;
     if (!w || !win || !se || !lg || !log || !h || !put || w->open > 3 || !w->level_base || !w->level_youth
-        || !win->order || !win->cap || !win->need || !se->smed || !lg->row || !lg->str || (log->n && !log->m))
+        || !win->order || !win->cap || !win->need || !se->smed || !lg->row || !lg->str || (log->n && !log->m)
+        || (w->ngame && !w->game))
         return SM_E_ARG;
     for (i = 0; i < sizeof s; i++) ((uint8_t *)&s)[i] = 0;
     s.w = (SmWorld *)w, s.h = (SmMktHost *)h, s.win = (SmWin *)win, s.se = (SmSeasonEnd *)se, s.lg = (SmLeague *)lg;
@@ -238,8 +249,10 @@ int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const
     for (i = 0, clubs = 32u * w->nc; i < w->nc; i++) clubs += 4u * w->cl[i].n;
     sizes(w, clubs, log->n, s.z);
     for (i = 0; i < 9; i++) wr(s.b + 76 + 4 * i, s.z[i]), total += s.z[i];
+    total += SM_GAME_REC * w->ngame;
     wr(s.b, MK_MAGIC), wr(s.b + 4, MK_FORMAT | SM_RULES_VERSION << 16), wr(s.b + 8, total), wr(s.b + 52, log->n);
     s.b[112] = SM_MKT_MODE_FULL;                                 /* (the form: the full state, MC 14/11) */
+    s.b[116] = (uint8_t)w->ngame, s.b[117] = (uint8_t)(w->ngame >> 8);   /* (format 3: the game section's entries) */
     pack(s.b, rec, f_head, NF(f_head), 0);
     for (s.ph = PH_HEAD; s.ph < PH_FNV; next(&s)) {
         if (s.ph == PH_WINH || s.ph == PH_SEH || s.ph == PH_LGH) {
@@ -294,16 +307,29 @@ int sm_mkt_feed(SmMkt *s, const uint8_t *p, uint32_t n)
 int sm_mkt_end(SmMkt *s)
 {
     SmWorld *w;
-    uint32_t i, j, inclub = 0, sq = 0;
+    uint32_t i, j, inclub = 0, sq = 0, ng = 0;
     if (!s || s->ph == PH_BAD) return s ? s->err : SM_E_ARG;
     w = s->w;
     if (s->ph != PH_DONE) goto bad;                             /* (a truncated file) */
+    for (i = 0; i < w->ngame; i++) {                            /* the game-origin store (format 3): a pid once, below
+                                                                   next_pid, a name; a player in the world flagged */
+        const uint8_t *e = w->game + SM_GAME_REC * i;
+        uint32_t pid = rd(e), lo = 0, hi = w->np, m;
+        if (pid >= w->next_pid || !e[4 + 3]) goto bad;
+        for (j = 0; j < i; j++) if (rd(w->game + SM_GAME_REC * j) == pid) goto bad;
+        while (lo < hi) { m = (lo + hi) / 2; if (w->pl[m].pid < pid) lo = m + 1; else hi = m; }
+        if (lo < w->np && w->pl[lo].pid == pid && w->pl[lo].club != SM_RETIRED) {
+            if (!(w->pl[lo].flags & SM_F_GAME)) goto bad;
+            ng++;
+        }
+    }
     for (i = 0; i < w->np; i++) {                               /* ascending ids below next_pid, fields in range */
         const SmPlayer *p = &w->pl[i];
         if ((i && p->pid <= w->pl[i - 1].pid) || p->pid >= w->next_pid || p->role >= SM_ROLES || p->q > SM_Q_MAX16
             || p->club < SM_RETIRED || p->club >= (int32_t)w->nc)
             goto bad;
         inclub += p->club >= 0;
+        ng -= p->club != SM_RETIRED && (p->flags & SM_F_GAME);  /* (every such player has his entry) */
     }
     for (i = 0; i < w->ndv; i++) w->dv[i].count = 0;
     for (i = 0; i < w->nc; i++) {                               /* each listed player is the club's; rc, dv counts */
@@ -320,7 +346,7 @@ int sm_mkt_end(SmMkt *s)
             w->dv[w->co[c->lcountry].d0 + c->div].count++;
         }
     }
-    if (sq != inclub || (w->open == 1 || w->open == 3) != (s->win->phase == 1) || (w->open == 3) != (s->win->nn != 0)
+    if (sq != inclub || ng || (w->open == 1 || w->open == 3) != (s->win->phase == 1) || (w->open == 3) != (s->win->nn != 0)
         || (w->open == 3 && s->win->next >= s->win->nbuy) || (w->open == 2) != (s->se->phase != 0)
         || w->lg_open != (s->lg->phase == 1))
         goto bad;
