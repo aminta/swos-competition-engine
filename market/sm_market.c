@@ -1236,10 +1236,13 @@ int sm_note_game(SmWorld *w, uint32_t club, const uint8_t *rec, uint16_t born, u
     if (w->np >= w->cap || (w->open == 1 && w->nnew >= 0xFFFFu)) return SM_E_FULL;
     if (w->cl[club].n >= SM_SQUAD_CAP) return SM_E_STATE;
     if (w->game) {                               /* (the store: a free entry, else one whose player left the world) */
-        if (w->ngame < w->game_cap) e = w->game + SM_GAME_REC * w->ngame++;
+        if (w->ngame < w->game_cap) e = w->game + SM_GAME_REC * w->ngame;
         else for (i = 0; i < w->ngame && !e; i++)
             if (!in_world(w, game_pid(w->game + SM_GAME_REC * i))) e = w->game + SM_GAME_REC * i;
     }
+    if (!e) return SM_E_FULL;                    /* (MC 20/11: the store full - refused, nothing made; never a plain
+                                                    generated player, whose NAMES.W5 name would rename him) */
+    if (e == w->game + SM_GAME_REC * w->ngame) w->ngame++;
     p = &w->pl[w->np];
     p->pid = w->next_pid++;
     p->nat = rec[0];
@@ -1248,17 +1251,15 @@ int sm_note_game(SmWorld *w, uint32_t club, const uint8_t *rec, uint16_t born, u
     p->club = (int16_t)club;
     p->fa_since = 0;
     p->role = role;
-    p->flags = (uint8_t)(SM_F_GEN | (e ? SM_F_GAME : 0u) | (w->open == 1 ? SM_F_NEW : 0u)
+    p->flags = (uint8_t)(SM_F_GEN | SM_F_GAME | (w->open == 1 ? SM_F_NEW : 0u)
                          | ((w->season - 1u) & 1u ? SM_F_AGED : 0u));
     add(w, &w->cl[club], w->np);
     w->np++;
     if (w->open == 1) w->nnew++;
-    if (e) {
-        e[0] = (uint8_t)p->pid, e[1] = (uint8_t)(p->pid >> 8), e[2] = (uint8_t)(p->pid >> 16), e[3] = (uint8_t)(p->pid >> 24);
-        for (i = 0; i < 38; i++) e[4 + i] = rec[i];
-    }
+    e[0] = (uint8_t)p->pid, e[1] = (uint8_t)(p->pid >> 8), e[2] = (uint8_t)(p->pid >> 16), e[3] = (uint8_t)(p->pid >> 24);
+    for (i = 0; i < 38; i++) e[4 + i] = rec[i];
     if (pid) *pid = p->pid;
-    return e ? SM_OK : SM_MORE;
+    return SM_OK;
 }
 
 int sm_note_gone(SmWorld *w, uint32_t pid, int32_t from_seen)

@@ -805,7 +805,8 @@ static void nnew_test(SmWorld *w, SwcArena *a)
    sample world (club 0 the human's): the refusals (sm_note_new on a CPU club - the human-only call stays refused -,
    sm_note_game on the human's club / past nc / no name, sm_note_gone on a human club / a wrong club / twice), a game
    player made at a CPU club (pid next_pid, last arrival, SM_F_GEN | SM_F_GAME, the record kept), a player gone (in no
-   club, not a free agent, his entry dropped), a full store (SM_MORE: a plain generated player) and the reuse of a
+   club, not a free agent, his entry dropped), a full store (MC 20/11: SM_E_FULL, nothing made - no plain generated
+   player -, no store: the same) and the reuse of a
    left player's entry; inside a window (SM_F_NEW, nnew; the window closes clean); NAME.MKT format 3 round trip (the
    same bytes, the store and the flags back), a format-2 file read (no game section), and the store's refusals. */
 static uint32_t pidx(const SmWorld *w, uint32_t pid)   /* pl's index of pid (ascending ids) */
@@ -868,10 +869,19 @@ static void game_test(SmWorld *w, SwcArena *a)
     check(sm_note_game(w, 2, rec[1], 1999, SM_M, 400, &pid[1]), "game test: game 2");
     check(sm_note_game(w, 2, rec[2], 1999, SM_A, 500, &pid[2]), "game test: game 3");
     GT(w->ngame == 3, "three entries");
+    np0 = w->np, n0 = w->cl[2].n, q = w->next_pid;      /* (MC 20/11: the cap+1-th call refused, nothing made) */
+    pid[3] = 0xFFFFFFFFu;
     e = sm_note_game(w, 2, rec[3], 1999, SM_A, 500, &pid[3]);
-    q = pidx(w, pid[3]);
-    GT(e == SM_MORE && (w->pl[q].flags & (SM_F_GEN | SM_F_GAME)) == SM_F_GEN && !sm_game_rec(w, pid[3]) && w->ngame == 3,
-       "a full store: not a plain generated player");
+    GT(e == SM_E_FULL && w->np == np0 && w->cl[2].n == n0 && w->next_pid == q && w->ngame == 3 && pid[3] == 0xFFFFFFFFu,
+       "a full store: not refused (a plain generated player made?)");
+    for (k = 0; k < 3; k++) GT(!memcmp(sm_game_rec(w, pid[k]), rec[k], 38), "a full store: an entry changed");
+    {   /* no store at all: refused the same way */
+        uint8_t *gs = w->game;
+        w->game = 0;
+        GT(sm_note_game(w, 2, rec[3], 1999, SM_A, 500, &pid[3]) == SM_E_FULL && w->np == np0, "no store: not refused");
+        w->game = gs;
+    }
+    pid[3] = pid[2];                             /* (kept as a valid pid for the loaded-entry checks below) */
     check(sm_note_gone(w, pid[1], 2), "game test: a game player gone");
     GT(w->ngame == 2 && !sm_game_rec(w, pid[1]) && !memcmp(sm_game_rec(w, pid[2]), rec[2], 38)
        && !memcmp(sm_game_rec(w, pid[0]), rec[0], 38), "a gone game player's entry");
