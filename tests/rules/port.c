@@ -488,6 +488,85 @@ static void revalidate_played(void)
     cases += 4;
 }
 
+/* rule 7 (5.0 E4, MC 21/11): no leg of a port fixture inside a national-team window [B, E] of either club's country
+   (World 2026-27's: w2026-09 70-73, w2026-11 82-83, w2027-03 118-119, w2027-06a 138-139 for every country; AFCON 2027
+   140-148 for the CAF countries only). Per leg, never the install unit; checked after rule 6, live (not on PLAYED) */
+#define CAF1 T(130, 2)
+#define CAF2 T(131, 7)
+static const uint16_t NTC[4][2] = { { 70, 73 }, { 82, 83 }, { 118, 119 }, { 138, 139 } };
+static int ntmore;                      /* (twin 5: a host with more windows than fit) */
+static int32_t ntw(void *c, uint16_t team, uint16_t (*out)[2], int32_t max)
+{
+    (void)c;
+    int32_t n = 0;
+    const int caf = (team & 0xFF) == 130 || (team & 0xFF) == 131;
+    const int32_t want = (ntmore && team == JUV) ? max + 1 : 4 + caf;
+    for (; n < 4 && n < max; n++) out[n][0] = NTC[n][0], out[n][1] = NTC[n][1];
+    if (caf && n < max) out[n][0] = 140, out[n][1] = 148, n++;
+    for (; n < want && n < max; n++) out[n][0] = 250, out[n][1] = 251;
+    return want;
+}
+static void ntwindows(void)
+{
+    const sr_port_host N = { plays, sim, done, 0, 0, 0, ntw }, NW = { plays, sim, done, 0, wins, 0, ntw };
+    sr_port P;
+    sr_port_fixture f, x = fx(0xA01, 71, 71, JUV, NAP, 1, SR_PORT_LV_PENS, 0);
+    int32_t bad = -1;
+    nlg = nsim = ndone = 0; nwn = 0; ntmore = 0;
+    struct { uint16_t u1, u2; uint8_t legs; uint16_t h, a; int code; const char *what; } k[] = {
+        { 71, 71, 1, JUV, NAP, SR_PORT_E_R7, "twin 1: one leg at 71, inside w2026-09 70-73" },
+        { 70, 70, 1, JUV, NAP, SR_PORT_E_R7, "B itself (inclusive)" },
+        { 73, 73, 1, JUV, NAP, SR_PORT_E_R7, "E itself (inclusive)" },
+        { 69, 69, 1, JUV, NAP, 0, "the week before B" },
+        { 74, 74, 1, JUV, NAP, 0, "the week after E" },
+        { 69, 74, 2, JUV, BOC, 0, "twin 2: legs 69 / 74 around the window, installed at 68: per leg, accepted" },
+        { 66, 72, 2, JUV, BOC, SR_PORT_E_R7, "twin 3: leg 2 at 72 inside" },
+        { 72, 76, 2, JUV, BOC, SR_PORT_E_R7, "leg 1 at 72 inside" },
+        { 141, 141, 1, CAF1, CAF2, SR_PORT_E_R7, "twin 4: AFCON 140-148, two CAF clubs: refused" },
+        { 141, 141, 1, JUV, NAP, 0, "twin 4: the same week, two UEFA clubs: accepted" },
+        { 141, 141, 1, JUV, CAF1, SR_PORT_E_R7, "twin 7: UEFA v CAF in AFCON weeks: refused (either club)" },
+        { 141, 141, 1, CAF1, JUV, SR_PORT_E_R7, "twin 7: CAF v UEFA, the home side's windows" },
+        { 139, 147, 2, JUV, BOC, SR_PORT_E_R7, "leg 1 in w2027-06a 138-139" },
+        { 120, 137, 2, JUV, CAF1, 0, "between w2027-03 and w2027-06a" } };
+    for (int c = 0; c < (int)(sizeof k / sizeof k[0]); c++) {
+        x.unit1 = k[c].u1; x.unit2 = k[c].u2; x.legs = k[c].legs; x.home = k[c].h; x.away = k[c].a;
+        x.level = k[c].legs == 2 ? SR_PORT_LV_AWAY_PENS : SR_PORT_LV_PENS;
+        EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &N, &bad), k[c].code, k[c].what);
+        cases++;
+    }
+    /* twin 2's other half: the same weeks as a slot-4 window (rule 6, an interval) refuse the straddling tie */
+    x = fx(0xA02, 69, 74, JUV, BOC, 2, SR_PORT_LV_AWAY_PENS, 0);
+    WJ[0][0] = 70; WJ[0][1] = 73; WJ[1][0] = 200;       /* (Juventus' season end moved past these weeks) */
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &NW, &bad), SR_PORT_E_SLOT4_RESERVED, "twin 2: 70-73 as a slot-4 window: R6 refuses the straddle");
+    x.unit1 = 71; x.unit2 = 75;
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &NW, &bad), SR_PORT_E_SLOT4_RESERVED, "both broken: rule 6's code first");
+    WJ[0][0] = 20; WJ[0][1] = 22;
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &NW, &bad), SR_PORT_E_R7, "rule 6 passes: R7");
+    WJ[1][0] = 30;
+    /* twin 5: more NT windows than SR_PORT_NT_WINDOWS: refused, never unread */
+    x = fx(0xA03, 100, 100, JUV, NAP, 1, SR_PORT_LV_PENS, 0);
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &N, &bad), 0, "a tie at 100, outside the windows");
+    ntmore = 1;
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &N, &bad), SR_PORT_E_R7, "twin 5: the host has max + 1 windows: refused");
+    ntmore = 0;
+    EQ(SR_PORT_E_NT_WINDOW, SR_PORT_E_R7, "the alias"); EQ(SR_PORT_E_R7, -25, "R7 = -25");
+    /* twin 6: no nt_windows (NULL): the tie at 71 is what it was before rule 7 */
+    x = fx(0xA04, 71, 71, JUV, NAP, 1, SR_PORT_LV_PENS, 0);
+    EQ(sr_port_check(&x, 1, 0, SR_PORT_NONE, &H, &bad), 0, "twin 6: NULL nt_windows: no rule 7");
+    /* add / poll / missed / revalidate */
+    sr_port_init(&P, JUV, 56, SR_PORT_NONE, 1);
+    EQ(sr_port_add(&P, &N, &x), SR_PORT_E_R7, "add: refused"); EQ(P.n, 0, "not queued");
+    EQ(sr_port_add(&P, &H, &x), 0, "queued by a host without NT windows (a table known late)");
+    EQ(sr_port_poll(&P, &N, 69, 71, &f), SR_PORT_E_R7, "poll with the windows: due, refused live, never installed");
+    EQ(P.pending, 0, "slot 4 untouched");
+    EQ(sr_port_missed(&P, &N, 69, 71), 1, "then simulated on its date");
+    EQ(P.state[0], SR_PORT_PLAYED, "played by the sim");
+    EQ(sr_port_revalidate(&P, &N, &bad), 0, "a PLAYED tie in an NT window: never failed by rule 7 (live data)");
+    P.state[0] = SR_PORT_QUEUED;
+    EQ(sr_port_revalidate(&P, &N, &bad), SR_PORT_E_R7, "control: queued, revalidate refuses it");
+    cases += 14;
+}
+
 int main(void)
 {
     SUP = fx(0x101, 2, 2, INT, NAP, 1, SR_PORT_LV_PENS, 1);
@@ -497,9 +576,9 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played();
+    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played(); ntwindows();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
-           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, "
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, rule 7 NT windows, "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }

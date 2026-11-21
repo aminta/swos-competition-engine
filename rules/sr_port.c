@@ -50,6 +50,24 @@ static int reserved(const sr_port_host *h, uint16_t s4first, const sr_port_fixtu
     return 0;
 }
 
+/* rule 7 (5.0 E4): does a leg of the fixture fall in a national-team window [B, E] of either club's country? Per leg
+   (unit1; unit2 when two legs), never the install unit: a tie with leg 1 before a window and leg 2 after it is real */
+static int ntwin(const sr_port_host *h, const sr_port_fixture *x)
+{
+    uint16_t w[SR_PORT_NT_WINDOWS][2];
+    if (!h || !h->nt_windows) return 0;
+    for (int32_t s = 0; s < 2; s++) {
+        const int32_t n = h->nt_windows(h->ctx, s ? x->away : x->home, w, SR_PORT_NT_WINDOWS);
+        if (n > SR_PORT_NT_WINDOWS || n < 0) return 1;  /* (windows it could not hand over: refused, never unread) */
+        for (int32_t k = 0; k < n; k++)
+            for (int32_t l = 0; l < x->legs; l++) {
+                const uint16_t u = l ? x->unit2 : x->unit1;
+                if (w[k][0] <= u && u <= w[k][1]) return 1;
+            }
+    }
+    return 0;
+}
+
 /* the rules over f[0 .. n), rule 2 only for f[from ..) (the fixtures not yet played), rules 1 and 6 (the league's
    matches, the slot-4 windows: live data) only for a fixture not PLAYED (state NULL: none played). nbad NULL: the
    first broken rule; else every fixture's (*nbad of them, the first max_ids match ids into ids), the first's code */
@@ -74,6 +92,7 @@ static int32_t check(const sr_port_fixture *f, int32_t n, int32_t from, const ui
         else if ((x->legs == 2 ? x->unit2 <= x->unit1 : x->unit2 != x->unit1) || x->unit2 == SR_PORT_NONE)
             e = SR_PORT_E_R3;                   /* (SR_PORT_NONE is no unit: fuzz_lib's find, a tie at FFFFh a load refused) */
         else if (live && reserved(h, s4first, x)) e = SR_PORT_E_SLOT4_RESERVED;
+        else if (live && ntwin(h, x)) e = SR_PORT_E_R7;     /* (rule 7 only when rule 6 passes: one code, deterministic) */
         for (int32_t j = 0; !e && j < i; j++) {
             const sr_port_fixture *y = &f[j];
             if (y->match_id == x->match_id) e = SR_PORT_E_ID;
@@ -201,6 +220,7 @@ int32_t sr_port_poll(sr_port *p, const sr_port_host *h, uint16_t unit, uint16_t 
     if (p->f[best].unit1 <= unit) return SR_PORT_E_MISSED;
     if (reserved(h, p->s4first, &p->f[best])) return SR_PORT_E_SLOT4_RESERVED;   /* (probe Q6: a tie left in slot 4
                                                                     into a window drops the play-off silently) */
+    if (ntwin(h, &p->f[best])) return SR_PORT_E_R7;      /* (an NT window known late: never installed, as rule 6) */
     p->state[best] = SR_PORT_INSTALLED;
     p->pending = p->f[best].match_id;
     *f = p->f[best];
@@ -213,7 +233,7 @@ int32_t sr_port_missed(sr_port *p, const sr_port_host *h, uint16_t unit, uint16_
     if (!p) return SR_PORT_E_ARGS;
     for (int32_t i = 0; i < p->n; i++) {
         if (p->state[i] != SR_PORT_QUEUED || !career_in(p, i) || p->f[i].unit1 > next_unit ||
-            (p->f[i].unit1 > unit && !reserved(h, p->s4first, &p->f[i]))) continue;
+            (p->f[i].unit1 > unit && !reserved(h, p->s4first, &p->f[i]) && !ntwin(h, &p->f[i]))) continue;
         const int32_t e = simulate(p, h, i);
         if (e) return e;
         played++;

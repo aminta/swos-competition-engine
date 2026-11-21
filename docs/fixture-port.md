@@ -77,6 +77,17 @@ fixture starting in this unit?*
      `sr_port_missed`, which plays the fixture with the engine's simulation. A fixture not yet due stays queued, so
      no result appears before its date (views, draws); it is refused and simulated when its turn comes. A fixture is
      never installed into a window, nor deferred into one, and a refusal is never silent.
+7. **No leg of a port fixture inside a national-team window** (5.0 E4, MC 21/11). The host's `nt_windows(team)`
+   gives the NT windows [B, E] of the team's country, both inclusive, in the same units as `unit1` / `unit2`. In the
+   Mod they come from the FIFA match calendar (fifawin.py through cal.fifa_windows): every CLUB window for every
+   country, and a final tournament (AFCON, Gold Cup) for its own confederation's countries only. The check is per
+   leg, unlike rule 6: a fixture breaks rule 7 when `unit1`, or `unit2` of a two-legged tie, lies in a window of
+   either club. The install unit plays no part, so a tie with leg 1 before a window and leg 2 after it is accepted
+   (a real case: the European knockout rounds around the March window). Rule 7 is checked after rule 6 (one code a
+   fixture, rule 6's first) wherever rule 6 is: at add / check, live (never on a PLAYED fixture), at poll
+   (`SR_PORT_E_R7`, alias `SR_PORT_E_NT_WINDOW`: refused and then simulated by `sr_port_missed`, as rule 6) and at
+   revalidation. A host without `nt_windows` (NULL, the struct's last member) has no rule 7. More than
+   `SR_PORT_NT_WINDOWS` (16) windows, or a negative count, refuses the fixture.
 
 ## 3. The result record: `SwcPortResult` (16 B)
 

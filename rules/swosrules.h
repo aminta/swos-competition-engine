@@ -1087,6 +1087,11 @@ typedef struct {
                                        NULL: one window [s4first, SR_PORT_NONE]. Read live: a club change or a window
                                        known late is seen at poll (probe Q6) */
     void     *ctx;
+    int32_t  (*nt_windows)(void *ctx, uint16_t team, uint16_t (*out)[2], int32_t max);   /* rule 7 (5.0 E4): the
+                                       national-team windows [B, E] (both inclusive, career units) of team's country,
+                                       up to max; the count. A port fixture plays no leg inside one (per leg: a tie
+                                       around a window is real). NULL: none. Last member: hosts' positional
+                                       initialisers without it stay valid (NULL) */
 } sr_port_host;
 typedef struct {
     uint16_t n, unit, career, s4first;      /* s4first: rule 6's one window [s4first, NONE] without slot4_windows */
@@ -1100,10 +1105,13 @@ typedef char sr_port_size_is[sizeof(sr_port) == SR_PORT_SIZE ? 1 : -1];
 enum { SR_PORT_E_ARGS = -1, SR_PORT_E_FULL = -2, SR_PORT_E_R1 = -11, SR_PORT_E_R2 = -12, SR_PORT_E_R3 = -13,
        SR_PORT_E_R4 = -14, SR_PORT_E_R5 = -15, SR_PORT_E_SLOT4_RESERVED = -16, SR_PORT_E_LEVEL = -17, SR_PORT_E_ID = -18,
        SR_PORT_E_PENDING = -19, SR_PORT_E_RESULT = -20, SR_PORT_E_WINNER = -21, SR_PORT_E_MISSED = -22,
-       SR_PORT_E_SIM = -23, SR_PORT_E_SAVE = -24 };
+       SR_PORT_E_SIM = -23, SR_PORT_E_SAVE = -24, SR_PORT_E_R7 = -25 };
 #define SR_PORT_WINDOWS 24          /* slot-4 windows a division, at most (World 2026-27: up to 13, a Serie D
                                        division's season end + Coppa D rounds; slot4_windows returning more, or < 0,
                                        refuses the fixture: never a window left unread) */
+#define SR_PORT_NT_WINDOWS 16       /* NT windows a country and season, at most (World 2026-27: 4 CLUB + 1 tournament;
+                                       nt_windows returning more, or < 0, refuses the fixture: never a window unread) */
+#define SR_PORT_E_NT_WINDOW SR_PORT_E_R7               /* rule 7: a leg inside a national-team window of either club */
 #define SR_PORT_E_R6 SR_PORT_E_SLOT4_RESERVED          /* rule 6: a slot-4 reserved window met (swcc SWC_E_SLOT4_RESERVED) */
 #define SR_PORT_E_SEASON_END SR_PORT_E_SLOT4_RESERVED  /* (its season-end case, B = L) */
 void    sr_port_init(sr_port *p, uint16_t career, uint16_t unit, uint16_t s4first, uint32_t pack_hash);
@@ -1123,10 +1131,11 @@ int32_t sr_port_add(sr_port *p, const sr_port_host *h, const sr_port_fixture *f)
 int32_t sr_port_advance(sr_port *p, const sr_port_host *h, uint16_t unit);
 /* At the advance to unit, the game's next advance being next_unit (its calendar skips units): the career club's next
  * fixture if due (unit1 <= next_unit): 1 and *f (installed, pending; asked again: the same one until its result);
- * 0 none; SR_PORT_E_MISSED a career fixture with unit1 <= unit, never installed; SR_PORT_E_SLOT4_RESERVED a due one
+ * 0 none; SR_PORT_E_MISSED a career fixture with unit1 <= unit, never installed; SR_PORT_E_SLOT4_RESERVED (rule 6) /
+ * SR_PORT_E_R7 (an NT window) a due one
  * meeting a reserved window (rule 6, read live through h): never installed, slot 4 left to the exe's user. */
 int32_t sr_port_poll(sr_port *p, const sr_port_host *h, uint16_t unit, uint16_t next_unit, sr_port_fixture *f);
-/* After SR_PORT_E_MISSED / _SLOT4_RESERVED: every queued career fixture that is due (unit1 <= next_unit) and either
+/* After SR_PORT_E_MISSED / _SLOT4_RESERVED / _R7: every queued career fixture that is due (unit1 <= next_unit) and either
  * missed (unit1 <= unit) or in a reserved window is simulated (sim) and done, never installed; one not yet due stays
  * queued (no result before its date). The exe logs `[port] refused ...` and polls again. The number simulated;
  * SR_PORT_E_SIM / _RESULT / _WINNER. */
