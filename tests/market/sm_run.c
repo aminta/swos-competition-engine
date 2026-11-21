@@ -961,7 +961,7 @@ static void game_test(SmWorld *w, SwcArena *a)
     for (i = 0; i < w->cl[3].n && w->cl[3].players[i] != q; i++) ;
     for (; i + 1 < w->cl[3].n; i++) w->cl[3].players[i] = w->cl[3].players[i + 1];
     w->cl[3].n--, w->cl[3].rc[SM_G]--, w->pl[q].club = SM_FA;
-    check(sm_note_game(w, 2, rec[1], 1999, SM_M, 400, &pid[1]), "game test: a released player's entry evicted");
+    GT(sm_note_game(w, 2, rec[1], 1999, SM_M, 400, &pid[1]) == SM_MORE, "a released player's entry evicted: not SM_MORE");
     GT(w->ngame == 3 && w->pl[q].club == SM_RETIRED && !sm_game_rec(w, pid[4]) && !memcmp(sm_game_rec(w, pid[1]), rec[1], 38)
        && !memcmp(sm_game_rec(w, pid[0]), rec[0], 38) && !memcmp(sm_game_rec(w, pid[5]), rec[5], 38),
        "the released player's entry not evicted (or he did not retire with it)");

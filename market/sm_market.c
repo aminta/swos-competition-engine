@@ -1220,28 +1220,29 @@ static int in_world(const SmWorld *w, uint32_t pid)          /* a player still i
 }
 #endif
 
-/* a full store's dead entry (MC 20/11 Q2): one whose player has left the world - retired, gone, compacted - first; else
-   one whose player was released (a free agent: in no club, no list) - he is retired with it (out of the world for
-   good: never back at a club without his game identity, never renamed). The first such in store order; 0: every
-   entry's player is at a club (live) */
+/* a full store's dead entry (MC 20/11 Q2): one whose player has left the world - retired, gone, compacted - first (the
+   first in store order); else one whose player was released (a free agent: in no club, no list) - the LONGEST released
+   (the lowest fa_since), ties by the lowest pid (MC 21/11: deterministic) - and he retires with it (out of the world for
+   good: never back at a club without his game identity, never renamed; *ret = 1). 0: every entry's player is at a club */
 #ifndef SM_RED_NOEVICT
-static uint8_t *game_evict(SmWorld *w)
+static uint8_t *game_evict(SmWorld *w, int *ret)
 {
-    uint32_t i, x;
-    uint8_t *e;
+    uint32_t i, x, b = 0xFFFFFFFFu, bx = 0, pid;
     for (i = 0; i < w->ngame; i++)
         if (!in_world(w, game_pid(w->game + SM_GAME_REC * i))) return w->game + SM_GAME_REC * i;
     for (i = 0; i < w->ngame; i++) {
-        e = w->game + SM_GAME_REC * i;
-        x = find_pid(w, game_pid(e));
-        if (w->pl[x].club == SM_FA) {
-            w->pl[x].club = SM_RETIRED;
-            w->pl[x].flags &= (uint8_t)~SM_F_LISTED;
-            w->lst_np = 0;                       /* (a record left the lists' world: the next step rebuilds them) */
-            return e;
-        }
+        pid = game_pid(w->game + SM_GAME_REC * i);
+        x = find_pid(w, pid);
+        if (w->pl[x].club == SM_FA && (b == 0xFFFFFFFFu || w->pl[x].fa_since < w->pl[bx].fa_since
+                                       || (w->pl[x].fa_since == w->pl[bx].fa_since && pid < w->pl[bx].pid)))
+            b = i, bx = x;
     }
-    return 0;
+    if (b == 0xFFFFFFFFu) return 0;
+    w->pl[bx].club = SM_RETIRED;
+    w->pl[bx].flags &= (uint8_t)~SM_F_LISTED;
+    w->lst_np = 0;                               /* (a record left the lists' world: the next step rebuilds them) */
+    *ret = 1;
+    return w->game + SM_GAME_REC * b;
 }
 #endif
 
@@ -1258,6 +1259,7 @@ int sm_note_game(SmWorld *w, uint32_t club, const uint8_t *rec, uint16_t born, u
     SmPlayer *p;
     uint8_t *e = 0;
     uint32_t i;
+    int ret = 0;
     if (!w || club >= w->nc || is_human(w, club) || !rec || !rec[3] || role >= SM_ROLES || q > SM_Q_MAX16) return SM_E_ARG;
     if (w->open == 2 || w->open == 3) return SM_E_OPEN;
     if (w->np >= w->cap || (w->open == 1 && w->nnew >= 0xFFFFu)) return SM_E_FULL;
@@ -1265,7 +1267,7 @@ int sm_note_game(SmWorld *w, uint32_t club, const uint8_t *rec, uint16_t born, u
     if (w->game) {                               /* (the store: a free entry, else a DEAD one evicted - MC 20/11 Q2) */
         if (w->ngame < w->game_cap) e = w->game + SM_GAME_REC * w->ngame;
 #ifndef SM_RED_NOEVICT                           /* (the Mod's host red twin: no eviction, the full store refuses) */
-        else e = game_evict(w);
+        else e = game_evict(w, &ret);
 #endif
     }
     if (!e) return SM_E_FULL;                    /* (MC 20/11: the store full - refused, nothing made; never a plain
@@ -1287,7 +1289,7 @@ int sm_note_game(SmWorld *w, uint32_t club, const uint8_t *rec, uint16_t born, u
     e[0] = (uint8_t)p->pid, e[1] = (uint8_t)(p->pid >> 8), e[2] = (uint8_t)(p->pid >> 16), e[3] = (uint8_t)(p->pid >> 24);
     for (i = 0; i < 38; i++) e[4 + i] = rec[i];
     if (pid) *pid = p->pid;
-    return SM_OK;
+    return ret ? SM_MORE : SM_OK;              /* (SM_MORE: noted, a released player retired for the room) */
 }
 
 int sm_note_gone(SmWorld *w, uint32_t pid, int32_t from_seen)
