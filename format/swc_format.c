@@ -104,6 +104,7 @@ const char *swc_layout(uint32_t tag)
     case SWC_S_NDED: return "2222";
     case SWC_S_ORNK: return "21122";
     case SWC_S_NPOT: return "211112";
+    case SWC_S_NGDR: return "2111122";
     default:         return 0;
     }
 }
@@ -210,6 +211,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
     SEC(SWC_S_NDED, SwcNded, nded, nnded, 0)
     SEC(SWC_S_ORNK, SwcOutRank, ornk, nornk, 0)
     SEC(SWC_S_NPOT, SwcPot, npot, nnpot, 0)
+    SEC(SWC_S_NGDR, SwcGdr, ngdr, nngdr, 0)
 #undef SEC
     if (!s->nstrs || s->strs[s->nstrs - 1]) return SWC_E_TRUNC;       /* the string table ends with a NUL */
     for (i = 0; i < s->ncomps; i++) {                                  /* cross-references in range */
@@ -244,7 +246,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             (uint32_t)n->host_first + n->nhost > s->nnatn || (uint32_t)n->guest_first + n->nguest > s->nnatn)
             return SWC_E_TRUNC;
     }
-    if ((s->nkoen || s->nkodr || s->nnrnk || s->nnded || s->nornk || s->nnpot) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
+    if ((s->nkoen || s->nkodr || s->nnrnk || s->nnded || s->nornk || s->nnpot || s->nngdr) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
     {
         uint32_t nrk = 0, nstg = s->nstages;
         for (i = 0; i < s->nnrnk; i++) if (s->nrnk[i].kind == SWC_NRNK_HEAD) nrk++;
@@ -333,6 +335,17 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                 if (i + 1 >= s->nnpot || s->npot[i + 1].stage != q->stage || !(s->npot[i + 1].flags & SWC_POT_TIER)) return SWC_E_RANGE;
             } else if ((q->flags & SWC_POT_FIFA) ? q->ref != 0 : q->ref >= nrk) return SWC_E_RANGE;
             if ((q->flags & SWC_POT_TIER) && (!same || !q->size)) return SWC_E_RANGE;
+        }
+        for (i = 0; i < s->nngdr; i++) {                               /* group draw rules (bounds; the rules' sense is swcc's) */
+            const SwcGdr *q = &s->ngdr[i];
+            if (q->stage >= s->nstages || (i && q->stage < s->ngdr[i - 1].stage) || s->stages[q->stage].type != SWC_ST_GROUPS) return SWC_E_RANGE;
+            if (q->kind == SWC_GDR_CAP) {
+                if (!q->x || q->y || q->lo > q->hi || q->hi >= s->stages[q->stage].groups) return SWC_E_RANGE;
+            } else if (q->kind == SWC_GDR_PAIR) {
+                if (q->x == q->y || q->lo || q->hi) return SWC_E_RANGE;
+            } else if (q->kind == SWC_GDR_TAG) {
+                if (q->a < 3 || q->a > 7 || q->y || q->lo || q->hi) return SWC_E_RANGE;
+            } else return SWC_E_RANGE;
         }
     }
     return SWC_OK;

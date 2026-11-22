@@ -4,7 +4,8 @@ import json, copy, glob, os
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 for f in glob.glob("tests/specs/nt-bad/nt_ko_*.json") + glob.glob("tests/specs/nt-bad/nt_ent_*.json") + glob.glob("tests/specs/nt-bad/nt_rank_*.json") \
          + glob.glob("tests/specs/nt-bad/nt_pot_*.json") + glob.glob("tests/specs/nt-bad/nt_band_*.json") + glob.glob("tests/specs/nt-bad/nt_ded_*.json") \
-         + glob.glob("tests/specs/nt-bad/nt_orank_*.json") + glob.glob("tests/specs/nt-bad/nt_npot_*.json"): os.remove(f)
+         + glob.glob("tests/specs/nt-bad/nt_orank_*.json") + glob.glob("tests/specs/nt-bad/nt_npot_*.json") \
+         + glob.glob("tests/specs/nt-bad/nt_gdr_*.json"): os.remove(f)
 b = json.load(open("tests/specs/nt-ok/nt-groups.json"))
 REF = {"doc": "Test regulations", "article": "Art. 1", "url": "https://example.org/reg.pdf"}
 names = lambda n: {l: [n, n] for l in ["it", "en", "fr", "de"]}
@@ -37,7 +38,15 @@ B["outcomes"] += [{"stage": "league", "positions": "2", "tag": "qualified", "ran
 EQ = {"id": "nt.eq", "kind": "tournament", "country": "UEFA", "names": names("EQ"), "participants": {"count": 8, "nations": ["ALB", "ARM", "AUT", "BEL", "CRO", "DEN", "ESP", "FRA"]},
       "stages": [{"id": "groups", "type": "groups", "groups": 2, "legs": 2, "tiebreakers": ["points", "goal_difference", "goals_for"],
                   "calendar": {"fifa_windows": ["w2026-09", "w2026-11"], "days_per_md": 3},
-                  "pots": {"from": "rank:t", "rows": [{"pot": 0, "pre": "nt.ko:qf"}, {"pot": 0, "size": 4, "tier": True}, {"pot": 1, "size": 0}]}}],   # NPOT (23/11)
+                  "pots": {"from": "rank:t", "rows": [{"pot": 0, "pre": "nt.ko:qf"}, {"pot": 0, "size": 4, "tier": True}, {"pot": 1, "size": 0}]},   # NPOT (23/11)
+                  "group_draw": [                                    # NGDR (23/11): range, cap, clash, travel, define_tag
+                      {"groups": "A", "tag": "qf_winner", "ref": REF},
+                      {"cap": 1, "tags": ["qf_loser", "unl_po"], "groups": "B", "ref": REF},
+                      {"clash": ["ARM", "AUT"], "ref": REF},
+                      {"travel": ["ALB", "ESP"], "max": 1, "ref": REF},
+                      {"travel": ["BEL", "FRA"], "max": 1, "ref": REF},
+                      {"define_tag": "winter", "nations": ["DEN", "CRO"], "ref": REF},
+                      {"cap": 1, "tag": "winter", "ref": REF}]}],
       "outcomes": [{"stage": "groups", "positions": "1", "tag": "qualified"}], "modes": ["career", "season", "preset", "friendly"]}
 A["deductions"] = [{"nation": "ALB", "points": 3, "ref": {"doc": "Disciplinary decision", "article": "CEDB decision", "url": "https://example.org/d.pdf"}}]
 ok = copy.deepcopy(b); ok["id"] = "test.ntko"; ok["competitions"] = [A, B, ko, po, EQ]
@@ -138,3 +147,32 @@ twin("nt_npot_fifa_snapshot", "no snapshot", lambda t: NP(t).update({"from": "fi
 twin("nt_npot_tier_first", "not the first row", lambda t: NR(t).__setitem__(0, {"pot": 0, "size": 4, "tier": True}))
 twin("nt_npot_pre_and_tier", "'pre' or 'tier', not both", lambda t: NR(t)[0].update({"size": 4, "tier": True}))
 twin("nt_orank_no_ranking", "missing 'ranking'", lambda t: OR(t)[2]["rank"].pop("ranking"))
+GD = lambda t: t["competitions"][4]["stages"][0]["group_draw"]
+twin("nt_gdr_no_ref", "a 'ref' {doc, article, url} is required", lambda t: GD(t)[0].pop("ref"))
+twin("nt_gdr_span", "the stage has 2 groups", lambda t: GD(t)[0].__setitem__("groups", "A-C"))
+twin("nt_gdr_span_inverted", "the stage has 2 groups", lambda t: GD(t)[0].__setitem__("groups", "B-A"))
+twin("nt_gdr_span_syntax", "a letter or a span", lambda t: GD(t)[0].__setitem__("groups", "a"))
+twin("nt_gdr_range_all", "says nothing", lambda t: GD(t)[0].__setitem__("groups", "A-B"))
+twin("nt_gdr_unknown_tag", 'unknown tag "summer"', lambda t: GD(t)[6].__setitem__("tag", "summer"))
+twin("nt_gdr_pot_range", "pot", lambda t: GD(t)[1].update({"pot": 2}))
+twin("nt_gdr_no_class", "pot, tag or tags", lambda t: GD(t)[1].pop("tags"))
+twin("nt_gdr_cap_zero", "cap", lambda t: GD(t)[1].__setitem__("cap", 0))
+twin("nt_gdr_clash_self", "a pair of one nation", lambda t: GD(t)[2].__setitem__("clash", ["ARM", "ARM"]))
+twin("nt_gdr_clash_unknown", "ZZZ is not in the NT registry", lambda t: GD(t)[2].__setitem__("clash", ["ZZZ", "ARM"]))
+twin("nt_gdr_clash_max", "a clash has no max", lambda t: GD(t)[2].__setitem__("max", 1))
+twin("nt_gdr_travel_no_max", "'max' pairs per group", lambda t: GD(t)[3].pop("max"))
+twin("nt_gdr_travel_two_max", "share one max", lambda t: GD(t)[4].__setitem__("max", 2))
+twin("nt_gdr_two_kinds", "a rule is one of", lambda t: GD(t)[2].__setitem__("travel", ["ALB", "BEL"]))
+twin("nt_gdr_tag_twice", 'tag "winter" defined twice', lambda t: GD(t).append({"define_tag": "winter", "nations": ["ALB"], "ref": REF}))
+twin("nt_gdr_tag_builtin", 'tag "unl_po" defined twice', lambda t: GD(t)[5].__setitem__("define_tag", "unl_po"))
+twin("nt_gdr_tag_no_nations", "lists its nations", lambda t: GD(t)[5].pop("nations"))
+twin("nt_gdr_six_tags", "at most 5 tags", lambda t: GD(t).extend({"define_tag": "t%d" % i, "nations": ["ALB"], "ref": REF} for i in range(5)))
+twin("nt_gdr_no_pots", "needs the stage's pots", lambda t: t["competitions"][4]["stages"][0].pop("pots"))
+twin("nt_gdr_not_groups", "goes on a groups stage", lambda t: KO(t).__setitem__("group_draw", [{"clash": ["ALB", "ARM"], "ref": REF}]))
+twin("nt_gdr_unknown_member", "unknown member 'side'", lambda t: GD(t)[2].__setitem__("side", "loser"))
+twin("nt_gdr_empty", "at least one rule", lambda t: t["competitions"][4]["stages"][0].__setitem__("group_draw", []))
+twin("nt_gdr_pair_twice", "is listed twice", lambda t: GD(t).append({"clash": ["AUT", "ARM"], "ref": REF}))
+NAT16 = ["ALB", "ARM", "AUT", "BEL", "CRO", "DEN", "ESP", "FRA", "GER", "ITA", "NED", "POR"]
+twin("nt_gdr_33_pairs", "at most 32 clash + travel pairs", lambda t: GD(t).extend(
+    {"travel": [a, b], "max": 1, "ref": REF} for a, b in [(a, b) for i, a in enumerate(NAT16) for b in NAT16[i + 1:]
+                                                          if {a, b} not in ({"ALB", "ESP"}, {"BEL", "FRA"}, {"ARM", "AUT"})][:30]))

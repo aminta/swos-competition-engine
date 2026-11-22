@@ -529,7 +529,87 @@
         "size": 0
        }
       ]
-     }
+     },
+     "group_draw": [
+      {
+       "groups": "A",
+       "tag": "qf_winner",
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "cap": 1,
+       "tags": [
+        "qf_loser",
+        "unl_po"
+       ],
+       "groups": "B",
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "clash": [
+        "ARM",
+        "AUT"
+       ],
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "travel": [
+        "ALB",
+        "ESP"
+       ],
+       "max": 1,
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "travel": [
+        "BEL",
+        "FRA"
+       ],
+       "max": 1,
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "define_tag": "winter",
+       "nations": [
+        "DEN",
+        "CRO"
+       ],
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "cap": 1,
+       "tag": "winter",
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      }
+     ]
     }
    ],
    "outcomes": [

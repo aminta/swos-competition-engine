@@ -133,6 +133,29 @@ static void ko(const char *path)
     TWINP(1, 2, 0x0204, SWC_E_RANGE);                               /* TIER pot 2, then the rest's pot 1: pots go down */
     TWINP(2, 4, 0x0400, SWC_OK);                                    /* (sanity: FIFA with ref 0 = the game's FIFA ranking) */
 #undef TWINP
+    /* NGDR (append-only 23/11): 10-byte rows {stage, kind, a, lo, hi, x, y}; nt.eq's group_draw = CAP 0 (range A for qf_winner -> never B),
+       CAP 1 on B, PAIR clash, 2 PAIR travel, 2 TAG (winter), CAP winter */
+    CHECK(s.nngdr == 8 && s.ngdr[0].kind == SWC_GDR_CAP && !s.ngdr[0].a && s.ngdr[0].lo == 1 && s.ngdr[0].hi == 1 && s.ngdr[0].x == 1);
+    CHECK(s.ngdr[1].a == 1 && s.ngdr[1].x == 6 && s.ngdr[2].kind == SWC_GDR_PAIR && !s.ngdr[2].a && s.ngdr[3].a == 1 && s.ngdr[4].a == 1);
+    CHECK(s.ngdr[5].kind == SWC_GDR_TAG && s.ngdr[5].a == 3 && s.ngdr[7].kind == SWC_GDR_CAP && s.ngdr[7].x == 8 && s.ngdr[7].hi == 1);
+    CHECK(s.ngdr[0].stage == s.npot[0].stage && s.ngdr[7].stage == s.npot[0].stage);
+#define TWING(ROW, OFFSET, VAL, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NGDR, &off, &len, &at)); \
+        SWC_BE_WRITE_U16(kotmp + off + (ROW) * 10 + (OFFSET), VAL); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
+    TWING(0, 0, 0x7FFF, SWC_E_RANGE);                               /* stage */
+    TWING(7, 0, 0, SWC_E_RANGE);                                    /* stage 0 = nt.l.a's: rows not ascending */
+    TWING(0, 2, 0x0400, SWC_E_RANGE);                               /* kind 4 */
+    TWING(0, 2, 0x0000, SWC_E_RANGE);                               /* kind 0 */
+    TWING(0, 4, 0x0102, SWC_E_RANGE);                               /* CAP hi 2 >= the stage's 2 groups */
+    TWING(0, 4, 0x0100, SWC_E_RANGE);                               /* CAP lo 1 > hi 0 */
+    TWING(0, 6, 0x0000, SWC_E_RANGE);                               /* CAP x 0 (no class) */
+    TWING(0, 8, 0x0001, SWC_E_RANGE);                               /* CAP y != 0 */
+    TWING(2, 8, s.ngdr[2].x, SWC_E_RANGE);                          /* PAIR x == y */
+    TWING(2, 4, 0x0001, SWC_E_RANGE);                               /* PAIR hi != 0 */
+    TWING(5, 2, 0x0302, SWC_E_RANGE);                               /* TAG bit 2 (the engine's) */
+    TWING(5, 2, 0x0308, SWC_E_RANGE);                               /* TAG bit 8 */
+    TWING(5, 8, 0x0001, SWC_E_RANGE);                               /* TAG y != 0 */
+    TWING(0, 4, 0x0000, SWC_OK);                                    /* (sanity: CAP over group A only) */
+#undef TWING
 }
 
 static void sample(const char *path);

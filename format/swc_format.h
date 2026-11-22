@@ -123,6 +123,7 @@ typedef struct { uint32_t tag, off, len; } SwcSection;       /* directory entry,
 #define SWC_S_NDED  SWC_TAG('N','D','E','D')   /* SwcNded: points deductions of a nations competition, each cited (engine_min 3; append-only 22/11) */
 #define SWC_S_ORNK  SWC_TAG('O','R','N','K')   /* SwcOutRank: rank range of a GROUPS outcome row (the best-N at a position; engine_min 3; append-only 23/11) */
 #define SWC_S_NPOT  SWC_TAG('N','P','O','T')   /* SwcPot: draw pots of a nations groups / league_phase stage from a ranking (engine_min 3; append-only 23/11) */
+#define SWC_S_NGDR  SWC_TAG('N','G','D','R')   /* SwcGdr: group-allocation draw rules of a nations groups stage, each cited (engine_min 3; append-only 23/11) */
 
 #define SWC_LANGS   4                          /* it, en, fr, de: the order of SwcName.str */
 
@@ -230,6 +231,19 @@ typedef struct { uint16_t outc; uint8_t rank_lo, rank_hi; uint16_t ranking, pad;
 #define SWC_POT_TIER   2
 #define SWC_POT_FIFA   4
 typedef struct { uint16_t stage; uint8_t pot, size, flags, pad; uint16_t ref; } SwcPot;
+/* NGDR (append-only, 23/11): the rules of a nations groups draw (from its NPOT pots into the groups), all holding at once; the
+   placement (pots in order, each ball into the first available group A.. with a look-ahead so the draw never deadlocks) is the
+   engine's (5.0 E2 swgd). Sources: EURO 2024 qualifying draw procedure (UEFA 20/09/2022), Draw Procedures for the UEFA Preliminary
+   Draw for the FIFA World Cup 26 (FIFA 28/11/2024); each swcc rule carries its cite (build log, not here). A slot's class = bit
+   (8 + pot) | tag bits: 0 UNL QF winner placeholder, 1 QF loser placeholder, 2 UNL PO participant (the engine's), 3..7 TAG rows.
+     CAP   at most a slots with class & x in each group lo..hi; a = 0 = never there (swcc's group "range" = CAP 0 on its complement);
+     PAIR  NT registry slots x, y: a = 0 never in one group (clash); a > 0 a travel pair, at most a such pairs per group (one a per stage);
+     TAG   slot x gets tag bit a (3..7) (the winter venues).
+   Rows of one stage together, stage ascending. lo..hi < the stage's groups (CAP); y = 0 and lo = hi = 0 where unused. */
+#define SWC_GDR_CAP   1
+#define SWC_GDR_PAIR  2
+#define SWC_GDR_TAG   3
+typedef struct { uint16_t stage; uint8_t kind, a, lo, hi; uint16_t x, y; } SwcGdr;
 #define SWC_SF_H2H_RECURSIVE 2                 /* SwcStage.flags: the stage's h2h is "recursive" (swcc key "h2h"; existing bit, named 22/11) */
 
 /* Tie-breaker criteria (TIEB) and deciders (DECI): dense codes shared with swcc. 0 ends a list. */
@@ -269,6 +283,7 @@ typedef struct {
     const SwcNded *nded;    uint32_t nnded;
     const SwcOutRank *ornk; uint32_t nornk;
     const SwcPot *npot;     uint32_t nnpot;
+    const SwcGdr *ngdr;     uint32_t nngdr;
 } SwcSpec;
 
 /* Checks the header, the directory, the hash and every section's bounds and record size, and decodes the records

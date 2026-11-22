@@ -69,7 +69,7 @@ typedef struct {
     void *stinfo;               /* StageInfo[], all stages in order */
     int nstinfo;
     /* output */
-    Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot;
+    Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot, ngdr;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
     int nslots, nt_used, ko_used;
     const char *pending_stage;   /* the first schedule:"pending" stage (a real build refuses it) */
@@ -1120,11 +1120,130 @@ static void nt_rankings(C *c)
 }
 
 
+/* "A-D" / "C" -> groups lo..hi (0-based), 0 on success */
+static int group_span(C *c, JNode *g, const char *path, int ngroups, int *lo, int *hi)
+{
+    const char *t = g->str;
+    if (g->type != J_STR || !(t[0] >= 'A' && t[0] <= 'Z') || (t[1] && (t[1] != '-' || !(t[2] >= 'A' && t[2] <= 'Z') || t[3]))) {
+        ERR(g, path, "groups is a letter or a span \"A-D\""); return -1;
+    }
+    *lo = t[0] - 'A'; *hi = t[1] ? t[2] - 'A' : *lo;
+    if (*lo > *hi || *hi >= ngroups) { ERR(g, path, "groups %s: the stage has %d groups (A-%c)", t, ngroups, 'A' + ngroups - 1); return -1; }
+    return 0;
+}
+
+/* NGDR (append-only 23/11): the group-allocation draw rules, each cited (EURO 2024 qualifying draw procedure, FIFA WC26 UEFA preliminary
+   draw procedures). Rule objects: {groups, pot|tag|tags} a range (-> CAP 0 rows on the complement); {cap, pot|tag|tags, groups?} at most cap
+   per group; {clash: [a, b]}; {travel: [a, b], max} (one max per stage); {define_tag, nations} a tag of the spec (bits 3..7). Built-in
+   tags: qf_winner, qf_loser (the UNL QF placeholders), unl_po (the UNL PO participants). Every rule has a 'ref'. */
+static void group_draw(C *c, JNode *v, const char *path, int ngroups, int maxpot)
+{
+    static const char *const BUILTIN[] = { "qf_winner", "qf_loser", "unl_po" };
+    const char *tagn[8] = { 0 };
+    JNode *r;
+    int i = 0, k, me = (int)(c->stag.n / sizeof(SwcStage)), tmax = -1, ntag = 3, npair = 0;
+    uint16_t px[32], py[32];
+    char p3[380];
+    for (k = 0; k < 3; k++) tagn[k] = BUILTIN[k];
+    if (!v->n) ERR(v, path, "group_draw: at least one rule (or leave the member out)");
+    for (r = v->child; r; r = r->next, i++) {                          /* the spec's tags first: a rule may name one defined later */
+        JNode *d = r->type == J_OBJ ? json_get(r, "define_tag") : NULL;
+        if (!d) continue;
+        snprintf(p3, sizeof p3, "%s[%d]", path, i);
+        if (d->type != J_STR || !*d->str) { ERR(d, p3, "define_tag is a name"); continue; }
+        for (k = 0; k < ntag; k++) if (!strcmp(tagn[k], d->str)) break;
+        if (k < ntag) { ERR(d, p3, "tag \"%s\" defined twice (or a built-in tag)", d->str); continue; }
+        if (ntag == 8) { ERR(d, p3, "at most 5 tags of the spec (bits 3..7)"); continue; }
+        tagn[ntag++] = d->str;
+    }
+    for (r = v->child, i = 0; r; r = r->next, i++) {
+        JNode *gs, *cap, *cl, *tr, *dt, *pt, *tg, *tgs, *mx, *nat, *q;
+        SwcGdr g;
+        int lo = 0, hi = ngroups - 1, bad = 0, nk;
+        unsigned mask = 0;
+        snprintf(p3, sizeof p3, "%s[%d]", path, i);
+        if (r->type != J_OBJ) { ERR(r, p3, "a group_draw rule is an object"); continue; }
+        ref_check(c, json_get(r, "ref"), p3, "group_draw rule");
+        gs = opt(c, r, "groups", J_STR, p3); cap = opt(c, r, "cap", J_NUM, p3); cl = opt(c, r, "clash", J_ARR, p3);
+        tr = opt(c, r, "travel", J_ARR, p3); dt = json_get(r, "define_tag"); pt = opt(c, r, "pot", J_NUM, p3);
+        tg = opt(c, r, "tag", J_STR, p3); tgs = opt(c, r, "tags", J_ARR, p3); mx = opt(c, r, "max", J_NUM, p3);
+        nat = opt(c, r, "nations", J_ARR, p3);
+        nk = (cap != NULL) + (cl != NULL) + (tr != NULL) + (dt != NULL) + (gs && !cap);
+        if (nk != 1) { ERR(r, p3, "a rule is one of: a range {groups, pot|tag}, cap, clash, travel, define_tag"); unknown_keys(c, r, p3); continue; }
+        memset(&g, 0, sizeof g);
+        g.stage = (uint16_t)me;
+        if (gs && group_span(c, gs, p3, ngroups, &lo, &hi)) bad = 1;
+        if (cap || gs) {                                                /* the class: pots and tags */
+            long pv;
+            if (pt) { if (int_in(c, pt, "pot", p3, 0, maxpot, &pv)) mask |= 0x100u << pv; else bad = 1; }
+            if (tg || tgs) {
+                JNode *one = tg, *it = tgs ? tgs->child : NULL;
+                do {
+                    JNode *t = one ? one : it;
+                    if (!t) break;
+                    if (t->type != J_STR) { ERR(t, p3, "a tag is a name"); bad = 1; }
+                    else { for (k = 0; k < ntag && strcmp(tagn[k], t->str); k++) {} if (k == ntag) { ERR(t, p3, "unknown tag \"%s\" (built-in qf_winner, qf_loser, unl_po, or a define_tag)", t->str); bad = 1; } else mask |= 1u << k; }
+                    if (one) one = NULL; else it = it->next;
+                } while (one || it);
+            }
+            if (!mask && !bad) { ERR(r, p3, "the rule names its teams: pot, tag or tags"); bad = 1; }
+            g.kind = SWC_GDR_CAP; g.x = (uint16_t)mask;
+            if (cap) {
+                long a;
+                if (!int_in(c, cap, "cap", p3, 1, 15, &a)) bad = 1;
+                g.a = (uint8_t)a; g.lo = (uint8_t)lo; g.hi = (uint8_t)hi;
+                if (!bad) bput(&c->ngdr, &g, sizeof g);
+            } else if (!bad) {                                          /* range: never outside lo..hi */
+                if (lo > 0) { g.lo = 0; g.hi = (uint8_t)(lo - 1); bput(&c->ngdr, &g, sizeof g); }
+                if (hi < ngroups - 1) { g.lo = (uint8_t)(hi + 1); g.hi = (uint8_t)(ngroups - 1); bput(&c->ngdr, &g, sizeof g); }
+                if (!lo && hi == ngroups - 1) ERR(gs, p3, "a range over every group says nothing");
+            }
+        } else if (cl || tr) {
+            JNode *pr = cl ? cl : tr;
+            int x, y;
+            if (pr->n != 2 || pr->child->type != J_STR || pr->child->next->type != J_STR) { ERR(pr, p3, "%s is a pair of FIFA codes", cl ? "clash" : "travel"); unknown_keys(c, r, p3); continue; }
+            x = nt_slot(c, pr->child->str); y = nt_slot(c, pr->child->next->str);
+            if (x < 0 || y < 0) { ERR(pr, p3, "%s is not in the NT registry", x < 0 ? pr->child->str : pr->child->next->str); bad = 1; }
+            else if (x == y) { ERR(pr, p3, "a pair of one nation"); bad = 1; }
+            else {                                                      /* the engine keeps a stage's pairs in one 32-bit mask */
+                for (k = 0; k < npair && !((px[k] == x && py[k] == y) || (px[k] == y && py[k] == x)); k++) {}
+                if (k < npair) { ERR(pr, p3, "the pair %s / %s is listed twice", pr->child->str, pr->child->next->str); bad = 1; }
+                else if (npair == 32) { ERR(pr, p3, "at most 32 clash + travel pairs in one stage's draw"); bad = 1; }
+                else { px[npair] = (uint16_t)x; py[npair++] = (uint16_t)y; }
+            }
+            g.kind = SWC_GDR_PAIR; g.x = (uint16_t)x; g.y = (uint16_t)y;
+            if (tr) {
+                long a;
+                if (!mx) { ERR(r, p3, "travel: 'max' pairs per group"); bad = 1; }
+                else if (!int_in(c, mx, "max", p3, 1, 15, &a)) bad = 1;
+                else if (tmax >= 0 && a != tmax) { ERR(mx, p3, "travel max %ld: the stage's travel pairs share one max (%d)", a, tmax); bad = 1; }
+                else { tmax = (int)a; g.a = (uint8_t)a; }
+            } else if (mx) { ERR(mx, p3, "a clash has no max (never together)"); bad = 1; }
+            if (!bad) bput(&c->ngdr, &g, sizeof g);
+        } else {                                                        /* define_tag */
+            for (k = 3; k < ntag && (dt->type != J_STR || strcmp(tagn[k], dt->str)); k++) {}
+            if (!nat || !nat->n) { ERR(r, p3, "define_tag lists its nations"); bad = 1; }
+            for (q = nat ? nat->child : NULL; q; q = q->next) {
+                int x = q->type == J_STR ? nt_slot(c, q->str) : -1;
+                if (x < 0) { ERR(q, p3, "%s is not in the NT registry", q->type == J_STR ? q->str : "?"); bad = 1; continue; }
+                g.kind = SWC_GDR_TAG; g.a = (uint8_t)k; g.x = (uint16_t)x;
+                if (!bad && k < ntag) bput(&c->ngdr, &g, sizeof g);
+            }
+            (void)json_get(r, "define_tag");
+        }
+        unknown_keys(c, r, p3);
+    }
+    c->ko_used = 1;
+}
+
 /* the optional NT members of a stage: calendar {fifa_windows, days_per_md}, pots {from, snapshot}, h2h, tiebreakers_ref */
+static void group_draw(C *c, JNode *v, const char *sp, int ngroups, int maxpot);
+
 static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcStage *s, JNode *cp)
 {
     JNode *v, *m;
     char p2[340];
+    int maxpot = -1;
     if ((v = opt(c, st, "calendar", J_OBJ, sp))) {
         JNode *fw, *dm;
         pathf(p2, sizeof p2, "%s.calendar", sp);
@@ -1259,11 +1378,18 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
                 unknown_keys(c, q, p3);
             }
             if (prev_pre) { ERR(rows, p2, "a 'pre' row is followed by a 'tier' row (the tier fixes the count)"); bad = 1; }
+            if (!bad) maxpot = last;
             if (!bad && s->teams && (rest ? fixed >= s->teams : fixed != s->teams))
                 ERR(rows, p2, "pots.rows hold %d fixed places%s, the stage has %d teams", fixed, rest ? " before the rest" : "", s->teams);
             if (!bad) c->ko_used = 1;
         }
         unknown_keys(c, v, p2);
+    }
+    if ((v = opt(c, st, "group_draw", J_ARR, sp))) {
+        pathf(p2, sizeof p2, "%s.group_draw", sp);
+        if (!is_nt || type != SWC_ST_GROUPS) ERR(v, p2, "group_draw goes on a groups stage of a nations competition");
+        else if (maxpot < 0) ERR(v, p2, "group_draw needs the stage's pots with rows (the draw starts from the pots)");
+        else group_draw(c, v, p2, s->groups, maxpot);
     }
     if ((v = opt(c, st, "h2h", J_STR, sp))) {
         if (type != SWC_ST_ROUND_ROBIN && type != SWC_ST_GROUPS) ERR(v, sp, "h2h goes on a round_robin or groups stage");
@@ -1920,7 +2046,7 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
         { SWC_S_STAG, &c->stag }, { SWC_S_ENTR, &c->entr }, { SWC_S_TIEB, &c->tieb }, { SWC_S_DECI, &c->deci },
         { SWC_S_ROUN, &c->roun }, { SWC_S_OUTC, &c->outc }, { SWC_S_REG, &c->reg }, { SWC_S_META, &c->meta },
         { SWC_S_FIXT, &c->fixt }, { SWC_S_GRPS, &c->grps }, { SWC_S_SRCE, &c->srce }, { SWC_S_NATN, &c->natn },
-        { SWC_S_NTCP, &c->ntcp }, { SWC_S_KOEN, &c->koen }, { SWC_S_KODR, &c->kodr }, { SWC_S_NRNK, &c->nrnk }, { SWC_S_NDED, &c->nded }, { SWC_S_ORNK, &c->ornk }, { SWC_S_NPOT, &c->npot } };
+        { SWC_S_NTCP, &c->ntcp }, { SWC_S_KOEN, &c->koen }, { SWC_S_KODR, &c->kodr }, { SWC_S_NRNK, &c->nrnk }, { SWC_S_NDED, &c->nded }, { SWC_S_ORNK, &c->ornk }, { SWC_S_NPOT, &c->npot }, { SWC_S_NGDR, &c->ngdr } };
     int ns = (int)(sizeof sec / sizeof sec[0]), i;
     while (ns > 13 && !sec[ns - 1].b->n) ns--;           /* sections added after the first release: only when used */
     Buf out = { 0 };
@@ -2097,7 +2223,7 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
     json_free(proot);
     free(c->clubs); free(c->comps); free(st);
     free(c->strs.p); free(c->names.p); free(c->club.p); free(c->comp.p); free(c->stag.p); free(c->entr.p);
-    free(c->tieb.p); free(c->deci.p); free(c->roun.p); free(c->outc.p); free(c->reg.p); free(c->meta.p); free(c->fixt.p); free(c->grps.p); free(c->srce.p); free(c->natn.p); free(c->ntcp.p); free(c->koen.p); free(c->kodr.p); free(c->nrnk.p); free(c->nded.p); free(c->ornk.p); free(c->npot.p);
+    free(c->tieb.p); free(c->deci.p); free(c->roun.p); free(c->outc.p); free(c->reg.p); free(c->meta.p); free(c->fixt.p); free(c->grps.p); free(c->srce.p); free(c->natn.p); free(c->ntcp.p); free(c->koen.p); free(c->kodr.p); free(c->nrnk.p); free(c->nded.p); free(c->ornk.p); free(c->npot.p); free(c->ngdr.p);
     return c->errors;
 }
 
