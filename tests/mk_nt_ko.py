@@ -116,4 +116,6 @@ twin("nt_orank_overlap", "overlaps rank 1-1", lambda t: OR(t)[2]["rank"].__setit
 twin("nt_orank_unknown_ranking", 'ranking "zz" is not in the world', lambda t: OR(t)[2]["rank"].__setitem__("ranking", "zz"))
 twin("nt_orank_too_many", "the stage has 2 groups", lambda t: OR(t)[2]["rank"].__setitem__("to", 3))
 twin("nt_orank_not_groups", "is not a groups stage", lambda t: t["competitions"][2]["outcomes"][0].__setitem__("rank", {"from": 1, "to": 1, "ranking": "t"}))
+twin("nt_orank_plain_mix", "a plain row and a ranked row tag a team twice", lambda t: OR(t).append({"stage": "league", "positions": "1-2", "tag": "qualified"}))
+twin("nt_orank_plain_mix_before", "with a ranked row a team is tagged twice", lambda t: OR(t).insert(1, {"stage": "league", "positions": "2", "tag": "qualified"}))
 twin("nt_orank_no_ranking", "missing 'ranking'", lambda t: OR(t)[2]["rank"].pop("ranking"))

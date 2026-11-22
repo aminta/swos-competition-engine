@@ -452,6 +452,25 @@ static int positions(const char *s, int *a, int *b)
 
 static int pos_res(int enc, int size) { return enc > 128 ? size - (enc - 128) + 1 : enc; }
 
+/* a plain outcome row covers group position pos for some group size gmin..gmax of its stage */
+static int plain_covers(const SwcOutcome *o, int pos, int gmin, int gmax)
+{
+    int sz, lo, hi;
+    for (sz = gmin; sz <= gmax; sz++) {
+        lo = pos_res(o->from, sz); hi = pos_res(o->to, sz);
+        if (lo > hi) { int t = lo; lo = hi; hi = t; }
+        if (pos >= lo && pos <= hi) return 1;
+    }
+    return 0;
+}
+
+static int outc_ranked(const C *c, int j)
+{
+    int i;
+    for (i = 0; i < (int)(c->ornk.n / sizeof(SwcOutRank)); i++) if (((const SwcOutRank *)c->ornk.p)[i].outc == j) return 1;
+    return 0;
+}
+
 /* ---- competitions ------------------------------------------------------------------------------------------------ */
 static const char *const KINDS[] = { NULL, "league", "cup", "league-cup", "supercup", "continental", "playoff", "tournament" };
 static const char *const STYPES[] = { NULL, "round_robin", "groups", "league_phase", "knockout", "playoff", "split",
@@ -1723,6 +1742,13 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 if (!int_in(c, rf, "rank.from", op, 1, 64, &lo) | !int_in(c, rt, "rank.to", op, 1, 64, &hi)) ok = 0;
                 else if (lo > hi) { ERR(rk, op, "rank: from %ld > to %ld", lo, hi); ok = 0; }
                 else if (ng && hi > ng) { ERR(rk, op, "rank: to %ld, the stage has %d groups (one team per group at a position)", hi, ng); ok = 0; }
+                if (ok)                                      /* a plain row at the same stage + position tags every team there: tagged twice */
+                    for (j = rec.first_outc; j < (int)(c->outc.n / sizeof(SwcOutcome)); j++) {
+                        const SwcOutcome *qo = (const SwcOutcome *)c->outc.p + j;
+                        if (qo->stage == rec.first_stage + sx && !outc_ranked(c, j) && plain_covers(qo, a, si->gmin, si->gmax)) {
+                            ERR(rk, op, "rank: outcomes[%d] is a plain row at position %d of this stage; with a ranked row a team is tagged twice", j - rec.first_outc, a); ok = 0; break;
+                        }
+                    }
                 if (ok)                                      /* two ranked rows of one stage + position never overlap */
                     for (j = 0; j < (int)(c->ornk.n / sizeof(SwcOutRank)); j++) {
                         const SwcOutRank *q = (const SwcOutRank *)c->ornk.p + j;
@@ -1736,6 +1762,16 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                     bput(&c->ornk, &q, sizeof q); c->ko_used = 1;
                 }
                 unknown_keys(c, rk, op);
+            } else if (sx >= 0 && a) {                       /* a plain row after a ranked row at a position it covers: tagged twice */
+                const StageInfo *si = &all_st[first_stage + sx];
+                int j;
+                for (j = 0; j < (int)(c->ornk.n / sizeof(SwcOutRank)); j++) {
+                    const SwcOutRank *q = (const SwcOutRank *)c->ornk.p + j;
+                    const SwcOutcome *qo = (const SwcOutcome *)c->outc.p + q->outc;
+                    if (qo->stage == rec.first_stage + sx && plain_covers(&r, qo->from, si->gmin, si->gmax)) {
+                        ERR(o, op, "positions %s cover position %d, ranked by outcomes[%d]: a plain row and a ranked row tag a team twice", pos ? pos->str : "?", qo->from, q->outc - rec.first_outc); break;
+                    }
+                }
             }
             unknown_keys(c, o, op);
             bput(&c->outc, &r, sizeof r);
