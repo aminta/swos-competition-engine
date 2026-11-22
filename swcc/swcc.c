@@ -1586,6 +1586,26 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                     rr.legs = (uint8_t)rl;
                     rr.home = (uint8_t)(h < 0 ? 0 : h);
                     rr.pairing = (uint8_t)(pr < 0 ? 0 : pr);
+                    {                                       /* third_place (nations, append-only): its own decider list -> KODR THIRD */
+                        JNode *tp = json_get(r, "third_place");
+                        if (tp) {
+                            char tpp[400];
+                            int tn = 0;
+                            uint16_t toff;
+                            pathf(tpp, sizeof tpp, "%s.third_place", rp);
+                            if (!comp_nations(c, ci, 0)) ERR(tp, tpp, "third_place belongs to a nations competition");
+                            else if (tp->type != J_OBJ) ERR(tp, tpp, "third_place is an object {decider, ref}");
+                            else if (ties != 1) ERR(tp, tpp, "third_place goes on a single-tie round (the final's), %ld ties here", ties);
+                            else {
+                                JNode *td = need(c, tp, "decider", J_ARR, tpp);
+                                toff = code_list(c, &c->deci, td, "decider", tpp, DECIS, NE(DECIS), &tn);
+                                if (td && !tn) ERR(td, tpp, "decider: at least one entry");
+                                ref_check(c, json_get(tp, "ref"), tpp, "third_place");
+                                unknown_keys(c, tp, tpp);
+                                put_kodr(c, (int)(c->roun.n / sizeof(SwcRound)), SWC_KODR_THIRD, 0, toff, 0, 0);
+                            }
+                        }
+                    }
                     unknown_keys(c, r, rp);
                     bput(&c->roun, &rr, sizeof rr);
                     s.nrounds++;

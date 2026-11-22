@@ -192,7 +192,9 @@ enum { SWC_KOEN_POS = 0, SWC_KOEN_RANK = 1, SWC_KOEN_BEST = 2, SWC_KOEN_FIXED = 
    RESULT: the winners (rank_lo 1) / losers (2) of stage `from`, ordered by ranking number `league`. `sel` = the selector's index in its stage (0..7);
    a selector's teams are ordered 1..count (the ranked pairing's slots). */
 typedef struct { uint16_t stage; uint8_t kind, pos_mask; uint16_t from, league; uint8_t rank_lo, rank_hi, count, sel; } SwcKoen;
-enum { SWC_KODR_DRAW = 0, SWC_KODR_POT = 1, SWC_KODR_PAIR = 2, SWC_KODR_RPAIR = 3 };   /* RPAIR: a ranked pair, a / b = sel | order << 8 of home / away */
+enum { SWC_KODR_DRAW = 0, SWC_KODR_POT = 1, SWC_KODR_PAIR = 2, SWC_KODR_RPAIR = 3, SWC_KODR_THIRD = 4 };   /* RPAIR: a ranked pair, a / b = sel | order << 8 of home / away */
+/* THIRD (append-only, MC 22/11): the round (a single-tie last round) also has a third-place match between the previous round's losers;
+   a = the DECI offset of ITS decider list (UNL 2026/27 Art. 18.03: penalties only, while the final has extra time + penalties), idx b c d 0 */
 #define SWC_KODR_F_DIFFGROUP 1                 /* DRAW.a bit0: constraint different_group */
 #define SWC_KODR_F_LEG1POT   2                 /* DRAW.a bit1: leg1_host names a pot (else "lower_league", b = 0xFFFF) */
 typedef struct { uint16_t round; uint8_t kind, idx; uint16_t a, b, c, d; } SwcKodr;

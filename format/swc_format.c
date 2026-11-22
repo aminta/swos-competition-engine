@@ -263,13 +263,16 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         }
         for (i = 0; i < s->nkodr; i++) {
             const SwcKodr *d = &s->kodr[i];
-            if (d->round >= s->nrounds || d->kind > SWC_KODR_RPAIR) return SWC_E_RANGE;
+            if (d->round >= s->nrounds || d->kind > SWC_KODR_THIRD) return SWC_E_RANGE;
             if (d->d) return SWC_E_RESERVED;
             if (d->kind == SWC_KODR_DRAW) {
                 if (d->a & ~(uint32_t)(SWC_KODR_F_DIFFGROUP | SWC_KODR_F_LEG1POT) || d->idx) return SWC_E_RESERVED;
                 if ((d->a & SWC_KODR_F_LEG1POT) ? d->b >= d->c : d->b != 0xFFFF) return SWC_E_RANGE;
             } else if (d->kind == SWC_KODR_POT) {
                 if (d->c || d->a >> 8 || d->b >> 8) return SWC_E_RESERVED;
+            } else if (d->kind == SWC_KODR_THIRD) {
+                if (d->idx || d->b || d->c) return SWC_E_RESERVED;
+                if (d->a >= s->ndeci || !s->deci[d->a] || s->rounds[d->round].ties != 1) return SWC_E_RANGE;
             } else if (d->kind == SWC_KODR_RPAIR) {
                 if (d->c || (d->a & 0xFF) > 7 || (d->b & 0xFF) > 7 || !(d->a >> 8) || !(d->b >> 8)) return SWC_E_RESERVED;
             } else if (d->c) return SWC_E_RESERVED;
