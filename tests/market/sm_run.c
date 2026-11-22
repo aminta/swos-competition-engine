@@ -1221,6 +1221,41 @@ static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, Swc
     return e;
 }
 
+/* SM_RUN_SEOPEN_TEST=1 (row 13, MC 22/11: the 403c20 bug's twin): a sliced season end (open 2) while an instance of
+   a group sits between two buyers (nwin 1). NAME.MKT saved there must read back (format 4: open 2 with an open
+   record) and save the same bytes; then the season end finishes (open = nwin ? 1 : 0 = 1) and the instance closes
+   (open 0). e: the SMT2's first native season end (its tables). */
+static void seopen_test(SmWorld *w, SwcArena *a, const Ev *e)
+{
+    static SmMoves mv;
+    uint8_t cs[SM_MKT_NCO / 8] = { 1 };          /* (the group: home 0) */
+    int r;
+    mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
+    if (!mv.m || !(wk_order = malloc(2u * w->nc + 2))) die("memory");
+    if (!lg.row && (!(lg.row = calloc(4u * w->nc + 1, 2)) || !(lg.str = calloc(w->nc + 1u, 2)))) die("memory");
+    if (!se.smed && !(se.smed = malloc(4u * (w->nkeys ? w->nkeys : 1u)))) die("memory");
+    memset(&wt[0], 0, sizeof wt[0]);
+    wt[0].order = wk_order, wt[0].cap = win.cap, wt[0].need = win.need;
+    check(sm_window_begin(w, &wt[0], 0, 2u * w->season, cs, 0, a), "seopen test: the group's begin");
+    wt_n = 1;
+    memcpy(e_cset, e->cset, sizeof e_cset);
+    e_cs = e->season, e_native = e->kind;
+    check(sm_season_end_begin(w, &se, e->t, e->nt, e_cset, e_cs, e_native, a), "seopen test: sm_season_end_begin");
+    if ((r = sm_season_end_step(w, &se, 1, &mv, a)) != SM_MORE || w->open != 2 || w->nwin != 1)
+        { fprintf(stderr, "sm_run: seopen test: one slice: %d, open %u, nwin %u\n", r, w->open, w->nwin); exit(1); }
+    mkt_test = 1;
+    mkt_rt(w, a, &mv, 1);                        /* (save, read into a fresh world, the same bytes again: it goes on) */
+    if (w->open != 2 || w->nwin != 1 || wt_n != 1) die("seopen test: the loaded world");
+    while ((r = sm_season_end_step(w, &se, 0, &mv, a)) == SM_MORE) {}
+    check(r, "seopen test: the season end's rest");
+    if (w->open != 1 || w->nwin != 1) die("seopen test: open after the season end (1 wanted: the instance)");
+    check(sm_window_step(w, &wt[0], 0, &mv, a), "seopen test: the instance's close");
+    if (w->open || w->nwin) die("seopen test: open after the close");
+    fprintf(stderr, "sm_run: seopen test (a season end sliced while a group's instance sits between buyers: NAME.MKT "
+            "at open 2 with 1 open record read back, the same bytes; open 1 after it, 0 after the close): ok\n");
+    exit(0);
+}
+
 /* item 3b (MC 15/11 (b)): a human move (or new player) while the buyer before its boundary is half done is refused
    with SM_E_OPEN and changes nothing; the runner then finishes the buyer (budget nn - kn) and notes it at the
    boundary, so the moves are the buyer-unit run's (the goldens) */
@@ -1708,6 +1743,11 @@ int main(int argc, char **argv)
     if (getenv("SM_RUN_FAPICK_TEST") && *getenv("SM_RUN_FAPICK_TEST") == '1') fapick_test(&w, &a);
     if (getenv("SM_RUN_NNEW_TEST") && *getenv("SM_RUN_NNEW_TEST") == '1') nnew_test(&w, &a);
     if (getenv("SM_RUN_GAME_TEST") && *getenv("SM_RUN_GAME_TEST") == '1') game_test(&w, &a);
+    if (getenv("SM_RUN_SEOPEN_TEST") && *getenv("SM_RUN_SEOPEN_TEST") == '1') {
+        for (iev = 0; iev < nev && !(ev[iev].type == 'E' && ev[iev].kind); iev++) {}
+        if (iev == nev) die("seopen test: no native season end");
+        seopen_test(&w, &a, &ev[iev]);
+    }
     if (getenv("SM_RUN_AGEING_TEST") && *getenv("SM_RUN_AGEING_TEST") == '1') ageing_test(seed);
     if (getenv("SM_RUN_LEAGUE") && *getenv("SM_RUN_LEAGUE")) {
         const char *q = getenv("SM_RUN_LEAGUE");
