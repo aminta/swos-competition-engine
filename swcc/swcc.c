@@ -1539,6 +1539,13 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                     if (comp_nations(c, ci, 0) && (json_get(r, "draw") || json_get(r, "pairs") || json_get(r, "pairs_by_rank") || pr == 3 || pr == 4))
                         nt_round(c, r, rp, ties, pr, (int)(c->roun.n / sizeof(SwcRound)), json_get(st, "entrants"));
                     else if (json_get(r, "draw") || json_get(r, "pairs") || json_get(r, "pairs_by_rank") || pr == 4) ERR(r, rp, "draw / pairs / ranked pairing belong to a nations competition");
+                    if (comp_nations(c, ci, 0) && pr == 2)       /* the stage driver (5.0 E2) has no bracket mode (MC 22/11 (a)) */
+                        ERR(r, rp, "pairing \"bracket\": not in the nations stage driver (no shipped spec uses it)");
+                    else if (comp_nations(c, ci, 0) && pr == 0 && ri == 0 && !json_get(r, "draw")) {
+                        JNode *en0 = json_get(st, "entrants");      /* an open draw over league entrants (not over a stage's winners) */
+                        if (en0 && en0->type == J_ARR)
+                            ERR(r, rp, "an open round-0 draw over selector entrants: not in the nations stage driver (seeded / fixed / ranked)");
+                    }
                     if (pr == 3 && comp_nations(c, ci, 0)) {
                         /* nations: the pairs (codes) were checked by nt_round */
                     } else if (pr == 3) {                   /* pairing "fixed": the draw as really made */

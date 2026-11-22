@@ -84,3 +84,5 @@ twin("nt_band_sources_count", "the sources give 3 teams for 4 places", lambda t:
 twin("nt_band_source_unknown", "naming things of this world", lambda t: BANDS(t)[0]["sources"][0].__setitem__("comp", "nt.none"))
 twin("nt_band_source_kind", "naming things of this world", lambda t: BANDS(t)[0]["sources"][0].__setitem__("kind", "select"))
 twin("nt_band_no_sources", "missing 'sources'", lambda t: BANDS(t)[0].pop("sources"))
+twin("nt_ko_bracket", 'pairing "bracket": not in the nations stage driver', lambda t: PO(t)["rounds"][1].__setitem__("pairing", "bracket"))
+twin("nt_ko_open_draw_entrants", "an open round-0 draw over selector entrants", lambda t: (R0(t).pop("draw"), R0(t).__setitem__("pairing", "draw")))
