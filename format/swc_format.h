@@ -223,12 +223,12 @@ typedef struct { uint16_t outc; uint8_t rank_lo, rank_hi; uint16_t ranking, pad;
            followed by a TIER row;
      TIER  this pot completes the previous pot to `size` (a host among the pre-set shrinks it: "UNL pot 3, pot 1 7");
      plain the next `size` teams of the ranking not potted yet; size 0 = the rest (last row only).
-   ref (not PRE) = the NRNK ranking (interim overall, or its final overall with SWC_POT_FINAL), or with SWC_POT_FIFA the string
-   offset of a FIFA ranking snapshot id. The non-entrants are not in the stage's draw (hosts, participants). */
+   ref (not PRE) = the NRNK ranking (its interim overall ranking: EURO qualifying), or with SWC_POT_FIFA 0 = the game's FIFA
+   ranking at the draw (E3 swrank_order filtered to the draw's members: World Cup qualifying, Davide 23/11). The non-entrants are
+   not in the stage's draw (hosts, participants). */
 #define SWC_POT_PRE    1
 #define SWC_POT_TIER   2
 #define SWC_POT_FIFA   4
-#define SWC_POT_FINAL  8
 typedef struct { uint16_t stage; uint8_t pot, size, flags, pad; uint16_t ref; } SwcPot;
 #define SWC_SF_H2H_RECURSIVE 2                 /* SwcStage.flags: the stage's h2h is "recursive" (swcc key "h2h"; existing bit, named 22/11) */
 

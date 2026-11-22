@@ -1195,26 +1195,21 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
         pathf(p2, sizeof p2, "%s.pots", sp);
         if (!is_nt) ERR(v, p2, "pots.from \"fifa_ranking\" belongs to a nations competition");
         if (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) ERR(v, p2, "pots go on a groups or league_phase stage");
-        JNode *rows = opt(c, v, "rows", J_ARR, p2), *ov = opt(c, v, "overall", J_STR, p2);
-        int fifa, rix = -1, fin = 0;
+        JNode *rows = opt(c, v, "rows", J_ARR, p2);
+        int fifa, rix = -1;
         fr = need(c, v, "from", J_STR, p2);
         fifa = fr && !strcmp(fr->str, "fifa_ranking");
         if (fr && !fifa && strncmp(fr->str, "rank:", 5)) ERR(fr, p2, "pots.from is \"fifa_ranking\" or \"rank:<id>\" (a ranking of the world's 'rankings')");
         if (fr && !fifa && !strncmp(fr->str, "rank:", 5) && (rix = ranking_index(c, fr->str + 5)) < 0) ERR(fr, p2, "pots.from: no ranking \"%s\" in the world's 'rankings'", fr->str + 5);
         sn = json_get(v, "snapshot");
-        if (fifa && (!sn || sn->type != J_STR || !*sn->str))
+        if (fifa && !rows && (!sn || sn->type != J_STR || !*sn->str))         /* a pinned real draw (no rows): a cited snapshot */
             ERR(v, p2, "pots.from \"fifa_ranking\" needs a 'snapshot' id (never a live ranking)");
+        if (rows && sn) ERR(sn, p2, "pots with rows cut from the game's own ranking at the draw: no snapshot (Davide 23/11: FIFA ranking computed in the game)");
         if (!fifa && sn) ERR(sn, p2, "pots.snapshot goes with from \"fifa_ranking\"");
-        if (ov) {
-            if (fifa || !rows) ERR(ov, p2, "pots.overall goes with from \"rank:<id>\" and rows");
-            else if (!strcmp(ov->str, "final")) fin = 1;
-            else if (strcmp(ov->str, "interim")) ERR(ov, p2, "pots.overall is \"interim\" or \"final\"");
-        }
         if (rows) {                                          /* NPOT (append-only 23/11): the pot cut, from the cited draw procedure */
             JNode *q;
             int qi = 0, last = -1, prev_pre = 0, rest = 0, fixed = 0, bad = 0, me = (int)(c->stag.n / sizeof(SwcStage));
-            uint16_t ref = (uint16_t)(fifa ? (sn && sn->type == J_STR ? str_add(c, sn->str) : 0) : rix < 0 ? 0 : rix);
-            if (fifa && sn && sn->type == J_STR && str_add(c, sn->str) > 0xFFFF) { ERR(sn, p2, "pots.snapshot: the string table is past 64 KB"); bad = 1; }
+            uint16_t ref = (uint16_t)(fifa || rix < 0 ? 0 : rix);              /* FIFA: the game's ranking (E3 swrank_order), ref 0 */
             if (!is_nt || (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) || !fr || (!fifa && rix < 0)) bad = 1;
             if (!rows->n) { ERR(rows, p2, "pots.rows: at least one row"); bad = 1; }
             for (q = rows->child; q; q = q->next, qi++) {
@@ -1258,7 +1253,7 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
                 last = (int)pot;
                 memset(&r, 0, sizeof r);
                 r.stage = (uint16_t)me; r.pot = (uint8_t)pot; r.size = (uint8_t)size;
-                r.flags = (uint8_t)((pre ? SWC_POT_PRE : 0) | (tier ? SWC_POT_TIER : 0) | (!pre && fifa ? SWC_POT_FIFA : 0) | (!pre && fin ? SWC_POT_FINAL : 0));
+                r.flags = (uint8_t)((pre ? SWC_POT_PRE : 0) | (tier ? SWC_POT_TIER : 0) | (!pre && fifa ? SWC_POT_FIFA : 0));
                 r.ref = pre ? (uint16_t)(gs < 0 ? 0 : gs) : ref;
                 if (!bad) bput(&c->npot, &r, sizeof r);
                 unknown_keys(c, q, p3);

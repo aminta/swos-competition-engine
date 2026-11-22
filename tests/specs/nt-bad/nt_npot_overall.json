@@ -1,5 +1,5 @@
 {
- "_expect": "pots.overall is \"interim\" or \"final\"",
+ "_expect": "unknown member 'overall'",
  "schema": "swc/1",
  "id": "test.ntko",
  "host_world": 9,
@@ -515,7 +515,6 @@
      },
      "pots": {
       "from": "rank:t",
-      "overall": "mid",
       "rows": [
        {
         "pot": 0,
@@ -530,7 +529,8 @@
         "pot": 1,
         "size": 0
        }
-      ]
+      ],
+      "overall": "final"
      }
     }
    ],

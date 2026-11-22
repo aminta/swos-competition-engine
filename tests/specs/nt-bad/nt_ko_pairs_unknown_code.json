@@ -515,7 +515,6 @@
      },
      "pots": {
       "from": "rank:t",
-      "overall": "interim",
       "rows": [
        {
         "pot": 0,

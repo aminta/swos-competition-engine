@@ -37,7 +37,7 @@ B["outcomes"] += [{"stage": "league", "positions": "2", "tag": "qualified", "ran
 EQ = {"id": "nt.eq", "kind": "tournament", "country": "UEFA", "names": names("EQ"), "participants": {"count": 8, "nations": ["ALB", "ARM", "AUT", "BEL", "CRO", "DEN", "ESP", "FRA"]},
       "stages": [{"id": "groups", "type": "groups", "groups": 2, "legs": 2, "tiebreakers": ["points", "goal_difference", "goals_for"],
                   "calendar": {"fifa_windows": ["w2026-09", "w2026-11"], "days_per_md": 3},
-                  "pots": {"from": "rank:t", "overall": "interim", "rows": [{"pot": 0, "pre": "nt.ko:qf"}, {"pot": 0, "size": 4, "tier": True}, {"pot": 1, "size": 0}]}}],   # NPOT (23/11)
+                  "pots": {"from": "rank:t", "rows": [{"pot": 0, "pre": "nt.ko:qf"}, {"pot": 0, "size": 4, "tier": True}, {"pot": 1, "size": 0}]}}],   # NPOT (23/11)
       "outcomes": [{"stage": "groups", "positions": "1", "tag": "qualified"}], "modes": ["career", "season", "preset", "friendly"]}
 A["deductions"] = [{"nation": "ALB", "points": 3, "ref": {"doc": "Disciplinary decision", "article": "CEDB decision", "url": "https://example.org/d.pdf"}}]
 ok = copy.deepcopy(b); ok["id"] = "test.ntko"; ok["competitions"] = [A, B, ko, po, EQ]
@@ -133,8 +133,8 @@ twin("nt_npot_after_rest", "a row after the 'rest' row", lambda t: NR(t).append(
 twin("nt_npot_no_size", "a row has a size", lambda t: NR(t)[2].pop("size"))
 twin("nt_npot_count", "pots.rows hold 9 fixed places, the stage has 8 teams", lambda t: NR(t).__setitem__(2, {"pot": 1, "size": 5}))
 twin("nt_npot_bad_from", 'no ranking "zz"', lambda t: NP(t).__setitem__("from", "rank:zz"))
-twin("nt_npot_overall", 'pots.overall is "interim" or "final"', lambda t: NP(t).__setitem__("overall", "mid"))
-twin("nt_npot_fifa_overall", "pots.overall goes with from", lambda t: NP(t).update({"from": "fifa_ranking", "snapshot": "fifa-2024-11-28"}))
+twin("nt_npot_overall", "unknown member 'overall'", lambda t: NP(t).__setitem__("overall", "final"))
+twin("nt_npot_fifa_snapshot", "no snapshot", lambda t: NP(t).update({"from": "fifa_ranking", "snapshot": "fifa-2024-11-28"}))
 twin("nt_npot_tier_first", "not the first row", lambda t: NR(t).__setitem__(0, {"pot": 0, "size": 4, "tier": True}))
 twin("nt_npot_pre_and_tier", "'pre' or 'tier', not both", lambda t: NR(t)[0].update({"size": 4, "tier": True}))
 twin("nt_orank_no_ranking", "missing 'ranking'", lambda t: OR(t)[2]["rank"].pop("ranking"))
