@@ -198,8 +198,9 @@ typedef struct {
     uint8_t  cset[SM_MKT_NCO / 8];     /* the group's homes (a bit a SmClub.home: the clubs.csv country the SMW interns;
                                           a home without windows of its own is in the default windows' groups) */
 } SmWin;
-#define SM_WIN_OPEN_MAX 48u            /* row 13 (MC 22/11): open instances at most (World 2026-27's real windows:
-                                          43; the Mod's cal.py refuses a world past it) */
+#define SM_WIN_OPEN_MAX 64u            /* row 13 (MC 22/11): open instances at most (World 2026-27's real windows:
+                                          53 with Q5 = B's real dates, 43 with the old clip; 48 -> 64 PROVISIONAL,
+                                          MC's ruling pending; the Mod's cal.py refuses a world past it) */
 
 /* a season end in slices (sm_season_end_begin / _step): its state between two slices, host-owned, saved with the
    world (SM_SE_SAVE(nkeys) bytes). While one is open sm_compact, sm_note_move and every begin return SM_E_OPEN.
