@@ -99,7 +99,7 @@ static void sliced(const char *tag, SmWorld *w, int what, uint32_t b, uint32_t w
     restore(w);
     mv->n = 0;
     t0 = ticks;
-    e = what == 2 ? sm_season_end_begin(w, se, t, nt, 0, w->season, 1, a) : sm_window_begin(w, win, what, wno, a);
+    e = what == 2 ? sm_season_end_begin(w, se, t, nt, 0, w->season, 1, a) : sm_window_begin(w, win, what, wno, 0, 0, a);
     tb = ticks - t0;
     while (!e) {
         t1 = ticks;

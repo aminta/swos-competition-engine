@@ -27,8 +27,10 @@
 #include "swosmarket.h"
 
 #define MK_MAGIC 0x314B4D53u                                    /* 'SMK1' */
-#define MK_FORMAT 3u                                            /* (ABI 7: 1 -> 2, format 1 refused; ABI 8: 2 -> 3,
-                                                                   format 2 read - its +116 is 0: no game section) */
+#define MK_FORMAT 4u                                            /* (ABI 7: 1 -> 2, format 1 refused; ABI 8: 2 -> 3,
+                                                                   format 2 read - its +116 is 0: no game section;
+                                                                   ABI 9: 3 -> 4, row 13's open window records,
+                                                                   format 3 read as one every-club record) */
 enum { PH_HEAD, PH_HPID, PH_C6S, PH_C6Y, PH_LVB, PH_LVY, PH_PL, PH_CLH, PH_CLP, PH_WINH, PH_WINO, PH_WINC, PH_WINN, PH_SEH,
        PH_SES, PH_LGH, PH_LGR, PH_LGS, PH_LOG, PH_GAME, PH_FNV, PH_DONE, PH_BAD };
 
@@ -55,12 +57,13 @@ static const Fld f_head[] = {
     F(30, 2, 0, SmWorld, human), F(32, 2, 0, SmWorld, human2), F(34, 2, 8, SmWorld, start_year),
     F(36, 4, 0, SmWorld, season), F(40, 4, 0, SmWorld, next_pid), F(44, 4, 0, SmWorld, np), F(48, 4, 0, SmWorld, freed),
     F(56, 8, 0, SmWorld, seed), F(64, 4, 0, SmWorld, q0), F(68, 4, 0, SmWorld, drift), F(72, 4, 0, SmWorld, base_min),
-    F(114, 2, 0, SmWorld, nnew),
+    F(114, 2, 0, SmWorld, nnew), F(118, 1, 0, SmWorld, nwin),
 };
 static const Fld f_win[] = {
     F(0, 1, 2, SmWin, phase), F(1, 1, 2, SmWin, kind), F(2, 2, 2, SmWin, nbuy), F(4, 2, 2, SmWin, next),
     F(6, 2, 2, SmWin, kn), F(8, 2, 2, SmWin, nn), F(12, 4, 2, SmWin, wno), F(16, 16, 2, SmWin, rng),
-};   /* (SM_WIN_HEAD 32: +10 0) */
+    F(32, 2, 2, SmWin, g), F(34, 1, 2, SmWin, grp), F(36, 32, 2, SmWin, cset),
+};   /* (SM_WIN_HEAD 32: +10 0; format 4's SM_WIN_HEAD4 72: + g grp pad cset, +68..71 0) */
 typedef char sm_assert_winh[SM_WIN_HEAD == 32u && sizeof(SmNeed) == 4u ? 1 : -1];
 static const Fld f_se[] = { F(0, 1, 3, SmSeasonEnd, phase), F(1, 1, 3, SmSeasonEnd, native), F(2, 2, 3, SmSeasonEnd, cs),
                             F(4, 2, 3, SmSeasonEnd, grp), F(6, 2, 3, SmSeasonEnd, pad), F(8, 4, 3, SmSeasonEnd, next),
@@ -118,8 +121,8 @@ __attribute__((noinline)) static uint8_t *region(SmMkt *s, uint32_t *n)         
     case PH_PL:   p = (uint8_t *)w->pl, *n = s->z[3]; break;
     case PH_CLH:  p = (uint8_t *)c, *n = 32; break;
     case PH_CLP:  p = (uint8_t *)c->players, *n = 4u * c->n; break;
-    case PH_WINH: p = s->b, *n = SM_WIN_HEAD; break;
-    case PH_WINO: p = (uint8_t *)s->win->order, *n = 2u * w->nc; break;
+    case PH_WINH: p = s->b, *n = s->f4 ? SM_WIN_HEAD4 : SM_WIN_HEAD; break;
+    case PH_WINO: p = (uint8_t *)s->win[s->k].order, *n = 2u * (s->f4 ? s->win[s->k].nbuy : w->nc); break;
     case PH_WINC: p = (uint8_t *)s->win->cap, *n = 4u * w->nkeys; break;
     case PH_WINN: p = (uint8_t *)s->win->need, *n = 4u * SM_NEED_MAX; break;
     case PH_SEH:  p = s->b, *n = SM_SE_HEAD; break;
@@ -142,9 +145,10 @@ __attribute__((noinline)) static int head(SmMkt *s)
     const uint8_t *b = s->b;
     void *rec[5] = { w, s->h, s->win, s->se, s->lg };
     uint32_t i, z[9], sum = 132, np = rd(b + 44), nlog = rd(b + 52), ng = b[116] | (uint32_t)b[117] << 8;
+    s->f4 = rd(b + 4) == (MK_FORMAT | SM_RULES_VERSION << 16);
     if (b[112] != SM_MKT_MODE_FULL) return SM_E_ARG;              /* (a later form: not this reader's) */
-    for (i = 113; i < 128; i++) if (b[i] && (i < 114 || i > 117)) return SM_E_ARG;
-    if (rd(b) != MK_MAGIC || (rd(b + 4) != (MK_FORMAT | SM_RULES_VERSION << 16)
+    for (i = 113; i < 128; i++) if (b[i] && (i < 114 || i > (s->f4 ? 118u : 117u))) return SM_E_ARG;
+    if (rd(b) != MK_MAGIC || (!s->f4 && rd(b + 4) != (3u | SM_RULES_VERSION << 16)
                               && (rd(b + 4) != (2u | SM_RULES_VERSION << 16) || ng))
         || pack(s->b, rec, f_head, NF(f_head), 1))
         return SM_E_ARG;                                        /* (pack also checks nkeys, nc, start_year; format 2:
@@ -160,6 +164,11 @@ __attribute__((noinline)) static int head(SmMkt *s)
     for (i = 0; i < 9; i++) s->z[i] = rd(b + 76 + 4 * i);
     if (s->z[4] < 32u * w->nc || s->z[4] > (32u + 4u * SM_SQUAD_CAP) * w->nc) return SM_E_ARG;
     sizes(w, s->z[4], nlog, z);
+    if (s->f4) {                                 /* (format 4: the open records' orders, sized as they come; w->nwin
+                                                    from +118) */
+        if (w->nwin > SM_WIN_OPEN_MAX) return SM_E_ARG;   /* (the size itself: PH_WINN, against the orders read) */
+        z[5] = s->z[5];
+    }
     for (i = 0; i < 9; i++) { if (s->z[i] != z[i]) return SM_E_ARG; sum += z[i]; }
     if (rd(b + 8) != sum) return SM_E_ARG;
     s->log->n = nlog;
@@ -176,7 +185,8 @@ __attribute__((noinline)) static int done(SmMkt *s)                             
     SmWorld *w = s->w;
     SmClub *c = &w->cl[s->i];
     const uint8_t *b = s->b;
-    void *rec[5] = { w, s->h, s->win, s->se, s->lg };
+    void *rec[5] = { w, s->h, s->win + s->k, s->se, s->lg };
+    SmWin *wk = s->win + s->k;
     uint32_t j;
     switch (s->ph) {
     case PH_HEAD:
@@ -189,15 +199,23 @@ __attribute__((noinline)) static int done(SmMkt *s)                             
     case PH_CLP:
         for (j = 0; j < c->n; j++) if (c->players[j] >= w->np) return SM_E_ARG;
         return SM_OK;
-    case PH_WINH:
+    case PH_WINH:                                /* (format 3: its 32 B, the rest 0 - g, grp, cset: the every-club
+                                                    window; format 4: an open record, its order after the ones before) */
+        if (!s->f4) for (j = SM_WIN_HEAD; j < SM_WIN_HEAD4; j++) s->b[j] = 0;
         pack(s->b, rec, f_win, NF(f_win), 1);
-        return b[0] > 1 || b[1] > 1 || b[10] || b[11] || s->win->nbuy > w->nc || s->win->next > s->win->nbuy
-               || s->win->nn > SM_NEED_MAX || s->win->kn > s->win->nn || (s->win->nn && s->win->kn == s->win->nn)
-               ? SM_E_ARG : SM_OK;
+        wk->order = s->win->order + s->oo, wk->cap = s->win->cap, wk->need = s->win->need;
+        s->oo = (uint16_t)(s->oo + wk->nbuy);
+        return (s->f4 && b[0] != 1) || b[0] > 1 || b[1] > 1 || b[10] || b[11] || b[34] > 1 || b[35] || rd(b + 68)
+               || s->oo > w->nc || wk->next > wk->nbuy || wk->nn > SM_NEED_MAX || wk->kn > wk->nn
+               || (wk->nn && wk->kn == wk->nn) ? SM_E_ARG : SM_OK;
     case PH_WINN:
-        for (j = 0; j < s->win->nn; j++)
-            if (s->win->need[j].role >= SM_ROLES || s->win->need[j].why > SM_R_UPGRADE) return SM_E_ARG;
-        return SM_OK;
+        {   /* (the needs in use: the half-done buyer's, one record at most - sm_mkt_end checks that) */
+            uint32_t i, nn = 0;
+            for (i = 0; i < (s->f4 ? w->nwin : 1u); i++) if (s->win[i].nn > nn) nn = s->win[i].nn;
+            for (j = 0; j < nn; j++)
+                if (s->win->need[j].role >= SM_ROLES || s->win->need[j].why > SM_R_UPGRADE) return SM_E_ARG;
+        }
+        return s->f4 && SM_WIN_SAVE4(w->nwin, s->oo, w->nkeys) != s->z[5] ? SM_E_ARG : SM_OK;
     case PH_SEH:
         pack(s->b, rec, f_se, NF(f_se), 1);
         return b[0] > 5 || b[1] > 1 || b[6] || b[7] || (s->se->grp != SM_SE_NATIVE && s->se->grp >= w->nco)
@@ -226,9 +244,12 @@ __attribute__((noinline)) static void next(SmMkt *s)                            
 {
     s->off = 0;
     if (s->ph == PH_CLH) { s->ph = PH_CLP; return; }
-    if (s->ph == PH_CLP) { s->ph = ++s->i < s->w->nc ? PH_CLH : PH_WINH; return; }
+    if (s->ph == PH_CLP) { s->ph = ++s->i < s->w->nc ? PH_CLH : PH_WINH; goto win; }
+    if (s->ph == PH_WINO && s->f4 && ++s->k < s->w->nwin) { s->ph = PH_WINH; return; }   /* (format 4: the next record) */
     s->ph++;
     if (s->ph == PH_CLH && !s->w->nc) s->ph = PH_WINH;
+win:
+    if (s->ph == PH_WINH && s->f4 && !s->w->nwin) s->ph = PH_WINC;   /* (format 4, no open record) */
 }
 
 int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const SmLeague *lg, const SmMoves *log,
@@ -240,23 +261,31 @@ int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const
     uint8_t *p;
     if (!w || !win || !se || !lg || !log || !h || !put || w->open > 3 || !w->level_base || !w->level_youth
         || !win->order || !win->cap || !win->need || !se->smed || !lg->row || !lg->str || (log->n && !log->m)
-        || (w->ngame && !w->game))
+        || (w->ngame && !w->game) || w->nwin > SM_WIN_OPEN_MAX)
         return SM_E_ARG;
+    for (i = 0, n = 0; i < w->nwin; i++) {       /* (row 13: the host's open records first, each with its order) */
+        if (win[i].phase != 1 || !win[i].order) return SM_E_ARG;
+        n += win[i].nbuy;
+    }
     for (i = 0; i < sizeof s; i++) ((uint8_t *)&s)[i] = 0;
+    s.f4 = 1;
     s.w = (SmWorld *)w, s.h = (SmMktHost *)h, s.win = (SmWin *)win, s.se = (SmSeasonEnd *)se, s.lg = (SmLeague *)lg;
     s.log = (SmMoves *)log;
     void *rec[5] = { s.w, s.h, s.win, s.se, s.lg };
     for (i = 0, clubs = 32u * w->nc; i < w->nc; i++) clubs += 4u * w->cl[i].n;
     sizes(w, clubs, log->n, s.z);
+    s.z[5] = SM_WIN_SAVE4(w->nwin, n, w->nkeys);
     for (i = 0; i < 9; i++) wr(s.b + 76 + 4 * i, s.z[i]), total += s.z[i];
     total += SM_GAME_REC * w->ngame;
     wr(s.b, MK_MAGIC), wr(s.b + 4, MK_FORMAT | SM_RULES_VERSION << 16), wr(s.b + 8, total), wr(s.b + 52, log->n);
     s.b[112] = SM_MKT_MODE_FULL;                                 /* (the form: the full state, MC 14/11) */
-    s.b[116] = (uint8_t)w->ngame, s.b[117] = (uint8_t)(w->ngame >> 8);   /* (format 3: the game section's entries) */
+    s.b[116] = (uint8_t)w->ngame, s.b[117] = (uint8_t)(w->ngame >> 8);   /* (format 3: the game section's entries;
+                                                                            +118 nwin: f_head) */
     pack(s.b, rec, f_head, NF(f_head), 0);
     for (s.ph = PH_HEAD; s.ph < PH_FNV; next(&s)) {
         if (s.ph == PH_WINH || s.ph == PH_SEH || s.ph == PH_LGH) {
-            for (i = 0; i < SM_WIN_HEAD; i++) s.b[i] = 0;
+            for (i = 0; i < SM_WIN_HEAD4; i++) s.b[i] = 0;
+            rec[2] = s.win + s.k;
             pack(s.b, rec, s.ph == PH_WINH ? f_win : s.ph == PH_SEH ? f_se : f_lg,
                  s.ph == PH_WINH ? NF(f_win) : s.ph == PH_SEH ? NF(f_se) : NF(f_lg), 0);
         }
@@ -346,9 +375,13 @@ int sm_mkt_end(SmMkt *s)
             w->dv[w->co[c->lcountry].d0 + c->div].count++;
         }
     }
-    if (sq != inclub || ng || (w->open == 1 || w->open == 3) != (s->win->phase == 1) || (w->open == 3) != (s->win->nn != 0)
-        || (w->open == 3 && s->win->next >= s->win->nbuy) || (w->open == 2) != (s->se->phase != 0)
-        || w->lg_open != (s->lg->phase == 1))
+    if (!s->f4) w->nwin = s->win->phase == 1;    /* (format 3: one instance, the every-club window) */
+    for (i = 0, j = 0; i < w->nwin; i++)         /* (open 3: exactly one record with a buyer half done) */
+        if (s->win[i].nn) { j++; if (s->win[i].next >= s->win[i].nbuy) goto bad; }
+    if (sq != inclub || ng || (w->open == 1 || w->open == 3 ? !w->nwin : !w->open && w->nwin)   /* (open 2: a season
+                                                    end, with or without instances between buyers - row 13) */
+        || (w->open == 3) != (j == 1) || j > 1
+        || (w->open == 2) != (s->se->phase != 0) || w->lg_open != (s->lg->phase == 1))
         goto bad;
     return SM_OK;
 bad:

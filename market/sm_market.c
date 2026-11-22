@@ -257,6 +257,7 @@ int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, uint32_t season, SwcAren
     if (w->np > SM_NP_INIT_MAX || w->nc > SM_NC_MAX || w->nkeys > SM_NKEYS_MAX) return SM_E_NOMEM;   /* past the market alloc's budget */
     if (!w->next_pid) w->next_pid = w->np;
     w->open = 0;
+    w->nwin = 0;
     w->nnew = 0;
     w->ngame = 0;                                /* (ABI 8: a fresh market has no game-origin players) */
     w->lg_open = 0;
@@ -421,13 +422,14 @@ static int sign_fa_or_fill(SmWorld *w, SmClub *c, int role, int why, SmMoves *o,
     return make_player(w, c, 0, role, why, o, 0, w->season);
 }
 
-static int fix_squads(SmWorld *w, SmMoves *o, uint32_t *fills, FaPick *fp)
+static int in_grp(const SmWin *s, const SmClub *c);
+static int fix_squads(SmWorld *w, SmMoves *o, uint32_t *fills, FaPick *fp, const SmWin *s)
 {
     uint32_t i;
     int r, e;
     for (i = 0; i < w->nc; i++) {
         SmClub *c = &w->cl[i];
-        if (is_human(w, i)) continue;
+        if (is_human(w, i) || (s && !in_grp(s, c))) continue;   /* (row 13: the closing group's clubs only) */
         while (c->n > SM_SQUAD_MAX) {            /* (a released SM_F_NEW player: the check again; with
                                                     nnew 0 there is none) */
             if ((e = release(w, c, o))) return e;
@@ -589,7 +591,7 @@ int sm_league_begin(SmWorld *w, SmLeague *L, int leg, const uint8_t *cset)
     uint8_t bits[SM_MKT_NCO / 8];
     uint32_t i;
     if (!w || !L || !L->played || !L->row || !L->str || (leg != 0 && leg != 1)) return SM_E_ARG;
-    if (w->open) return SM_E_OPEN;
+    if (w->open >= 2) return SM_E_OPEN;          /* (row 13: window instances between two buyers may stay open) */
     if (L->phase || w->lg_open) return SM_E_STATE;
     if (lg_cset(w, cset, bits)) return SM_E_ARG;
     for (i = 0; i < w->nco; i++)                 /* (a country's leg 1 once, after its leg 0) */
@@ -706,7 +708,8 @@ int sm_compact(SmWorld *w, uint32_t *dropped)
     uint32_t i, j, n = 0, nlst = 0, r, gone;
     int lists;
     if (!w) return SM_E_ARG;
-    if (w->open) return SM_E_OPEN;
+    if (w->open >= 2) return SM_E_OPEN;          /* (row 13, MC 22/11 Q2: with instances open only between two buyers -
+                                                    order / cap / need hold no player index) */
     lists = w->lst && w->lst_np == w->np;
     for (r = 0; r < SM_ROLES; r++) nlst += w->nl[r];
     for (i = 0; i < w->nc; i++) for (j = 0; j < w->cl[i].n; j++) w->cl[i].players[j] = w->pl[w->cl[i].players[j]].pid;
@@ -924,7 +927,21 @@ static int cmp_buyer(const void *ctx, uint32_t a, uint32_t b)     /* (-key, idx)
 /* ---- the window, in slices: begin (the caps, the transfer lists, the buyers and their order), then the buyers in
    slices of `budget` (0: all), then the fills. Everything a later slice needs is in SmWin and the world's records
    (flags, arrivals, sold_starters), so one call or any number of slices give the same moves and hashes. */
-int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
+/* row 13 (MC 22/11 Q9): club c is in instance s's group - its home (the clubs.csv country the SMW interns: clubs
+   register with their FA) is in the set; grp 0: every club */
+__attribute__((noinline)) static int in_grp(const SmWin *s, const SmClub *c)
+{
+    return !s->grp || (c->home < SM_MKT_NCO && (s->cset[c->home >> 3] >> (c->home & 7u)) & 1u);
+}
+
+__attribute__((noinline)) static void clear_new(SmWorld *w)   /* sm_note_new's players into the lists: rebuilt whole */
+{
+    uint32_t i;
+    for (i = 0; i < w->np; i++) w->pl[i].flags &= (uint8_t)~SM_F_NEW;
+    w->lst_np = 0;
+}
+
+int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, const uint8_t *cset, uint32_t g, SwcArena *a)
 {
     const SmProfile *pf;
     uint32_t mark, i, j, r, n = 0, nbuy = 0, *order;
@@ -933,11 +950,15 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
     Buyer *buy;
     SortCtx sc;
     int e = SM_OK;
-    if (!w || !s || !a || kind < 0 || kind > 1 || !s->order || !s->cap || !s->need) return SM_E_ARG;
-    if (w->open) return SM_E_OPEN;
+    if (!w || !s || !a || kind < 0 || kind > 1 || !s->order || !s->cap || !s->need || g > (cset ? 0xFFFFu : 0u))
+        return SM_E_ARG;                         /* (no set: g 0, the every-club window's stream key wno) */
+    if (w->open >= 2) return SM_E_OPEN;          /* (row 13: other instances between two buyers may be open) */
+    if (w->nwin >= SM_WIN_OPEN_MAX) return SM_E_STATE;
     pf = &sm_profiles[w->profile];
     if (w->cap - w->np < sm_room(w, kind)) return SM_E_FULL;    /* (before any change: the state is kept) */
     mark = a->used;
+    s->grp = cset != 0;
+    for (i = 0; i < SM_MKT_NCO / 8; i++) s->cset[i] = cset ? cset[i] : 0u;
     key = swc_alloc(a, 2u * 11u * w->nc);
     v = swc_alloc(a, 4u * 11u * w->nc);
     hi95 = swc_alloc(a, 4u * w->nkeys);
@@ -951,18 +972,33 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
         for (j = 0; j < 11; j++) { key[n] = w->cl[i].level; v[n++] = x[j]; }
     }
     if ((e = level_medians(w, key, v, n, 0, a, lo25, hi95))) goto out;
+    if (w->nnew) {                               /* (row 13: note_new's players join the lists at the next begin -
+                                                    the rebuild's scratch checked first, so it cannot fail after) */
+        if (a->size - a->used < 4u * SM_ROLES * (SM_Q_MAX16 + 1) + 4u) { e = SM_E_NOMEM; goto out; }
+        clear_new(w);
+    }
     if (w->lst && w->lst_np != w->np) {          /* (stale kept lists: rebuilt now; plain, each slice builds its own) */
         if ((e = lists_build(w, w->lst, w->nl, a))) goto out;
         w->lst_np = w->np;
     }
     /* from here on nothing fails: the world changes */
-    stream(&s->rng, w, "win", wno);
-    for (i = 0; i < w->nkeys; i++) { s->cap[2 * i] = (int16_t)lo25[i]; s->cap[2 * i + 1] = (int16_t)hi95[i]; }
-    for (i = 0; i < w->np; i++) w->pl[i].flags &= (uint8_t)~(SM_F_LISTED | SM_F_MOVED);
+    stream(&s->rng, w, cset ? "winG" : "win", wno + (g << 16));
+    s->g = (uint16_t)g;
+    for (i = 0; i < w->np; i++) {                /* (MC 22/11: SM_F_MOVED for the group's players - current club at
+                                                    a group home - and the free agents: one CPU move a window of his
+                                                    club's country; grp 0 = every player, as before) */
+        SmPlayer *p = &w->pl[i];
+        p->flags &= (uint8_t)~SM_F_LISTED;
+        if (p->club < 0 || in_grp(s, &w->cl[p->club])) p->flags &= (uint8_t)~SM_F_MOVED;
+    }
     sc.w = w; sc.age = 0;
     for (i = 0; i < w->nc; i++) {                /* the transfer lists: over the role target, ageing first */
         SmClub *c = &w->cl[i];
-        c->arrivals = c->sold_starters = 0;
+        if (in_grp(s, c)) {                      /* (row 13: the group's clubs and level keys - one cap table shared;
+                                                    the lists: every club) */
+            c->arrivals = c->sold_starters = 0;
+            r = c->level, s->cap[2 * r] = (int16_t)lo25[r], s->cap[2 * r + 1] = (int16_t)hi95[r];
+        }
         if (is_human(w, i)) continue;
         for (r = 0; r < SM_ROLES; r++) {
             uint32_t ids[SM_SQUAD_CAP], m = 0, k;
@@ -971,7 +1007,8 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
             for (k = 0; k + TARGETS[r] < m; k++) w->pl[ids[k]].flags |= SM_F_LISTED;
         }
     }
-    for (i = 0; i < w->nc; i++) if (!is_human(w, i) && chance(&s->rng, pf->active16[kind])) { buy[nbuy].idx = i; nbuy++; }
+    for (i = 0; i < w->nc; i++)
+        if (in_grp(s, &w->cl[i]) && !is_human(w, i) && chance(&s->rng, pf->active16[kind])) { buy[nbuy].idx = i; nbuy++; }
     for (i = 0; i < nbuy; i++) {
         uint64_t k = (uint64_t)(w->cl[buy[i].idx].income > 0 ? w->cl[buy[i].idx].income : 0)
                      * (SM_BUYER_F0 + swc_rng_below(&s->rng, SM_BUYER_FN));
@@ -982,9 +1019,10 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a)
     hsort(order, nbuy, cmp_buyer, buy);
     for (i = 0; i < nbuy; i++) s->order[i] = (uint16_t)buy[order[i]].idx;
     s->phase = 1; s->kind = (uint8_t)kind; s->nbuy = (uint16_t)nbuy; s->next = 0; s->kn = s->nn = 0; s->wno = wno;
-    for (i = 0; i < SM_NEED_MAX; i++) { s->need[i].role = s->need[i].why = 0; s->need[i].lo = 0; }
+    for (i = 0; i < SM_NEED_MAX; i++) { s->need[i].role = s->need[i].why = 0; s->need[i].lo = 0; }   /* (open 3 refused) */
     w->nnew = 0;
-    w->open = 1;
+    w->nwin++;
+    if (!w->open) w->open = 1;
 out:
     swc_reset(a, mark);
     return e;
@@ -1002,8 +1040,9 @@ int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *
     Floyd *fl;
     int e = SM_OK, kind;
     if (!w || !s || !o || !a || !s->order || !s->cap || !s->need) return SM_E_ARG;
-    if (s->phase != 1 || s->kind > 1 || s->next > s->nbuy || (w->open != 1 && w->open != 3) || s->kn > s->nn
-        || s->nn > SM_NEED_MAX || (w->open == 3) != (s->nn != 0) || (w->open == 3 && s->next >= s->nbuy))
+    if (w->open == 2 || (w->open == 3 && !s->nn)) return SM_E_OPEN;   /* (row 13: another instance's buyer half done) */
+    if (s->phase != 1 || s->kind > 1 || s->next > s->nbuy || (w->open != 1 && w->open != 3) || !w->nwin || s->kn > s->nn
+        || s->nn > SM_NEED_MAX || (s->nn && w->open != 3) || (w->open == 3 && s->next >= s->nbuy))
         return SM_E_STATE;
     pf = &sm_profiles[w->profile];
     kind = s->kind;
@@ -1058,25 +1097,25 @@ int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *
         FaPick fp;
         for (r = 0; r < SM_ROLES; r++) { fp.lst[r] = lst[r]; fp.nl[r] = nl[r]; }
         fp.newfa = w->nnew ? -1 : 0;             /* (only sm_note_new makes SM_F_NEW players) */
-        e = fix_squads(w, o, &fills, &fp);
+        e = fix_squads(w, o, &fills, &fp, s);
     }
     if (!e && w->lst) e = lists_add(w, np0, a);  /* (the window's fillers: the next window's lists) */
     if (!e) {
-        uint32_t i;
 #ifdef SM_CHECKS
         {   /* (host builds: nnew is exactly the SM_F_NEW players - the fillers carry SM_F_FILLER, not it; MC 15/11) */
-            uint32_t k = 0;
+            uint32_t k = 0, i;
             for (i = 0; i < w->np; i++) k += (w->pl[i].flags & SM_F_NEW) != 0;
             if (k != w->nnew) sm_check_failed("nnew", k, w->nnew);
         }
 #endif
-        if (w->nnew) {                           /* (sm_note_new's players: the next window's lists, rebuilt whole) */
-            for (i = 0; i < w->np; i++) w->pl[i].flags &= (uint8_t)~SM_F_NEW;
-            w->lst_np = 0;
-        }
-        w->nnew = 0;
         s->phase = 0;
-        w->open = 0;
+        if (--w->nwin) w->open = 1;              /* (row 13: other instances open - the SM_F_NEW players wait for the
+                                                    next begin, as the oracle's lists) */
+        else {
+            if (w->nnew) clear_new(w);           /* (sm_note_new's players: the next window's lists, rebuilt whole) */
+            w->nnew = 0;
+            w->open = 0;
+        }
     }
 out:
     swc_reset(a, mark);
@@ -1096,7 +1135,7 @@ int sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *o, SwcArena *a)
     s.cap = swc_alloc(a, 4u * (w->nkeys ? w->nkeys : 1u));
     s.need = swc_alloc(a, 4u * SM_NEED_MAX);
     if (!s.order || !s.cap || !s.need) { swc_reset(a, mark); return SM_E_NOMEM; }
-    e = sm_window_begin(w, &s, kind, wno, a);
+    e = sm_window_begin(w, &s, kind, wno, 0, 0, a);
     if (!e) e = sm_window_step(w, &s, 0, o, a);
     swc_reset(a, mark);
     return e;
@@ -1553,7 +1592,7 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
     int e = SM_OK;
     if (!w || !s || !a || !s->smed || (nt && !t) || (w->ageing != SM_AGEING_NO && w->ageing != SM_AGEING_SI))
         return SM_E_ARG;
-    if (w->open || w->lg_open) return SM_E_OPEN;
+    if (w->open >= 2 || w->lg_open) return SM_E_OPEN;   /* (row 13: window instances between two buyers may stay open) */
     if (w->nco > SM_MKT_NCO || cs > 0xFFFFu || (native ? cs != w->season : cs != w->season && cs + 1u != w->season)
         || (!w->c6 && (cset || !native)))
         return SM_E_ARG;
@@ -1659,7 +1698,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             }
             if (w->lst) { if ((e = lists_build(w, w->lst, w->nl, a))) goto out; w->lst_np = w->np; }
             s->phase = 0;
-            w->open = 0;
+            w->open = w->nwin ? 1u : 0u;         /* (row 13: the instances still open) */
             break;
         }
         if (s->phase == SE_AGE && s->next == w->nc) {      /* the native group's free agents, canonical order */
@@ -1789,7 +1828,7 @@ int sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, const uint8_t *cset
     uint32_t mark;
     int e;
     if (!w || !o || !a || (nt && !t)) return SM_E_ARG;
-    if (w->open) return SM_E_OPEN;
+    if (w->open >= 2) return SM_E_OPEN;
     mark = a->used;
     s.smed = swc_alloc(a, 4u * (w->nkeys ? w->nkeys : 1u));
     if (!s.smed) return SM_E_NOMEM;

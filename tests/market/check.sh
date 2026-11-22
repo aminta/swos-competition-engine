@@ -15,6 +15,8 @@
 # tables-lc6-<tag>: the same plan with the league driver (league-lc6-<tag>.txt): per-country legs, golden-lc6-.
 # tables-rv-<tag>: option 2, brand0 from revenue (world-rv.smw: the snapshot with SMW1's BRD0 table, the Mod's
 # smw.py --revenue on the sample's synthetic revenue-sample.tsv), golden-rv-.
+# tables-wk-<tag>: row 13, oracle_i.run_weeks with the career in pack career-wk-<tag>.txt: every country's own windows
+# as instances by home group (SMT2 'G' / 'S' / 'X'), C6 ends at each country's E, golden-wk-.
 # SM_RUN_BUDGET (sm_run) applies to every run.
 # sh tests/market/check.sh SM_RUN SAMPLE_DIR OUT_DIR
 set -eu
@@ -46,6 +48,7 @@ for t in "$dir"/tables-*.smt; do
         c6-*) g=c6-; base=${tag#c6-} ;;
         lc6-*) g=lc6-; base=${tag#lc6-}; lg=$(cat "$dir/league-lc6-$base.txt") ;;
         rv-*) g=rv-; base=${tag#rv-}; smw=$dir/world-rv.smw ;;
+        wk-*) g=wk-; base=${tag#wk-} ;;          # row 13: run_weeks (career-wk-<tag>.txt), G / S / X instances
     esac
     prof=${base%-s*}
     seed=${base##*-s}

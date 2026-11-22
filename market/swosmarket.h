@@ -143,6 +143,8 @@ typedef struct {
                                           order sm_note_game made them; saved in NAME.MKT (format 3). NULL / cap 0: no
                                           store (sm_note_game refuses: SM_E_FULL, MC 20/11) */
     uint16_t   ngame, game_cap;        /* (sm_init sets ngame 0; the NAME.MKT reader sets it from the file) */
+    uint8_t    nwin;                   /* row 13 (ABI 9): the open window instances (<= SM_WIN_OPEN_MAX); open is 1 or 3
+                                          iff nwin > 0 (3: one of them has a buyer half done) */
 } SmWorld;
 
 enum { SM_K_SUMMER, SM_K_WINTER, SM_K_SUMMER_FREE, SM_K_WINTER_FREE, SM_K_FREE, SM_K_YOUTH, SM_K_FILLER,
@@ -168,8 +170,14 @@ typedef struct { uint8_t role, why; int16_t lo; } SmNeed;   /* a buyer's need: t
 #define SM_NEED_MAX  (SM_SQUAD_CAP + 11u)  /* a buyer's needs at most: the role targets' gaps + an XI's upgrades */
 
 /* a window in slices (sm_window_begin / sm_window_step): its whole state between two slices. The host owns it and
-   its three arrays and saves it with the world (a fixed record: SM_WIN_SAVE(nc, nkeys) bytes), with the players' flags
-   and the clubs' arrivals / sold_starters as they are (they are the window's too). */
+   its three arrays and saves it with the world, with the players' flags and the clubs' arrivals / sold_starters as
+   they are (they are the window's too).
+   Row 13 (ABI 9, MC 22/11): one SmWin per OPEN window instance - a country group's window (its clubs buy, every
+   club sells), at most SM_WIN_OPEN_MAX open at once (SmWorld.nwin), the host's table packed: the open ones first.
+   Their arrays are shared: one `order` of nc entries the host packs (each instance's buyers in a run of their own
+   - the open groups' clubs are disjoint, so the runs fit), one `cap` (a begin writes its group's level keys), one
+   `need` (only the instance being stepped can have a buyer half done: open 3). NAME.MKT format 4 saves the open
+   records (SM_WIN_HEAD4 + 2 x nbuy each), then cap and need once. */
 typedef struct {
     uint8_t  phase;                    /* 0: no window open, 1: open (the buyers from next on, then the fills) */
     uint8_t  kind;                     /* 0 summer, 1 winter */
@@ -182,7 +190,16 @@ typedef struct {
     uint16_t *order;                   /* host: nc entries - the buyers' clubs in their order */
     int16_t  *cap;                     /* host: 2 x nkeys - per level key, the starters' lower quartile and 95th
                                           percentile at the window's start */
+    uint16_t g;                        /* row 13: the group's id - its smallest home; the draws: stream "winG",
+                                          wno + (g << 16) */
+    uint8_t  grp;                      /* 0: every club (cset NULL: v3i's window, stream "win" wno); 1: the clubs of
+                                          cset's homes */
+    uint8_t  pad;
+    uint8_t  cset[SM_MKT_NCO / 8];     /* the group's homes (a bit a SmClub.home: the clubs.csv country the SMW interns;
+                                          a home without windows of its own is in the default windows' groups) */
 } SmWin;
+#define SM_WIN_OPEN_MAX 48u            /* row 13 (MC 22/11): open instances at most (World 2026-27's real windows:
+                                          43; the Mod's cal.py refuses a world past it) */
 
 /* a season end in slices (sm_season_end_begin / _step): its state between two slices, host-owned, saved with the
    world (SM_SE_SAVE(nkeys) bytes). While one is open sm_compact, sm_note_move and every begin return SM_E_OPEN.
@@ -229,7 +246,9 @@ typedef struct {
 #define SM_LG_SAVE(nc)          (SM_LG_HEAD + 10u * (nc))
 #define SM_LG_BUDGET            4096   /* matches a slice (docs/market.md section 5) */
 #define SM_WIN_HEAD             32u    /* the packed head: phase kind nbuy next kn nn wno rng (ABI 7: 28 -> 32) */
-#define SM_WIN_SAVE(nc, nkeys)  (SM_WIN_HEAD + 2u * (nc) + 4u * (nkeys) + 4u * SM_NEED_MAX)
+#define SM_WIN_SAVE(nc, nkeys)  (SM_WIN_HEAD + 2u * (nc) + 4u * (nkeys) + 4u * SM_NEED_MAX)   /* (format 3's record) */
+#define SM_WIN_HEAD4            72u    /* format 4 (ABI 9): the head + g grp pad cset[32] (+36), padded to 72 */
+#define SM_WIN_SAVE4(nwin, nbuy_sum, nkeys) (SM_WIN_HEAD4 * (nwin) + 2u * (nbuy_sum) + 4u * (nkeys) + 4u * SM_NEED_MAX)
 #define SM_WIN_BUDGET           64     /* needs a slice (item 3b: the unit is one need of a buyer, no longer a buyer;
                                           docs/market.md section 5) */
 #define SM_WIN_IDLE             1      /* the idle slice: one need (MC 15/11: <= 40 ms at 13400 cycles) */
@@ -258,7 +277,12 @@ int  sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);
    step running the next `budget` units - a buyer, or at the end the fills (0: all) - SM_MORE: call again. Any
    budgets give the moves and hashes of sm_window. A step that ends the window checks sm_room first (SM_E_FULL: the
    state as it was, call again with more room). */
-int  sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a);
+int  sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, const uint8_t *cset, uint32_t g, SwcArena *a);
+                                     /* (row 13, ABI 9: cset NULL = every club, as before; else the group's homes -
+                                        a bit a SmClub.home - and g its id. Refused (SM_E_OPEN) on open 2 / 3,
+                                        SM_E_STATE past SM_WIN_OPEN_MAX open. Its clubs' arrivals / sold_starters
+                                        reset, its keys' caps written; every player's LISTED / MOVED as before;
+                                        the SM_F_NEW players join the lists) */
 int  sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *out, SwcArena *a);
 /* the host's own move (the human's), between two steps or outside a window: player pid to club `to` (or SM_FA) for
    `price` (paid by `to`, to its club; 0 for a release or a free agent; fee = game offerAmount units: the Mod's
@@ -437,6 +461,8 @@ typedef struct {
     uint8_t b[128];
     uint8_t ph;
     int8_t err;
+    uint8_t k, f4;                     /* (row 13: the open record being read / written; the file is format 4) */
+    uint16_t oo;                       /* (format 4: the packed order's entries so far) */
 } SmMkt;
 int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const SmLeague *lg, const SmMoves *log,
                 const SmMktHost *h, SmPut put, void *ctx);
@@ -451,12 +477,14 @@ int sm_mkt_end(SmMkt *s);
    exe calls the market ONLY through this table (sm_abi, the image's first bytes), and the blob calls nothing in the
    exe: its data comes in as pointer arguments. SM_ABI_VERSION goes up with any change to the table or to a record
    the host shares (the sz_* fields let the loader check its own header against the blob's). */
-#define SM_ABI_VERSION 8u                 /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
+#define SM_ABI_VERSION 9u                 /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
                                              5: sm_init's season; 6: C6, the per-country season ends;
                                              7: item 3b's need slices (SmWin kn / nn / need, open 3), nnew, the
                                              ageing tri-state; NAME.MKT format 2;
                                              8: game-origin players (MC 20/11): note_game, note_gone, game_rec,
-                                             SmWorld game / ngame / game_cap, SM_F_GAME; NAME.MKT format 3) */
+                                             SmWorld game / ngame / game_cap, SM_F_GAME; NAME.MKT format 3;
+                                             9: row 13's window instances (MC 22/11): window_begin's country set,
+                                             SmWin g / grp / cset, SmWorld nwin; NAME.MKT format 4) */
 typedef struct {
     uint32_t abi, size;                /* SM_ABI_VERSION, sizeof(SmAbi) */
     uint16_t sz[14];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
@@ -464,7 +492,7 @@ typedef struct {
     int  (*init)(SmWorld *w, uint64_t seed, uint8_t profile, uint32_t season, SwcArena *a);
     uint32_t (*room)(const SmWorld *w, int what);
     int  (*window)(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);
-    int  (*window_begin)(SmWorld *w, SmWin *s, int kind, uint32_t wno, SwcArena *a);
+    int  (*window_begin)(SmWorld *w, SmWin *s, int kind, uint32_t wno, const uint8_t *cset, uint32_t g, SwcArena *a);
     int  (*window_step)(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *out, SwcArena *a);
     int  (*note_move)(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t from_seen, SmMoves *block);
     int  (*note_new)(SmWorld *w, uint32_t club, uint16_t nat, uint16_t born, uint8_t role, uint16_t q, uint32_t *pid);
