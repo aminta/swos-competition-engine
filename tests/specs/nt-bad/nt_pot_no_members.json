@@ -466,6 +466,94 @@
     "preset",
     "friendly"
    ]
+  },
+  {
+   "id": "nt.eq",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "EQ",
+     "EQ"
+    ],
+    "en": [
+     "EQ",
+     "EQ"
+    ],
+    "fr": [
+     "EQ",
+     "EQ"
+    ],
+    "de": [
+     "EQ",
+     "EQ"
+    ]
+   },
+   "participants": {
+    "count": 8,
+    "nations": [
+     "ALB",
+     "ARM",
+     "AUT",
+     "BEL",
+     "CRO",
+     "DEN",
+     "ESP",
+     "FRA"
+    ]
+   },
+   "stages": [
+    {
+     "id": "groups",
+     "type": "groups",
+     "groups": 2,
+     "legs": 2,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for"
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2026-09",
+       "w2026-11"
+      ],
+      "days_per_md": 3
+     },
+     "pots": {
+      "from": "rank:t",
+      "overall": "interim",
+      "rows": [
+       {
+        "pot": 0,
+        "pre": "nt.ko:qf"
+       },
+       {
+        "pot": 0,
+        "size": 4,
+        "tier": true
+       },
+       {
+        "pot": 1,
+        "size": 0
+       }
+      ]
+     }
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "groups",
+     "positions": "1",
+     "tag": "qualified"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
   }
  ],
  "rankings": [

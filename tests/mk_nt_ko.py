@@ -4,7 +4,7 @@ import json, copy, glob, os
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 for f in glob.glob("tests/specs/nt-bad/nt_ko_*.json") + glob.glob("tests/specs/nt-bad/nt_ent_*.json") + glob.glob("tests/specs/nt-bad/nt_rank_*.json") \
          + glob.glob("tests/specs/nt-bad/nt_pot_*.json") + glob.glob("tests/specs/nt-bad/nt_band_*.json") + glob.glob("tests/specs/nt-bad/nt_ded_*.json") \
-         + glob.glob("tests/specs/nt-bad/nt_orank_*.json"): os.remove(f)
+         + glob.glob("tests/specs/nt-bad/nt_orank_*.json") + glob.glob("tests/specs/nt-bad/nt_npot_*.json"): os.remove(f)
 b = json.load(open("tests/specs/nt-ok/nt-groups.json"))
 REF = {"doc": "Test regulations", "article": "Art. 1", "url": "https://example.org/reg.pdf"}
 names = lambda n: {l: [n, n] for l in ["it", "en", "fr", "de"]}
@@ -34,8 +34,13 @@ po = {"id": "nt.po", "kind": "tournament", "country": "UEFA", "names": names("PO
       "outcomes": [{"stage": "po", "positions": "1", "tag": "champion"}], "modes": ["career", "season", "preset", "friendly"]}
 B["outcomes"] += [{"stage": "league", "positions": "2", "tag": "qualified", "rank": {"from": 1, "to": 1, "ranking": "t"}},   # ORNK (23/11): the best 2nd
                   {"stage": "league", "positions": "2", "tag": "playoff", "rank": {"from": 2, "to": 2, "ranking": "t"}}]
+EQ = {"id": "nt.eq", "kind": "tournament", "country": "UEFA", "names": names("EQ"), "participants": {"count": 8, "nations": ["ALB", "ARM", "AUT", "BEL", "CRO", "DEN", "ESP", "FRA"]},
+      "stages": [{"id": "groups", "type": "groups", "groups": 2, "legs": 2, "tiebreakers": ["points", "goal_difference", "goals_for"],
+                  "calendar": {"fifa_windows": ["w2026-09", "w2026-11"], "days_per_md": 3},
+                  "pots": {"from": "rank:t", "overall": "interim", "rows": [{"pot": 0, "pre": "nt.ko:qf"}, {"pot": 0, "size": 4, "tier": True}, {"pot": 1, "size": 0}]}}],   # NPOT (23/11)
+      "outcomes": [{"stage": "groups", "positions": "1", "tag": "qualified"}], "modes": ["career", "season", "preset", "friendly"]}
 A["deductions"] = [{"nation": "ALB", "points": 3, "ref": {"doc": "Disciplinary decision", "article": "CEDB decision", "url": "https://example.org/d.pdf"}}]
-ok = copy.deepcopy(b); ok["id"] = "test.ntko"; ok["competitions"] = [A, B, ko, po]
+ok = copy.deepcopy(b); ok["id"] = "test.ntko"; ok["competitions"] = [A, B, ko, po, EQ]
 ok["rankings"] = [{"id": "t", "individual": {"criteria": ["group_position", "points", "goal_difference", "goals_for", "away_goals_for", "wins", "away_wins", "fair_play", "coefficient"],
                    "exclude_vs_last": {"positions": [1, 2, 3], "when": "unequal_group_sizes", "vs_position": 4}, "ref": REF},
                    "interim_overall": {"leagues": ["nt.l.a", "nt.l.b"], "ref": REF},
@@ -118,4 +123,18 @@ twin("nt_orank_too_many", "the stage has 2 groups", lambda t: OR(t)[2]["rank"]._
 twin("nt_orank_not_groups", "is not a groups stage", lambda t: t["competitions"][2]["outcomes"][0].__setitem__("rank", {"from": 1, "to": 1, "ranking": "t"}))
 twin("nt_orank_plain_mix", "a plain row and a ranked row tag a team twice", lambda t: OR(t).append({"stage": "league", "positions": "1-2", "tag": "qualified"}))
 twin("nt_orank_plain_mix_before", "with a ranked row a team is tagged twice", lambda t: OR(t).insert(1, {"stage": "league", "positions": "2", "tag": "qualified"}))
+NP = lambda t: t["competitions"][4]["stages"][0]["pots"]; NR = lambda t: NP(t)["rows"]
+twin("nt_npot_pre_no_tier", "is followed by a 'tier' row", lambda t: NR(t).pop(1))
+twin("nt_npot_pre_not_first", "'pre' is the first row", lambda t: NR(t).insert(0, {"pot": 0, "size": 2}))
+twin("nt_npot_pre_not_ko", "is not a knockout / playoff stage", lambda t: NR(t)[0].__setitem__("pre", "nt.l.a:league"))
+twin("nt_npot_pre_unknown", 'pre: no competition "zz"', lambda t: NR(t)[0].__setitem__("pre", "zz:qf"))
+twin("nt_npot_pot_down", "never go down", lambda t: NR(t).__setitem__(2, {"pot": 0, "size": 0}) or NR(t).__setitem__(1, {"pot": 1, "size": 4, "tier": True}))
+twin("nt_npot_after_rest", "a row after the 'rest' row", lambda t: NR(t).append({"pot": 2, "size": 2}))
+twin("nt_npot_no_size", "a row has a size", lambda t: NR(t)[2].pop("size"))
+twin("nt_npot_count", "pots.rows hold 9 fixed places, the stage has 8 teams", lambda t: NR(t).__setitem__(2, {"pot": 1, "size": 5}))
+twin("nt_npot_bad_from", 'no ranking "zz"', lambda t: NP(t).__setitem__("from", "rank:zz"))
+twin("nt_npot_overall", 'pots.overall is "interim" or "final"', lambda t: NP(t).__setitem__("overall", "mid"))
+twin("nt_npot_fifa_overall", "pots.overall goes with from", lambda t: NP(t).update({"from": "fifa_ranking", "snapshot": "fifa-2024-11-28"}))
+twin("nt_npot_tier_first", "not the first row", lambda t: NR(t).__setitem__(0, {"pot": 0, "size": 4, "tier": True}))
+twin("nt_npot_pre_and_tier", "'pre' or 'tier', not both", lambda t: NR(t)[0].update({"size": 4, "tier": True}))
 twin("nt_orank_no_ranking", "missing 'ranking'", lambda t: OR(t)[2]["rank"].pop("ranking"))

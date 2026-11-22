@@ -112,8 +112,26 @@ static void ko(const char *path)
     TWIN8(0, 2, 0x0003, SWC_E_RANGE);                               /* rank_lo 0 */
     TWIN8(0, 2, 0x0103, SWC_E_RANGE);                               /* rank_hi 3 > the stage's 2 groups */
     TWIN8(0, 0, 0, SWC_OK);                                         /* (sanity: OUTC 0 = nt.l.a position 1, also a groups row) */
-    TWIN8(1, 0, s.noutc - 1, SWC_E_RANGE);                          /* the last OUTC row = nt.po's knockout: not GROUPS */
+    TWIN8(1, 0, s.noutc - 2, SWC_E_RANGE);                          /* nt.po's OUTC row (the one before nt.eq's): a knockout, not GROUPS */
 #undef TWIN8
+    /* NPOT (append-only 23/11): 8-byte rows {stage, pot, size, flags, pad, ref}; PRE (ref = a knock-out stage) + TIER + rest */
+    CHECK(s.nnpot == 3 && s.npot[0].flags == SWC_POT_PRE && s.npot[1].flags == SWC_POT_TIER && s.npot[1].size == 4 && s.npot[2].pot == 1 && !s.npot[2].size);
+    CHECK(s.stages[s.npot[0].ref].type == SWC_ST_PLAYOFF && s.npot[2].ref == 0 && s.stages[s.npot[2].stage].type == SWC_ST_GROUPS);
+#define TWINP(ROW, OFFSET, VAL, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NPOT, &off, &len, &at)); \
+        SWC_BE_WRITE_U16(kotmp + off + (ROW) * 8 + (OFFSET), VAL); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
+    TWINP(0, 4, 0x0101, SWC_E_RESERVED);                            /* pad */
+    TWINP(2, 4, 0x1000, SWC_E_RESERVED);                            /* flags bit 4 */
+    TWINP(2, 0, 0x7FFF, SWC_E_RANGE);                               /* stage */
+    TWINP(2, 0, 0, SWC_E_RANGE);                                    /* stage 0 = nt.l.a's: rows not ascending */
+    TWINP(2, 6, 0x7FFF, SWC_E_RANGE);                               /* ranking */
+    TWINP(0, 6, s.npot[2].stage, SWC_E_RANGE);                      /* PRE ref = a groups stage, not knock-out */
+    TWINP(1, 4, 0x0000, SWC_E_RANGE);                               /* PRE not followed by TIER */
+    TWINP(0, 4, 0x0300, SWC_E_RANGE);                               /* PRE + TIER together */
+    TWINP(1, 2, 0x0000, SWC_E_RANGE);                               /* TIER size 0 */
+    TWINP(1, 2, 0x0204, SWC_E_RANGE);                               /* TIER pot 2, then the rest's pot 1: pots go down */
+    TWINP(2, 4, 0x0C00, SWC_E_RANGE);                               /* FIFA + FINAL */
+    TWINP(2, 4, 0x0400, SWC_OK);                                    /* (sanity: FIFA with ref 0 = a string offset in range) */
+#undef TWINP
 }
 
 static void sample(const char *path);

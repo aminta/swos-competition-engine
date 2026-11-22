@@ -122,6 +122,7 @@ typedef struct { uint32_t tag, off, len; } SwcSection;       /* directory entry,
 #define SWC_S_NRNK  SWC_TAG('N','R','N','K')   /* SwcNrnk: the ranking RULES (criteria, exclusion, leagues, bands; not STATE's NTRANK points) (engine_min 3) */
 #define SWC_S_NDED  SWC_TAG('N','D','E','D')   /* SwcNded: points deductions of a nations competition, each cited (engine_min 3; append-only 22/11) */
 #define SWC_S_ORNK  SWC_TAG('O','R','N','K')   /* SwcOutRank: rank range of a GROUPS outcome row (the best-N at a position; engine_min 3; append-only 23/11) */
+#define SWC_S_NPOT  SWC_TAG('N','P','O','T')   /* SwcPot: draw pots of a nations groups / league_phase stage from a ranking (engine_min 3; append-only 23/11) */
 
 #define SWC_LANGS   4                          /* it, en, fr, de: the order of SwcName.str */
 
@@ -216,6 +217,19 @@ typedef struct { uint16_t comp, slot, points, pad; } SwcNded;
    (1-based, inclusive; rank_hi <= the stage's groups). Rows of one stage + position never overlap in rank. EURO 2016 qualifying:
    position 3 rank 1..1 = qualified, rank 2..9 = play-off. outc ascending. Without an ORNK row an OUTC row tags every team at its positions */
 typedef struct { uint16_t outc; uint8_t rank_lo, rank_hi; uint16_t ranking, pad; } SwcOutRank;
+/* NPOT (append-only, 23/11): the pots of a nations draw, cut from an ordered ranking (EURO 2024 qualifying draw procedure, UEFA
+   20/09/2022; FIFA WC26 UEFA preliminary draw procedures, 28/11/2024). Rows of one stage in order, pot non-decreasing:
+     PRE   pot = the entrants of knock-out stage `ref` (the UNL Finals / QF teams), in ranking order, size 0 = all of them; always
+           followed by a TIER row;
+     TIER  this pot completes the previous pot to `size` (a host among the pre-set shrinks it: "UNL pot 3, pot 1 7");
+     plain the next `size` teams of the ranking not potted yet; size 0 = the rest (last row only).
+   ref (not PRE) = the NRNK ranking (interim overall, or its final overall with SWC_POT_FINAL), or with SWC_POT_FIFA the string
+   offset of a FIFA ranking snapshot id. The non-entrants are not in the stage's draw (hosts, participants). */
+#define SWC_POT_PRE    1
+#define SWC_POT_TIER   2
+#define SWC_POT_FIFA   4
+#define SWC_POT_FINAL  8
+typedef struct { uint16_t stage; uint8_t pot, size, flags, pad; uint16_t ref; } SwcPot;
 #define SWC_SF_H2H_RECURSIVE 2                 /* SwcStage.flags: the stage's h2h is "recursive" (swcc key "h2h"; existing bit, named 22/11) */
 
 /* Tie-breaker criteria (TIEB) and deciders (DECI): dense codes shared with swcc. 0 ends a list. */
@@ -254,6 +268,7 @@ typedef struct {
     const SwcNrnk *nrnk;    uint32_t nnrnk;
     const SwcNded *nded;    uint32_t nnded;
     const SwcOutRank *ornk; uint32_t nornk;
+    const SwcPot *npot;     uint32_t nnpot;
 } SwcSpec;
 
 /* Checks the header, the directory, the hash and every section's bounds and record size, and decodes the records

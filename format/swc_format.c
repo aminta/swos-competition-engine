@@ -103,6 +103,7 @@ const char *swc_layout(uint32_t tag)
     case SWC_S_NRNK: return "2112222";
     case SWC_S_NDED: return "2222";
     case SWC_S_ORNK: return "21122";
+    case SWC_S_NPOT: return "211112";
     default:         return 0;
     }
 }
@@ -208,6 +209,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
     SEC(SWC_S_NRNK, SwcNrnk, nrnk, nnrnk, 0)
     SEC(SWC_S_NDED, SwcNded, nded, nnded, 0)
     SEC(SWC_S_ORNK, SwcOutRank, ornk, nornk, 0)
+    SEC(SWC_S_NPOT, SwcPot, npot, nnpot, 0)
 #undef SEC
     if (!s->nstrs || s->strs[s->nstrs - 1]) return SWC_E_TRUNC;       /* the string table ends with a NUL */
     for (i = 0; i < s->ncomps; i++) {                                  /* cross-references in range */
@@ -242,7 +244,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             (uint32_t)n->host_first + n->nhost > s->nnatn || (uint32_t)n->guest_first + n->nguest > s->nnatn)
             return SWC_E_TRUNC;
     }
-    if ((s->nkoen || s->nkodr || s->nnrnk || s->nnded || s->nornk) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
+    if ((s->nkoen || s->nkodr || s->nnrnk || s->nnded || s->nornk || s->nnpot) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
     {
         uint32_t nrk = 0, nstg = s->nstages;
         for (i = 0; i < s->nnrnk; i++) if (s->nrnk[i].kind == SWC_NRNK_HEAD) nrk++;
@@ -318,6 +320,19 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             if (r->pad) return SWC_E_RESERVED;
             o = &s->outc[r->outc];
             if (s->stages[o->stage].type != SWC_ST_GROUPS || o->from != o->to || o->from < 1 || o->from > 127 || r->rank_hi > s->stages[o->stage].groups) return SWC_E_RANGE;
+        }
+        for (i = 0; i < s->nnpot; i++) {                               /* draw pots (bounds only; sizes and order are swcc's) */
+            const SwcPot *q = &s->npot[i];
+            int same = i && s->npot[i - 1].stage == q->stage, ty;
+            if (q->pad || (q->flags & ~15u)) return SWC_E_RESERVED;
+            if (q->stage >= s->nstages || (i && q->stage < s->npot[i - 1].stage) || (same && q->pot < s->npot[i - 1].pot)) return SWC_E_RANGE;
+            ty = s->stages[q->stage].type;
+            if (ty != SWC_ST_GROUPS && ty != SWC_ST_LEAGUE_PHASE) return SWC_E_RANGE;
+            if (q->flags & SWC_POT_PRE) {
+                if ((q->flags & ~(unsigned)SWC_POT_PRE) || q->ref >= s->nstages || (s->stages[q->ref].type != SWC_ST_KNOCKOUT && s->stages[q->ref].type != SWC_ST_PLAYOFF)) return SWC_E_RANGE;
+                if (i + 1 >= s->nnpot || s->npot[i + 1].stage != q->stage || !(s->npot[i + 1].flags & SWC_POT_TIER)) return SWC_E_RANGE;
+            } else if ((q->flags & SWC_POT_FIFA) ? (q->ref >= s->nstrs || (q->flags & SWC_POT_FINAL)) : q->ref >= nrk) return SWC_E_RANGE;
+            if ((q->flags & SWC_POT_TIER) && (!same || !q->size)) return SWC_E_RANGE;
         }
     }
     return SWC_OK;

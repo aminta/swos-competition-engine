@@ -69,7 +69,7 @@ typedef struct {
     void *stinfo;               /* StageInfo[], all stages in order */
     int nstinfo;
     /* output */
-    Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk;
+    Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
     int nslots, nt_used, ko_used;
     const char *pending_stage;   /* the first schedule:"pending" stage (a real build refuses it) */
@@ -1195,11 +1195,79 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
         pathf(p2, sizeof p2, "%s.pots", sp);
         if (!is_nt) ERR(v, p2, "pots.from \"fifa_ranking\" belongs to a nations competition");
         if (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) ERR(v, p2, "pots go on a groups or league_phase stage");
+        JNode *rows = opt(c, v, "rows", J_ARR, p2), *ov = opt(c, v, "overall", J_STR, p2);
+        int fifa, rix = -1, fin = 0;
         fr = need(c, v, "from", J_STR, p2);
-        if (fr && strcmp(fr->str, "fifa_ranking")) ERR(fr, p2, "pots.from must be \"fifa_ranking\" (no other pot source in this schema yet)");
+        fifa = fr && !strcmp(fr->str, "fifa_ranking");
+        if (fr && !fifa && strncmp(fr->str, "rank:", 5)) ERR(fr, p2, "pots.from is \"fifa_ranking\" or \"rank:<id>\" (a ranking of the world's 'rankings')");
+        if (fr && !fifa && !strncmp(fr->str, "rank:", 5) && (rix = ranking_index(c, fr->str + 5)) < 0) ERR(fr, p2, "pots.from: no ranking \"%s\" in the world's 'rankings'", fr->str + 5);
         sn = json_get(v, "snapshot");
-        if (fr && !strcmp(fr->str, "fifa_ranking") && (!sn || sn->type != J_STR || !*sn->str))
+        if (fifa && (!sn || sn->type != J_STR || !*sn->str))
             ERR(v, p2, "pots.from \"fifa_ranking\" needs a 'snapshot' id (never a live ranking)");
+        if (!fifa && sn) ERR(sn, p2, "pots.snapshot goes with from \"fifa_ranking\"");
+        if (ov) {
+            if (fifa || !rows) ERR(ov, p2, "pots.overall goes with from \"rank:<id>\" and rows");
+            else if (!strcmp(ov->str, "final")) fin = 1;
+            else if (strcmp(ov->str, "interim")) ERR(ov, p2, "pots.overall is \"interim\" or \"final\"");
+        }
+        if (rows) {                                          /* NPOT (append-only 23/11): the pot cut, from the cited draw procedure */
+            JNode *q;
+            int qi = 0, last = -1, prev_pre = 0, rest = 0, fixed = 0, bad = 0, me = (int)(c->stag.n / sizeof(SwcStage));
+            uint16_t ref = (uint16_t)(fifa ? (sn && sn->type == J_STR ? str_add(c, sn->str) : 0) : rix < 0 ? 0 : rix);
+            if (fifa && sn && sn->type == J_STR && str_add(c, sn->str) > 0xFFFF) { ERR(sn, p2, "pots.snapshot: the string table is past 64 KB"); bad = 1; }
+            if (!is_nt || (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) || !fr || (!fifa && rix < 0)) bad = 1;
+            if (!rows->n) { ERR(rows, p2, "pots.rows: at least one row"); bad = 1; }
+            for (q = rows->child; q; q = q->next, qi++) {
+                JNode *pt = need(c, q, "pot", J_NUM, p2), *sz = opt(c, q, "size", J_NUM, p2), *pre = opt(c, q, "pre", J_STR, p2), *ti = opt(c, q, "tier", J_BOOL, p2);
+                long pot = 0, size = 0;
+                int tier = ti && ti->b, gs = -1;
+                SwcPot r;
+                char p3[360];
+                snprintf(p3, sizeof p3, "%s.rows[%d]", p2, qi);
+                if (!int_in(c, pt, "pot", p3, 0, 15, &pot) || (sz && !int_in(c, sz, "size", p3, 0, 255, &size))) { bad = 1; continue; }
+                if (rest) { ERR(q, p3, "a row after the 'rest' row (size 0)"); bad = 1; }
+                if (pot < last || (qi == 0 && pot)) { ERR(pt, p3, "pots start at 0 and never go down (pot %ld after %d)", pot, last); bad = 1; }
+                if (prev_pre && !tier) { ERR(q, p3, "a 'pre' row is followed by a 'tier' row (the tier fixes the count)"); bad = 1; }
+                if (pre) {
+                    char cid[64]; const char *colon = strchr(pre->str, ':'); int k;
+                    if (qi) { ERR(pre, p3, "'pre' is the first row of the pots"); bad = 1; }
+                    if (tier) { ERR(q, p3, "a row is 'pre' or 'tier', not both"); bad = 1; }
+                    if (!colon || (size_t)(colon - pre->str) >= sizeof cid) { ERR(pre, p3, "pre is \"competition:stage\" (a knock-out stage whose entrants are the pre-set)"); bad = 1; }
+                    else {
+                        memcpy(cid, pre->str, (size_t)(colon - pre->str)); cid[colon - pre->str] = 0;
+                        k = find_comp(c, cid);
+                        if (k < 0) { ERR(pre, p3, "pre: no competition \"%s\" in this world", cid); bad = 1; }
+                        else if ((gs = stage_gindex(c, k, colon + 1)) < 0) { ERR(pre, p3, "pre: no stage \"%s\" in %s", colon + 1, cid); bad = 1; }
+                        else if (!comp_nations(c, k, 0)) { ERR(pre, p3, "pre: %s is not a nations competition", cid); bad = 1; }
+                        else {
+                            JNode *s0 = json_get(c->comps[k], "stages")->child, *ty, *id;
+                            for (; s0; s0 = s0->next) if ((id = json_get(s0, "id")) && id->type == J_STR && !strcmp(id->str, colon + 1)) break;
+                            ty = s0 ? json_get(s0, "type") : NULL;
+                            if (!ty || ty->type != J_STR || (strcmp(ty->str, "knockout") && strcmp(ty->str, "playoff"))) { ERR(pre, p3, "pre: %s is not a knockout / playoff stage", pre->str); bad = 1; }
+                        }
+                    }
+                } else if (tier) {
+                    if (!qi) { ERR(q, p3, "a 'tier' row completes the previous pot: not the first row"); bad = 1; }
+                    if (!size) { ERR(q, p3, "a 'tier' row has a size"); bad = 1; }
+                    fixed += (int)size;
+                } else if (!sz) { ERR(q, p3, "a row has a size (0 = the rest)"); bad = 1; }
+                else if (!size) rest = 1;
+                else fixed += (int)size;
+                if (!pre && !tier && qi && prev_pre) bad = 1;
+                prev_pre = pre != NULL;
+                last = (int)pot;
+                memset(&r, 0, sizeof r);
+                r.stage = (uint16_t)me; r.pot = (uint8_t)pot; r.size = (uint8_t)size;
+                r.flags = (uint8_t)((pre ? SWC_POT_PRE : 0) | (tier ? SWC_POT_TIER : 0) | (!pre && fifa ? SWC_POT_FIFA : 0) | (!pre && fin ? SWC_POT_FINAL : 0));
+                r.ref = pre ? (uint16_t)(gs < 0 ? 0 : gs) : ref;
+                if (!bad) bput(&c->npot, &r, sizeof r);
+                unknown_keys(c, q, p3);
+            }
+            if (prev_pre) { ERR(rows, p2, "a 'pre' row is followed by a 'tier' row (the tier fixes the count)"); bad = 1; }
+            if (!bad && s->teams && (rest ? fixed >= s->teams : fixed != s->teams))
+                ERR(rows, p2, "pots.rows hold %d fixed places%s, the stage has %d teams", fixed, rest ? " before the rest" : "", s->teams);
+            if (!bad) c->ko_used = 1;
+        }
         unknown_keys(c, v, p2);
     }
     if ((v = opt(c, st, "h2h", J_STR, sp))) {
@@ -1857,7 +1925,7 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
         { SWC_S_STAG, &c->stag }, { SWC_S_ENTR, &c->entr }, { SWC_S_TIEB, &c->tieb }, { SWC_S_DECI, &c->deci },
         { SWC_S_ROUN, &c->roun }, { SWC_S_OUTC, &c->outc }, { SWC_S_REG, &c->reg }, { SWC_S_META, &c->meta },
         { SWC_S_FIXT, &c->fixt }, { SWC_S_GRPS, &c->grps }, { SWC_S_SRCE, &c->srce }, { SWC_S_NATN, &c->natn },
-        { SWC_S_NTCP, &c->ntcp }, { SWC_S_KOEN, &c->koen }, { SWC_S_KODR, &c->kodr }, { SWC_S_NRNK, &c->nrnk }, { SWC_S_NDED, &c->nded }, { SWC_S_ORNK, &c->ornk } };
+        { SWC_S_NTCP, &c->ntcp }, { SWC_S_KOEN, &c->koen }, { SWC_S_KODR, &c->kodr }, { SWC_S_NRNK, &c->nrnk }, { SWC_S_NDED, &c->nded }, { SWC_S_ORNK, &c->ornk }, { SWC_S_NPOT, &c->npot } };
     int ns = (int)(sizeof sec / sizeof sec[0]), i;
     while (ns > 13 && !sec[ns - 1].b->n) ns--;           /* sections added after the first release: only when used */
     Buf out = { 0 };
@@ -2034,7 +2102,7 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
     json_free(proot);
     free(c->clubs); free(c->comps); free(st);
     free(c->strs.p); free(c->names.p); free(c->club.p); free(c->comp.p); free(c->stag.p); free(c->entr.p);
-    free(c->tieb.p); free(c->deci.p); free(c->roun.p); free(c->outc.p); free(c->reg.p); free(c->meta.p); free(c->fixt.p); free(c->grps.p); free(c->srce.p); free(c->natn.p); free(c->ntcp.p); free(c->koen.p); free(c->kodr.p); free(c->nrnk.p); free(c->nded.p); free(c->ornk.p);
+    free(c->tieb.p); free(c->deci.p); free(c->roun.p); free(c->outc.p); free(c->reg.p); free(c->meta.p); free(c->fixt.p); free(c->grps.p); free(c->srce.p); free(c->natn.p); free(c->ntcp.p); free(c->koen.p); free(c->kodr.p); free(c->nrnk.p); free(c->nded.p); free(c->ornk.p); free(c->npot.p);
     return c->errors;
 }
 
