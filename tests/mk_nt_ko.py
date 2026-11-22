@@ -27,7 +27,8 @@ po = {"id": "nt.po", "kind": "tournament", "country": "UEFA", "names": names("PO
           {"from": "rank:t", "where": {"league": "nt.l.b", "group_pos": 2}, "rank": "11-12", "count": 2, "ref": REF}],
                   "rounds": [{"ties": 2, "legs": 2, "home": "lower_league_first_leg", "pairing": "seeded", "decider": ["aggregate", "extra_time", "penalties"],
                               "draw": {"pots": [{"id": "higher", "selectors": [0]}, {"id": "lower", "selectors": [1]}], "leg1_host": "lower_league", "ref": REF}},
-                             {"ties": 1, "legs": 1, "home": "neutral", "pairing": "draw", "decider": ["penalties"]}],
+                             {"ties": 1, "legs": 1, "home": "neutral", "pairing": "draw", "decider": ["penalties"],
+                              "third_place": {"decider": ["penalties"], "ref": REF}}],
                   "calendar": {"fifa_windows": ["w2027-03"], "days_per_md": 3}}],
       "outcomes": [{"stage": "po", "positions": "1", "tag": "champion"}], "modes": ["career", "season", "preset", "friendly"]}
 ok = copy.deepcopy(b); ok["id"] = "test.ntko"; ok["competitions"] = [A, B, ko, po]
@@ -86,3 +87,12 @@ twin("nt_band_source_kind", "naming things of this world", lambda t: BANDS(t)[0]
 twin("nt_band_no_sources", "missing 'sources'", lambda t: BANDS(t)[0].pop("sources"))
 twin("nt_ko_bracket", 'pairing "bracket": not in the nations stage driver', lambda t: PO(t)["rounds"][1].__setitem__("pairing", "bracket"))
 twin("nt_ko_open_draw_entrants", "an open round-0 draw over selector entrants", lambda t: (R0(t).pop("draw"), R0(t).__setitem__("pairing", "draw")))
+TP = lambda t: PO(t)["rounds"][1]
+twin("nt_third_two_ties", "third_place goes on a single-tie round", lambda t: PO(t)["rounds"][0].__setitem__("third_place", {"decider": ["penalties"], "ref": R}))
+twin("nt_third_club_comp", "third_place belongs to a nations competition", lambda t: t["competitions"].append(
+    {"id": "club.c", "kind": "tournament", "country": "TST", "names": names("C"), "participants": {"count": 2, "clubs": []}, "stages": [
+     {"id": "k", "type": "knockout", "rounds": [{"ties": 1, "legs": 1, "home": "neutral", "pairing": "draw", "decider": ["penalties"], "third_place": {"decider": ["penalties"], "ref": R}}]}],
+     "modes": ["career"]}))
+twin("nt_third_empty_decider", "decider: at least one entry", lambda t: TP(t)["third_place"].__setitem__("decider", []))
+twin("nt_third_unknown_key", "unknown member 'legs'", lambda t: TP(t)["third_place"].__setitem__("legs", 2))
+twin("nt_third_no_ref", "'ref'", lambda t: TP(t)["third_place"].pop("ref"))

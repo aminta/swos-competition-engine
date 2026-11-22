@@ -405,7 +405,17 @@
        "pairing": "draw",
        "decider": [
         "penalties"
-       ]
+       ],
+       "third_place": {
+        "decider": [
+         "penalties"
+        ],
+        "ref": {
+         "doc": "Test regulations",
+         "article": "Art. 1",
+         "url": "https://example.org/reg.pdf"
+        }
+       }
       }
      ],
      "calendar": {
