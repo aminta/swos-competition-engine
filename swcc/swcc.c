@@ -1141,7 +1141,7 @@ static void group_draw(C *c, JNode *v, const char *path, int ngroups, int maxpot
     static const char *const BUILTIN[] = { "qf_winner", "qf_loser", "unl_po" };
     const char *tagn[8] = { 0 };
     JNode *r;
-    int i = 0, k, me = (int)(c->stag.n / sizeof(SwcStage)), tmax = -1, ntag = 3, npair = 0;
+    int i = 0, k, me = (int)(c->stag.n / sizeof(SwcStage)), tmax = -1, ntag = 3, npair = 0, ncap = 0;
     uint16_t px[32], py[32];
     char p3[380];
     for (k = 0; k < 3; k++) tagn[k] = BUILTIN[k];
@@ -1192,6 +1192,7 @@ static void group_draw(C *c, JNode *v, const char *path, int ngroups, int maxpot
                 long a;
                 if (!int_in(c, cap, "cap", p3, 1, 15, &a)) bad = 1;
                 g.a = (uint8_t)a; g.lo = (uint8_t)lo; g.hi = (uint8_t)hi;
+                if (!bad && ++ncap > 8) { ERR(cap, p3, "at most 8 cap rules in one stage's draw (the engine's look-ahead keeps 8)"); bad = 1; }
                 if (!bad) bput(&c->ngdr, &g, sizeof g);
             } else if (!bad) {                                          /* range: never outside lo..hi */
                 if (lo > 0) { g.lo = 0; g.hi = (uint8_t)(lo - 1); bput(&c->ngdr, &g, sizeof g); }

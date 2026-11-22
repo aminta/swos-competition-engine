@@ -176,3 +176,4 @@ NAT16 = ["ALB", "ARM", "AUT", "BEL", "CRO", "DEN", "ESP", "FRA", "GER", "ITA", "
 twin("nt_gdr_33_pairs", "at most 32 clash + travel pairs", lambda t: GD(t).extend(
     {"travel": [a, b], "max": 1, "ref": REF} for a, b in [(a, b) for i, a in enumerate(NAT16) for b in NAT16[i + 1:]
                                                           if {a, b} not in ({"ALB", "ESP"}, {"BEL", "FRA"}, {"ARM", "AUT"})][:30]))
+twin("nt_gdr_9_caps", "at most 8 cap rules", lambda t: GD(t).extend({"cap": 2, "pot": 1, "groups": "A", "ref": REF} for _ in range(7)))
