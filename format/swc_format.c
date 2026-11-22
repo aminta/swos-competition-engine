@@ -159,6 +159,21 @@ static SwcStatus section(SwcSpec *s, SwcArena *a, uint32_t tag, uint32_t rec, co
     return required ? SWC_E_MISSING : SWC_OK;
 }
 
+/* the PATHS position of ROUN r: 0 / 1 = round 0 / 1 of its stage with pairing PATHS (1 only after a PATHS round 0), else -1 */
+static int paths_k(const SwcSpec *s, uint32_t r)
+{
+    uint32_t i;
+    for (i = 0; i < s->nstages; i++) {
+        const SwcStage *g = &s->stages[i];
+        uint32_t k = r - g->first_round;
+        if (g->nrounds && r >= g->first_round && k < g->nrounds && (g->type == SWC_ST_KNOCKOUT || g->type == SWC_ST_PLAYOFF)) {
+            if (s->rounds[r].pairing != SWC_PAIR_PATHS || k > 1 || (k && s->rounds[r - 1].pairing != SWC_PAIR_PATHS)) return -1;
+            return (int)k;
+        }
+    }
+    return -1;
+}
+
 SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
 {
     const uint8_t *b = (const uint8_t *)bin;
@@ -248,12 +263,24 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
     }
     if ((s->nkoen || s->nkodr || s->nnrnk || s->nnded || s->nornk || s->nnpot || s->nngdr) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
     {
-        uint32_t nrk = 0, nstg = s->nstages;
+        uint32_t nrk = 0, nstg = s->nstages, v4 = s->h.engine_min >= SWC_VERSION_NT4;
         for (i = 0; i < s->nnrnk; i++) if (s->nrnk[i].kind == SWC_NRNK_HEAD) nrk++;
+        for (i = 0; i < s->nrounds; i++) {                             /* PATHS (engine_min 4): single legs, round 1 = half of round 0 */
+            const SwcRound *r = &s->rounds[i];
+            int k;
+            if (r->pairing != SWC_PAIR_PATHS) continue;
+            if (!v4) return SWC_E_RESERVED;
+            k = paths_k(s, i);
+            if (k < 0 || r->legs != 1 || !r->ties || (k ? s->rounds[i - 1].ties != 2u * r->ties : r->ties & 1)) return SWC_E_RANGE;
+        }
         for (i = 0; i < s->nkoen; i++) {
             const SwcKoen *k = &s->koen[i];
-            if (k->stage >= nstg || k->kind > SWC_KOEN_RESULT || k->sel > 7) return SWC_E_RANGE;
-            if (k->kind == SWC_KOEN_POS) {
+            if (k->stage >= nstg || k->kind > SWC_KOEN_RESULT) return SWC_E_RANGE;
+            if (k->sel > 7) {                                          /* EXCL / FILL (engine_min 4): RANK, `from` = a GROUPS stage */
+                if (!v4 || k->kind != SWC_KOEN_RANK || !SWC_KOEN_EXCL(k->sel)) return SWC_E_RESERVED;
+                if (k->from >= nstg || s->stages[k->from].type != SWC_ST_GROUPS || k->league >= s->ncomps || k->rank_lo < 1 ||
+                    k->rank_hi < k->rank_lo || k->count < 1) return SWC_E_RANGE;
+            } else if (k->kind == SWC_KOEN_POS) {
                 if (k->from >= nstg) return SWC_E_RANGE;
                 if (k->league != 0xFFFF || k->rank_lo || k->rank_hi || !k->pos_mask) return SWC_E_RESERVED;
             } else if (k->kind == SWC_KOEN_RANK) {
@@ -271,9 +298,12 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         }
         for (i = 0; i < s->nkodr; i++) {
             const SwcKodr *d = &s->kodr[i];
-            if (d->round >= s->nrounds || d->kind > SWC_KODR_THIRD) return SWC_E_RANGE;
+            if (d->round >= s->nrounds || d->kind > SWC_KODR_RPOT) return SWC_E_RANGE;
             if (d->d) return SWC_E_RESERVED;
-            if (d->kind == SWC_KODR_DRAW) {
+            if (d->kind == SWC_KODR_RPOT) {                            /* engine_min 4, on a PATHS round 0 only */
+                if (!v4) return SWC_E_RESERVED;
+                if (d->idx > 3 || d->a > 7 || !d->b || d->c > 1 || paths_k(s, d->round) != 0) return SWC_E_RANGE;
+            } else if (d->kind == SWC_KODR_DRAW) {
                 if (d->a & ~(uint32_t)(SWC_KODR_F_DIFFGROUP | SWC_KODR_F_LEG1POT) || d->idx) return SWC_E_RESERVED;
                 if ((d->a & SWC_KODR_F_LEG1POT) ? d->b >= d->c : d->b != 0xFFFF) return SWC_E_RANGE;
             } else if (d->kind == SWC_KODR_POT) {
@@ -338,7 +368,11 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         }
         for (i = 0; i < s->nngdr; i++) {                               /* group draw rules (bounds; the rules' sense is swcc's) */
             const SwcGdr *q = &s->ngdr[i];
-            if (q->stage >= s->nstages || (i && q->stage < s->ngdr[i - 1].stage) || s->stages[q->stage].type != SWC_ST_GROUPS) return SWC_E_RANGE;
+            if (q->stage >= s->nstages || (i && q->stage < s->ngdr[i - 1].stage)) return SWC_E_RANGE;
+            if (s->stages[q->stage].type != SWC_ST_GROUPS) {           /* the clashes of a PATHS draw (engine_min 4) */
+                if (s->h.engine_min < SWC_VERSION_NT4) return SWC_E_RESERVED;
+                if (q->kind != SWC_GDR_PAIR || q->a || !s->stages[q->stage].nrounds || paths_k(s, s->stages[q->stage].first_round) != 0) return SWC_E_RANGE;
+            }
             if (q->kind == SWC_GDR_CAP) {
                 if (!q->x || q->y || q->lo > q->hi || q->hi >= s->stages[q->stage].groups) return SWC_E_RANGE;
             } else if (q->kind == SWC_GDR_PAIR) {

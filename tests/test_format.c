@@ -158,6 +158,65 @@ static void ko(const char *path)
 #undef TWING
 }
 
+/* WC26 European play-offs (engine_min 4, MC GO 23/11): nt-po.json = nt-ko.json + nt.wpo (stage 5, rounds 3-4): KOEN RANK sel EXCL 1-2 + FILL
+   with from = nt.eq:groups (stage 4), KODR RPOT x 4 on round 3, ROUN pairing PATHS on rounds 3 / 4, an NGDR clash on stage 5 */
+static void po(const char *path)
+{
+    static uint8_t mem3[65536];
+    SwcArena a3; SwcSpec s;
+    uint32_t n, off, len, at, i, nr = 0;
+    FILE *f = fopen(path, "rb");
+    n = f ? (uint32_t)fread(kobuf, 1, sizeof kobuf, f) : 0;
+    if (f) fclose(f);
+    CHECK(n > 32);
+    swc_init(&a3, mem3, sizeof mem3);
+    CHECK(swc_spec_open(&s, kobuf, n, &a3) == SWC_OK);
+    CHECK(s.h.engine_min == SWC_VERSION_NT4 && SWC_VERSION >= SWC_VERSION_NT4 && s.nkoen == 5 && s.nngdr == 9 && s.nrounds == 5);
+    CHECK(s.koen[4].kind == SWC_KOEN_RANK && s.koen[4].sel == (1 | SWC_KOEN_F_FILL | 3 << 4) && SWC_KOEN_EXCL(s.koen[4].sel) == 3);
+    CHECK(s.koen[4].from == 4 && s.stages[4].type == SWC_ST_GROUPS && s.koen[4].league == 0 && s.koen[4].rank_hi == 16 && s.koen[4].count == 2);
+    for (i = 0; i < s.nkodr; i++) if (s.kodr[i].kind == SWC_KODR_RPOT) { CHECK(s.kodr[i].round == 3 && s.kodr[i].idx == nr && s.kodr[i].b == 1 && s.kodr[i].c == (nr == 3)); nr++; }
+    CHECK(nr == 4 && s.rounds[3].pairing == SWC_PAIR_PATHS && s.rounds[4].pairing == SWC_PAIR_PATHS && s.rounds[3].ties == 2 && s.rounds[4].ties == 1);
+    CHECK(s.ngdr[8].stage == 5 && s.ngdr[8].kind == SWC_GDR_PAIR && !s.ngdr[8].a && s.stages[5].first_round == 3);
+    /* engine_min 3: every new value refused (ROUN PATHS first; then, with the pairings back to 0, the KOEN bits; then RPOT; then NGDR) */
+    memcpy(kotmp, kobuf, n); SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT3); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);
+    CHECK(dir_find(kotmp, SWC_S_ROUN, &off, &len, &at));
+    kotmp[off + 3 * 8 + 6] = 0; kotmp[off + 4 * 8 + 6] = 0; rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);   /* KOEN sel bits */
+    CHECK(dir_find(kotmp, SWC_S_KOEN, &off, &len, &at));
+    kotmp[off + 4 * 12 + 11] = 1; SWC_BE_WRITE_U16(kotmp + off + 4 * 12 + 4, 0); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);   /* RPOT */
+    { uint8_t v4[16384]; memcpy(v4, kotmp, n); SWC_BE_WRITE_U16(v4 + 6, SWC_VERSION_NT4); rehash(v4, n); CHECK(open_ko(v4, n) == SWC_E_RANGE); }   /* (RPOT off PATHS) */
+#define TWIN(TAG, RS, ROW, OFFSET, VAL, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, TAG, &off, &len, &at)); \
+        SWC_BE_WRITE_U16(kotmp + off + (ROW) * (RS) + (OFFSET), VAL); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
+    TWIN(SWC_S_KOEN, 12, 4, 10, 0x0208, SWC_E_RESERVED);            /* FILL without EXCL */
+    TWIN(SWC_S_KOEN, 12, 4, 2, 0x0001, SWC_E_RESERVED);             /* EXCL on a POS row */
+    TWIN(SWC_S_KOEN, 12, 4, 4, 2, SWC_E_RANGE);                     /* EXCL from = nt.ko:qf, not a GROUPS stage */
+    TWIN(SWC_S_KOEN, 12, 4, 4, 0x7FFF, SWC_E_RANGE);                /* EXCL from out of range */
+    TWIN(SWC_S_KOEN, 12, 4, 6, 0x7FFF, SWC_E_RANGE);                /* league */
+    TWIN(SWC_S_KOEN, 12, 4, 8, 0x0201, SWC_E_RANGE);                /* rank_lo > rank_hi */
+    TWIN(SWC_S_KOEN, 12, 4, 4, 0, SWC_OK);                          /* (sanity: nt.l.a:league is a GROUPS stage too) */
+    TWIN(SWC_S_KODR, 12, 6, 2, 0x0504, SWC_E_RANGE);                /* RPOT idx 4 */
+    TWIN(SWC_S_KODR, 12, 6, 4, 8, SWC_E_RANGE);                     /* RPOT selector 8 */
+    TWIN(SWC_S_KODR, 12, 6, 6, 0, SWC_E_RANGE);                     /* RPOT size 0 */
+    TWIN(SWC_S_KODR, 12, 6, 8, 2, SWC_E_RANGE);                     /* RPOT source 2 */
+    TWIN(SWC_S_KODR, 12, 6, 10, 1, SWC_E_RESERVED);                 /* RPOT d */
+    TWIN(SWC_S_KODR, 12, 6, 0, 4, SWC_E_RANGE);                     /* RPOT on round 1 of the paths */
+    TWIN(SWC_S_KODR, 12, 6, 0, 2, SWC_E_RANGE);                     /* RPOT on a seeded round */
+    TWIN(SWC_S_KODR, 12, 6, 2, 0x0600, SWC_E_RANGE);                /* KODR kind 6 */
+    TWIN(SWC_S_ROUN, 8, 3, 2, 0x0201, SWC_E_RANGE);                 /* PATHS legs 2 */
+    TWIN(SWC_S_ROUN, 8, 3, 0, 3, SWC_E_RANGE);                      /* PATHS round 0 odd ties */
+    TWIN(SWC_S_ROUN, 8, 4, 0, 2, SWC_E_RANGE);                      /* PATHS round 1 != half of round 0 */
+    TWIN(SWC_S_ROUN, 8, 3, 6, 0x0100, SWC_E_RANGE);                 /* round 1 PATHS after a seeded round 0 */
+    TWIN(SWC_S_ROUN, 8, 2, 6, 0x0500, SWC_E_RANGE);                 /* PATHS on a round 1 (nt.po) after a seeded round 0 */
+    TWIN(SWC_S_NGDR, 10, 8, 2, 0x0201, SWC_E_RANGE);                /* a travel pair on the paths stage */
+    TWIN(SWC_S_NGDR, 10, 8, 2, 0x0100, SWC_E_RANGE);                /* a CAP on the paths stage */
+    TWIN(SWC_S_NGDR, 10, 8, 0, 6, SWC_E_RANGE);                     /* stage out of range */
+    memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NGDR, &off, &len, &at));      /* a clash on nt.po (no PATHS round 0): rows ordered, still refused */
+    { CHECK(dir_find(kotmp, SWC_S_ROUN, &off, &len, &at)); kotmp[off + 3 * 8 + 6] = 1; kotmp[off + 4 * 8 + 6] = 1; }
+    CHECK(dir_find(kotmp, SWC_S_KODR, &off, &len, &at));
+    for (i = 6; i < 10; i++) { kotmp[off + i * 12 + 2] = SWC_KODR_PAIR; kotmp[off + i * 12 + 3] = (uint8_t)i; SWC_BE_WRITE_U16(kotmp + off + i * 12 + 8, 0); }
+    rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);
+#undef TWIN
+}
+
 static void sample(const char *path);
 
 int main(int argc, char **argv)
@@ -223,6 +282,7 @@ int main(int argc, char **argv)
     if (argc > 1) sample(argv[1]);
     if (argc > 2) nations(argv[2]);
     if (argc > 3) ko(argv[3]);
+    if (argc > 4) po(argv[4]);
     printf("test_format: %s\n", fails ? "FAILED" : "all passed");
     return fails != 0;
 }

@@ -14,7 +14,8 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0003          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION        0x0004          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION_NT4    0x0004          /* engine_min of a spec that uses KOEN sel bits 3..7, KODR RPOT, ROUN pairing PATHS or NGDR on a knockout stage (WC26 play-offs) */
 #define SWC_VERSION_NT3    0x0003          /* engine_min of a spec that uses KOEN / KODR / NRNK (nations knockouts + rankings) */
 #define SWC_VERSION_NT     0x0002          /* engine_min of a spec with a nations competition (older specs keep 1; final value set at merge) */
 #define SWC_FORMAT         2               /* binary spec format (2: big-endian; 1 was little-endian, S0 only) */
@@ -199,6 +200,18 @@ typedef struct { uint16_t stage; uint8_t kind, pos_mask; uint16_t from, league; 
 enum { SWC_KODR_DRAW = 0, SWC_KODR_POT = 1, SWC_KODR_PAIR = 2, SWC_KODR_RPAIR = 3, SWC_KODR_THIRD = 4 };   /* RPAIR: a ranked pair, a / b = sel | order << 8 of home / away */
 /* THIRD (append-only, MC 22/11): the round (a single-tie last round) also has a third-place match between the previous round's losers;
    a = the DECI offset of ITS decider list (UNL 2026/27 Art. 18.03: penalties only, while the final has extra time + penalties), idx b c d 0 */
+/* WC26 European play-offs (engine_min 4, MC GO 23/11; FIFA WC26 UEFA Additional Competition Information pt 3, 7, 9):
+     KOEN RANK sel bits 4..7 (EXCL): teams at group positions 1..4 of the GROUPS stage `from` are skipped (`from` = that stage, not a
+       ranking: the walk is the interim overall ranking over the UNL leagues from comp `league` on); bit 3 (FILL, needs EXCL): fewer than
+       `count` at pos_mask -> the best-ranked others (any position, same exclusion). The selector index stays sel & 7.
+     KODR RPOT (5): pot idx (0..3) of a PATHS round 0 = the `b` (size) best not-yet-potted teams of selector a, by c = 0 the game's FIFA
+       ranking at the draw / 1 the selector's order; d = 0.
+     ROUN pairing PATHS (5): round 0 = ties / 2 paths drawn (pots 1 -> 4, first available path, NGDR PAIR a = 0 clashes of the stage);
+       tie 2p = pot 1 v pot 4, 2p + 1 = pot 2 v pot 3; round 1 (PATHS) = one tie per path, its host drawn with round 0. */
+enum { SWC_KODR_RPOT = 5 };
+#define SWC_KOEN_F_FILL  8                     /* KOEN sel bit 3 */
+#define SWC_KOEN_EXCL(sel) ((sel) >> 4)        /* KOEN sel bits 4..7: excluded group positions 1..4 */
+#define SWC_PAIR_PATHS   5                     /* SwcRound.pairing: swcc PAIRS "draw", "seeded", "bracket", "fixed", "ranked", "paths" */
 #define SWC_KODR_F_DIFFGROUP 1                 /* DRAW.a bit0: constraint different_group */
 #define SWC_KODR_F_LEG1POT   2                 /* DRAW.a bit1: leg1_host names a pot (else "lower_league", b = 0xFFFF) */
 typedef struct { uint16_t round; uint8_t kind, idx; uint16_t a, b, c, d; } SwcKodr;
@@ -239,6 +252,7 @@ typedef struct { uint16_t stage; uint8_t pot, size, flags, pad; uint16_t ref; } 
      CAP   at most a slots with class & x in each group lo..hi; a = 0 = never there (swcc's group "range" = CAP 0 on its complement);
      PAIR  NT registry slots x, y: a = 0 never in one group (clash); a > 0 a travel pair, at most a such pairs per group (one a per stage);
      TAG   slot x gets tag bit a (3..7) (the winter venues).
+   PAIR a = 0 rows may also sit on a knockout / playoff stage whose round 0 is PATHS (engine_min 4: the paths' clashes).
    Rows of one stage together, stage ascending. lo..hi < the stage's groups (CAP); y = 0 and lo = hi = 0 where unused. */
 #define SWC_GDR_CAP   1
 #define SWC_GDR_PAIR  2
