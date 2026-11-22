@@ -1056,9 +1056,14 @@ int32_t sr_split_entry(const sr_split_spec *sp, const uint8_t *table, int32_t nt
 /* level: what settles a tie still level -- only the slot-4 contest byte's (the Mod's gplay.c LV_* values, checked by
  * tests/rules/port_lv.sh against a Mod checkout): extra time then penalties / penalties / extra time then the
  * listed (home) side / away goals then e.t. + penalties / away goals then the listed side. */
-enum { SR_PORT_LV_ET_PENS = 1, SR_PORT_LV_ET_BETTER = 2, SR_PORT_LV_PENS = 3, SR_PORT_LV_AWAY_PENS = 4,
+enum { SR_PORT_LV_DRAW = 0,         /* (5.0 N4, MC 22/11) 90 minutes, a draw stands (winner 2): one leg, F_NT only
+                                       (gplay.c LV_BETTER's value: contest bits 0, no e.t., no penalties) */
+       SR_PORT_LV_ET_PENS = 1, SR_PORT_LV_ET_BETTER = 2, SR_PORT_LV_PENS = 3, SR_PORT_LV_AWAY_PENS = 4,
        SR_PORT_LV_AWAY_BETTER = 5 };
-enum { SR_PORT_F_CAREER_HOME = 1, SR_PORT_F_REPLAY = 2, SR_PORT_F_FRIENDLY = 4 };
+enum { SR_PORT_F_CAREER_HOME = 1, SR_PORT_F_REPLAY = 2, SR_PORT_F_FRIENDLY = 4,
+       SR_PORT_F_NT = 8 };          /* (5.0 N4) a match of the managed nation: sides = NT team words; queued only by
+                                       sr_port_add_nt; rule 7 -> inside one of its nation's windows; rules 6 off (the
+                                       adapter picks the slot at install); always the career's; never saved */
 typedef struct {                    /* 32 B, the doc's SwcFixture */
     uint32_t match_id;
     uint16_t unit1, unit2, comp_id, label_id, home, away;
@@ -1069,7 +1074,8 @@ typedef struct {                    /* 32 B, the doc's SwcFixture */
 typedef struct {                    /* 16 B, the doc's SwcPortResult: each leg as played (that leg's home first) */
     uint32_t match_id;
     uint8_t  g90[2], g90b[2], get[2], pens[2], cards[2];   /* get / pens: 0xFF none */
-    uint8_t  status, winner;        /* status 0 played, 1 / 2 forfeit home / away; winner 0 home (the fixture's), 1 away */
+    uint8_t  status, winner;        /* status 0 played, 1 / 2 forfeit home / away; winner 0 home (the fixture's), 1 away,
+                                       2 none (SR_PORT_LV_DRAW level: only an F_NT fixture, never saved) */
 } sr_port_result;
 enum { SR_PORT_QUEUED, SR_PORT_INSTALLED, SR_PORT_PLAYED };
 typedef struct {
@@ -1105,7 +1111,8 @@ typedef char sr_port_size_is[sizeof(sr_port) == SR_PORT_SIZE ? 1 : -1];
 enum { SR_PORT_E_ARGS = -1, SR_PORT_E_FULL = -2, SR_PORT_E_R1 = -11, SR_PORT_E_R2 = -12, SR_PORT_E_R3 = -13,
        SR_PORT_E_R4 = -14, SR_PORT_E_R5 = -15, SR_PORT_E_SLOT4_RESERVED = -16, SR_PORT_E_LEVEL = -17, SR_PORT_E_ID = -18,
        SR_PORT_E_PENDING = -19, SR_PORT_E_RESULT = -20, SR_PORT_E_WINNER = -21, SR_PORT_E_MISSED = -22,
-       SR_PORT_E_SIM = -23, SR_PORT_E_SAVE = -24, SR_PORT_E_R7 = -25 };
+       SR_PORT_E_SIM = -23, SR_PORT_E_SAVE = -24, SR_PORT_E_R7 = -25, SR_PORT_E_NT_OUTSIDE = -26,
+       SR_PORT_E_NT_PRODUCER = -27 };
 #define SR_PORT_WINDOWS 24          /* slot-4 windows a division, at most (World 2026-27: up to 13, a Serie D
                                        division's season end + Coppa D rounds; slot4_windows returning more, or < 0,
                                        refuses the fixture: never a window left unread) */
@@ -1125,7 +1132,16 @@ int32_t sr_port_check(const sr_port_fixture *f, int32_t n, uint16_t unit, uint16
  * (state NULL: every fixture live) -- the check sr_port_add / _revalidate / _load run, for a host's save code. */
 int32_t sr_port_check_queue(const sr_port_fixture *f, int32_t n, int32_t from, const uint8_t *state, uint16_t unit,
                             uint16_t s4first, const sr_port_host *h, int32_t *bad);
-int32_t sr_port_add(sr_port *p, const sr_port_host *h, const sr_port_fixture *f);   /* 0; a rule's code */
+int32_t sr_port_add(sr_port *p, const sr_port_host *h, const sr_port_fixture *f);   /* 0; a rule's code;
+                                                       SR_PORT_E_NT_PRODUCER for an SR_PORT_F_NT fixture */
+/* (5.0 N4) the one way an SR_PORT_F_NT fixture is queued (the NT producer, nt_port_queue): F_NT required (else _ARGS),
+ * every leg inside one nt_windows(its side) window (else SR_PORT_E_NT_OUTSIDE), rules 1-5 as sr_port_add's. */
+int32_t sr_port_add_nt(sr_port *p, const sr_port_host *h, const sr_port_fixture *f);
+/* (5.0 N4) after a load (F_NT rows are never saved, nt_port_queue rebuilds them): the QUEUED F_NT fixture match_id the
+ * slot still holds becomes INSTALLED / pending. 0; SR_PORT_E_PENDING one is pending; SR_PORT_E_ID none such. */
+int32_t sr_port_reinstall(sr_port *p, uint32_t match_id);
+/* (5.0 N4) the NT job ended: every QUEUED F_NT fixture simulated (sim / done, as a non-career one). The number. */
+int32_t sr_port_nt_drop(sr_port *p, const sr_port_host *h);
 /* The calendar advance to unit: every queued fixture without the career club whose unit2 <= unit simulated (sim),
  * checked as a result and passed to done. The number played; SR_PORT_E_SIM / _RESULT / _WINNER. */
 int32_t sr_port_advance(sr_port *p, const sr_port_host *h, uint16_t unit);

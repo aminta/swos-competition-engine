@@ -17,8 +17,9 @@ _Static_assert(SR_PORT_LV_ET_BETTER == LV_ET_BETTER, "ET_BETTER");
 _Static_assert(SR_PORT_LV_PENS == LV_PENS, "PENS");
 _Static_assert(SR_PORT_LV_AWAY_PENS == LV_AWAY_PENS, "AWAY_PENS");
 _Static_assert(SR_PORT_LV_AWAY_BETTER == LV_AWAY_BETTER, "AWAY_BETTER");
+_Static_assert(SR_PORT_LV_DRAW == LV_BETTER, "DRAW: 90 minutes, contest bits 0 (MC 22/11)");
 _Static_assert(LV_BETTER < SR_PORT_LV_ET_PENS && LV_BETTER_PTS > SR_PORT_LV_AWAY_BETTER, "the table rules outside");
 int main(void) { return 0; }
 C
 $CC -std=c11 -Wall -Werror -Irules -I"$OUT" -o "$OUT/port_lv" "$OUT/port_lv.c"
-echo "PASS: the fixture port's 5 levels = the Mod's gplay.c LV_* ($(sed -n '/^enum { LV_BETTER/=' "$G" | head -1): $G)"
+echo "PASS: the fixture port's 6 levels = the Mod's gplay.c LV_* ($(sed -n '/^enum { LV_BETTER/=' "$G" | head -1): $G)"

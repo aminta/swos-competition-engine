@@ -649,7 +649,9 @@ static void t_port(void)
             }
             const uint16_t n0 = P.n;
             r = sr_port_add(&P, &H, &f);
-            CHECK(r <= 0 && r >= SR_PORT_E_ID && (r != 0) == (P.n == n0), "port_add %d", (int)r);
+            CHECK(r <= 0 && (r >= SR_PORT_E_ID || r == SR_PORT_E_NT_PRODUCER) && (r != 0) == (P.n == n0) &&
+                  ((f.flags & SR_PORT_F_NT) != 0) == (r == SR_PORT_E_NT_PRODUCER), "port_add %d", (int)r);
+                                        /* (5.0 N4: an F_NT flag through sr_port_add is always -27, nothing else is) */
         } else if (op == 1) {                   /* advance */
             unit = (uint16_t)(unit + U8() % 4);
             r = sr_port_advance(&P, &H, unit);

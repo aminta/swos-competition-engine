@@ -567,6 +567,155 @@ static void ntwindows(void)
     cases += 14;
 }
 
+/* 5.0 N4 (nt_port.h v2, MC GO 22/11): SR_PORT_F_NT, a match of the managed nation. Sides = NT team words (here files
+   205 / 206, UEFA: the CLUB windows; the host answers an NT word with its window's NT matchday weeks, NTC). Exempt from
+   rule 7, instead inside ONE window of its nation (-26); queued only by sr_port_add_nt (-27 through sr_port_add); rule 6
+   off (the adapter's slot policy at install); always the career's; never saved (format / size unchanged), reinstall
+   after a load; sr_port_nt_drop at a job's end */
+#define ITN T(205, 1)
+#define ESN T(206, 1)
+/* each side by its own meaning (MC 22/11): an NT word -> its windows' NT matchday weeks (NTC), a club word -> the
+   club-day units (MC (iii): w2026-09 69..72) */
+static int32_t ntcd(void *c, uint16_t team, uint16_t (*out)[2], int32_t max)
+{
+    static const uint16_t CD[4][2] = { { 69, 72 }, { 82, 83 }, { 117, 118 }, { 138, 139 } };
+    const int nt = (team & 0xFF) == 205 || (team & 0xFF) == 206;
+    int32_t n = 0;
+    (void)c;
+    for (; n < 4 && n < max; n++) out[n][0] = nt ? NTC[n][0] : CD[n][0], out[n][1] = nt ? NTC[n][1] : CD[n][1];
+    return 4;
+}
+static void ntfixtures(void)
+{
+    const sr_port_host N = { plays, sim, done, 0, 0, 0, ntw }, NW = { plays, sim, done, 0, wins, 0, ntw };
+    sr_port P, Q, L;
+    sr_port_fixture f, n = fx(0x80000101u, 71, 71, ITN, ESN, 1, SR_PORT_LV_ET_PENS, 0);
+    static uint8_t a[4096], b[4096];
+    int32_t bad = -1;
+    nlg = nsim = ndone = 0; nwn = 0; ntmore = 0;
+    n.flags = SR_PORT_F_NT;
+    EQ(SR_PORT_F_NT, 8, "F_NT = 8"); EQ(SR_PORT_E_NT_OUTSIDE, -26, "-26"); EQ(SR_PORT_E_NT_PRODUCER, -27, "-27");
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &N, &bad), 0, "F_NT at 71: rule 7 does not apply, inside w2026-09 70-73");
+    n.unit1 = n.unit2 = 73;
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &N, &bad), 0, "E inclusive (UNL MD4 at the max-rule week 73)");
+    n.unit1 = n.unit2 = 74;
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &N, &bad), SR_PORT_E_NT_OUTSIDE, "F_NT at 74: outside every window");
+    n.unit1 = n.unit2 = 69;
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &N, &bad), SR_PORT_E_NT_OUTSIDE, "F_NT at 69: before B");
+    n.legs = 2; n.level = SR_PORT_LV_AWAY_PENS; n.unit1 = 70; n.unit2 = 73;
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &N, &bad), 0, "two legs 70 / 73 in one window");
+    n.unit2 = 82;
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &N, &bad), SR_PORT_E_NT_OUTSIDE, "legs 70 / 82: two windows, not ONE");
+    n.legs = 1; n.level = SR_PORT_LV_ET_PENS; n.unit1 = n.unit2 = 71;
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &H, &bad), SR_PORT_E_NT_OUTSIDE, "NULL nt_windows: fail closed");
+    ntmore = 1;
+    n.home = JUV;   /* (only to reach the max + 1 host: an F_NT side that hands over too many windows) */
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &N, &bad), 0, "the other side's list holds it (ESN)");
+    n.away = NAP;
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &N, &bad), 0, "control: NAP's list (UEFA) holds it");
+    ntmore = 0; n.home = ITN; n.away = ESN;
+    EQ(sr_port_check(&n, 1, 0, 56, &N, &bad), 0, "rule 6 off for F_NT: the default window [56, NONE] does not refuse");
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &NW, &bad), 0, "rule 6 off: a slot-4 window host");
+    n.flags = 0;
+    EQ(sr_port_check(&n, 1, 0, SR_PORT_NONE, &N, &bad), SR_PORT_E_R7, "control: the same fixture without F_NT: R7");
+    n.flags = SR_PORT_F_NT;
+    /* (b) producer only */
+    sr_port_init(&P, JUV, 56, SR_PORT_NONE, 9);
+    EQ(sr_port_add(&P, &N, &n), SR_PORT_E_NT_PRODUCER, "(b) sr_port_add with F_NT: refused"); EQ(P.n, 0, "not queued");
+    f = n; f.flags = 0;
+    EQ(sr_port_add_nt(&P, &N, &f), SR_PORT_E_ARGS, "sr_port_add_nt without F_NT: _ARGS");
+    EQ(sr_port_add_nt(&P, &N, &n), 0, "(b) sr_port_add_nt: queued");
+    f = fx(0x80000102u, 74, 74, ITN, ESN, 1, SR_PORT_LV_ET_PENS, 0); f.flags = SR_PORT_F_NT;
+    EQ(sr_port_add_nt(&P, &N, &f), SR_PORT_E_NT_OUTSIDE, "add_nt outside: refused"); EQ(P.n, 1, "one queued");
+    f.unit1 = f.unit2 = 71;
+    EQ(sr_port_add_nt(&P, &N, &f), SR_PORT_E_R5, "a second NT match of the nation the same unit: rule 5");
+    f.unit1 = f.unit2 = 82;
+    EQ(sr_port_add_nt(&P, &N, &f), 0, "the November one");
+    sr_port_fixture c = fx(0x501, 60, 66, JUV, BOC, 2, SR_PORT_LV_AWAY_PENS, 0);
+    EQ(sr_port_add(&P, &N, &c), 0, "a club tie (60 / 66)");
+    /* the career's: installed at poll (career = JUV, the nation's match still the career's) */
+    EQ(sr_port_advance(&P, &N, 69), 0, "advance never simulates an F_NT fixture (the career's)");
+    P.state[2] = SR_PORT_PLAYED; P.r[2] = res(0x501, 1, 0, 0, 0, NG, NG, NG, NG, 0);   /* (the club tie played) */
+    EQ(sr_port_poll(&P, &N, 66, 69, &f), 0, "nothing due before 70");
+    EQ(sr_port_poll(&P, &N, 69, 71, &f), 1, "the F_NT at 71 installed"); EQ(f.match_id, 0x80000101u, "it");
+    EQ(P.pending, 0x80000101u, "pending");
+    /* (c) never saved: the bytes = the same port without the F_NT rows, pending 0 */
+    Q = P; Q.n = 0; Q.pending = 0;
+    for (int i = 0; i < P.n; i++) if (!(P.f[i].flags & SR_PORT_F_NT)) { Q.f[Q.n] = P.f[i]; Q.r[Q.n] = P.r[i]; Q.state[Q.n++] = P.state[i]; }
+    const int32_t sa = sr_port_save(&P, a, sizeof a), sb = sr_port_save(&Q, b, sizeof b);
+    EQ(sa, sr_port_save_size(&P), "(c) save_size counts no F_NT row"); EQ(sa, 20 + 33 + 16, "one club row (played)");
+    if (sa != sb || memcmp(a, b, (size_t)sa)) FAIL("(c) the section with F_NT rows differs from the one without");
+    EQ(sizeof(sr_port), SR_PORT_SIZE, "SR_PORT_SIZE unchanged"); EQ(SR_PORT_SIZE, 2368, "2368");
+    EQ(sr_port_load(&L, a, sa, 9), 0, "(c) loads"); EQ(L.n, 1, "the club row only"); EQ(L.pending, 0, "pending 0");
+    /* after a load: nt_port_queue rebuilds, the slot still holds the installed one -> reinstall */
+    EQ(sr_port_reinstall(&L, 0x80000101u), SR_PORT_E_ID, "reinstall before the rebuild: none such");
+    n.unit1 = n.unit2 = 71;
+    L.unit = 69;
+    EQ(sr_port_add_nt(&L, &N, &n), 0, "rebuilt (unit 69 < 71)");
+    EQ(sr_port_reinstall(&L, 0x501), SR_PORT_E_ID, "reinstall a club row: refused (F_NT only)");
+    EQ(sr_port_reinstall(&L, 0x80000101u), 0, "reinstalled"); EQ(L.pending, 0x80000101u, "pending again");
+    EQ(sr_port_reinstall(&L, 0x80000101u), SR_PORT_E_PENDING, "twice: one is pending");
+    EQ(sr_port_result_in(&L, &N, &(sr_port_result){ 0 }), SR_PORT_E_PENDING, "a result for another id");
+    sr_port_result r = res(0x80000101u, 2, 1, 0, 0, NG, NG, NG, NG, 0);
+    EQ(sr_port_result_in(&L, &N, &r), 0, "its result in"); EQ(L.pending, 0, "slot free");
+    /* a saved F_NT row (a foreign / corrupt section) is refused */
+    a[20 + 21] = SR_PORT_F_NT;
+    EQ(sr_port_load(&L, a, sa, 9), SR_PORT_E_SAVE, "(c) a section with an F_NT row: refused"); EQ(L.n, 0, "no port");
+    /* the window known late (a table change): poll refuses the F_NT, missed simulates it */
+    sr_port_init(&P, JUV, 56, SR_PORT_NONE, 9);
+    EQ(sr_port_add_nt(&P, &N, &n), 0, "queued with the table");
+    EQ(sr_port_poll(&P, &H, 69, 71, &f), SR_PORT_E_NT_OUTSIDE, "poll without the windows: refused live");
+    EQ(sr_port_missed(&P, &H, 69, 71), 1, "simulated on its date"); EQ(P.state[0], SR_PORT_PLAYED, "played");
+    /* the job ends: every queued F_NT simulated */
+    sr_port_init(&P, JUV, 56, SR_PORT_NONE, 9);
+    EQ(sr_port_add_nt(&P, &N, &n), 0, "NT 71");
+    f = n; f.match_id = 0x80000103u; f.unit1 = f.unit2 = 83;
+    EQ(sr_port_add_nt(&P, &N, &f), 0, "NT 83");
+    EQ(sr_port_add(&P, &N, &c), 0, "the club tie");
+    EQ(sr_port_nt_drop(&P, &N), 2, "nt_drop: the two NT matches simulated");
+    EQ(P.state[2], SR_PORT_QUEUED, "the club tie untouched");
+    EQ(sr_port_nt_drop(&P, &N), 0, "twice: none left");
+    /* LV_DRAW (MC 22/11): an NT LEAGUE match, one leg, a draw stands (winner 2); F_NT only */
+    f = fx(0x80000104u, 71, 71, ITN, ESN, 1, SR_PORT_LV_DRAW, 0); f.flags = SR_PORT_F_NT;
+    EQ(SR_PORT_LV_DRAW, 0, "LV_DRAW = 0 (gplay LV_BETTER)");
+    EQ(sr_port_check(&f, 1, 0, SR_PORT_NONE, &N, &bad), 0, "LV_DRAW, one leg, F_NT: valid");
+    f.flags = 0;
+    EQ(sr_port_check(&f, 1, 0, SR_PORT_NONE, &H, &bad), SR_PORT_E_LEVEL, "LV_DRAW without F_NT: E_LEVEL");
+    f.flags = SR_PORT_F_FRIENDLY;
+    EQ(sr_port_check(&f, 1, 0, SR_PORT_NONE, &H, &bad), SR_PORT_E_LEVEL, "LV_DRAW on a friendly: E_LEVEL (not yet)");
+    f.flags = SR_PORT_F_NT; f.legs = 2; f.unit2 = 73;
+    EQ(sr_port_check(&f, 1, 0, SR_PORT_NONE, &N, &bad), SR_PORT_E_LEVEL, "LV_DRAW over two legs: E_LEVEL");
+    f.legs = 1; f.unit2 = 71;
+    r = res(0x80000104u, 1, 1, 0, 0, NG, NG, NG, NG, 2);
+    EQ(sr_port_winner(&f, &r), 2, "1-1: no winner (2)");
+    r = res(0x80000104u, 2, 1, 0, 0, NG, NG, NG, NG, 0);
+    EQ(sr_port_winner(&f, &r), 0, "2-1: home");
+    r = res(0x80000104u, 1, 1, 0, 0, 1, 0, NG, NG, 0);
+    EQ(sr_port_winner(&f, &r), -1, "level with extra time: refused");
+    r = res(0x80000104u, 1, 1, 0, 0, 0, 0, 4, 3, 0);
+    EQ(sr_port_winner(&f, &r), -1, "level with penalties: refused");
+    sr_port_init(&P, JUV, 56, SR_PORT_NONE, 9);
+    EQ(sr_port_add_nt(&P, &N, &f), 0, "queued");
+    EQ(sr_port_poll(&P, &N, 69, 71, &c), 1, "installed");
+    r = res(0x80000104u, 0, 0, 0, 0, NG, NG, NG, NG, 2);
+    EQ(sr_port_result_in(&P, &N, &r), 0, "0-0 in, winner 2"); EQ(P.state[0], SR_PORT_PLAYED, "played");
+    /* the E5 overlap (MC 22/11): unit 73 holds UNL MD4 (NT weeks 70..73) AND a club fixture (Coppa D Wed 7 Oct: the
+       club-day units 69..72 leave it out). The engine accepts both; the slot is the adapter's (slot 4 held -> slot 3
+       / R6 system refusal) until E5 rules */
+    {
+        const sr_port_host C = { plays, sim, done, 0, 0, 0, ntcd };   /* (club words: the club-day units, 73 outside) */
+        sr_port_init(&P, JUV, 56, SR_PORT_NONE, 9);
+        f = fx(0x80000105u, 73, 73, ITN, ESN, 1, SR_PORT_LV_DRAW, 0); f.flags = SR_PORT_F_NT;
+        EQ(sr_port_add_nt(&P, &C, &f), 0, "E5 overlap: UNL MD4 at 73 queued (inside 70..73)");
+        sr_port_fixture cd = fx(0x601, 73, 73, JUV, PRO, 1, SR_PORT_LV_PENS, 0);
+        EQ(sr_port_add(&P, &C, &cd), 0, "E5 overlap: Coppa D at 73 queued as well (its club day Wed 7 Oct is after the window)");
+        EQ(P.n, 2, "both in the queue: E5 decides, the adapter refuses the NT one R6 while slot 4 is held");
+        cd.match_id = 0x602; cd.unit1 = cd.unit2 = 72;
+        EQ(sr_port_add(&P, &C, &cd), SR_PORT_E_R7, "control: the club at 72 (Sat 3 Oct, in the window): R7");
+    }
+    cases += 65;
+}
+
 int main(void)
 {
     SUP = fx(0x101, 2, 2, INT, NAP, 1, SR_PORT_LV_PENS, 1);
@@ -576,7 +725,7 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played(); ntwindows();
+    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played(); ntwindows(); ntfixtures();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
            "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, rule 7 NT windows, "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);

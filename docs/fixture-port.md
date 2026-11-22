@@ -88,6 +88,18 @@ fixture starting in this unit?*
    (`SR_PORT_E_R7`, alias `SR_PORT_E_NT_WINDOW`: refused and then simulated by `sr_port_missed`, as rule 6) and at
    revalidation. A host without `nt_windows` (NULL, the struct's last member) has no rule 7. More than
    `SR_PORT_NT_WINDOWS` (16) windows, or a negative count, refuses the fixture.
+8. **A national-team fixture: `SR_PORT_F_NT` (8)** (5.0 N4, the dual job; the Mod's nt_port.h v2, MC GO 22/11). It is
+   a match of the managed nation, and its sides are NT team words.
+   - Rule 7 does not apply. Instead every leg must lie inside ONE window from `nt_windows` of either side, else
+     `SR_PORT_E_NT_OUTSIDE` (-26). In the Mod an NT word answers its window's NT matchday weeks, a club word the club
+     match day units. No callback, or a list it cannot hand over, means not inside (fail closed).
+   - Only the NT producer queues one: `sr_port_add` refuses the flag with `SR_PORT_E_NT_PRODUCER` (-27); the one way
+     in is `sr_port_add_nt`.
+   - Rule 6 is off for it: which game slot it uses (slot 4, or slot 3 when a straddling club tie holds slot 4) is the
+     adapter's choice at install. Rules 1-5 apply as for any fixture (two NT matches of one nation never overlap).
+   - It is always the career's (installed, never simulated by `sr_port_advance`) while queued. When the job ends,
+     `sr_port_nt_drop` simulates every queued one.
+   - It is never saved (§5).
 
 ## 3. The result record: `SwcPortResult` (16 B)
 
@@ -162,6 +174,10 @@ spec hash, season, flags and seed. The port adds:
   - `swe_import` turns it into a section on a save from before;
   - each item's 4-B header comes free;
   - the ledger bound holds: SWC1 ≤ the retired items + 239 B.
+- **F_NT fixtures are never written** (5.0 N4). `n` counts the other fixtures, and a pending F_NT is written as
+  pending 0, so the format, `SR_PORT_SIZE` and the Mod's FP_HASH are unchanged. A section holding an F_NT row is
+  refused (`SR_PORT_E_SAVE`). After a load the producer rebuilds the F_NT rows with the same match ids, and
+  `sr_port_reinstall(id)` marks the one the game slot still holds as installed again.
 - A pack hash different from the save's is refused with a clear message (proposal §7).
 - **Gates:** oldsave and mestre on the release recipe, and career_20seasons with C20_SEASONS=2. Every load-path
   change already requires these.
