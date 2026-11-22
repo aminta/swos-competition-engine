@@ -58,3 +58,17 @@ twin("nt_po_clash_self", "a pair of one nation", lambda t: CL(t).append({"clash"
 twin("nt_po_clash_noref", "paths clash: a 'ref'", lambda t: CL(t)[0].pop("ref"))
 twin("nt_po_clash_shape", "a clash is {clash: [code, code], ref}", lambda t: CL(t).append({"clash": ["GER"], "ref": REF}))
 twin("nt_po_draw_noref", "paths draw: a 'ref'", lambda t: R0(t)["draw"].pop("ref"))
+# 2 paths (Nazionali's real WC26 pack, Regia 23/11): with more than one path the stage is a "playoff" (several winners); a "knockout"
+# ending with one tie per path is refused ("not one winner")
+po2 = copy.deepcopy(ok); po2["id"] = "test.ntpo2"; S2 = po2["competitions"][-1]["stages"][0]
+po2["competitions"][-1]["participants"]["count"] = 8
+S2["type"] = "playoff"; S2["entrants"][1].update(count=6)
+S2["rounds"][0].update(ties=4); S2["rounds"][1].update(ties=2)
+S2["rounds"][0]["draw"]["pots"] = [{"pot": 1, "from_selector": 0, "size": 2, "order": "fifa_ranking"},
+                                    {"pot": 2, "from_selector": 1, "size": 2, "order": "fifa_ranking"},
+                                    {"pot": 3, "from_selector": 1, "size": 2, "order": "fifa_ranking"},
+                                    {"pot": 4, "from_selector": 1, "size": 2, "order": "selector"}]
+po2["competitions"][-1]["outcomes"] = [{"stage": "po", "positions": "1", "tag": "qualified"}]
+json.dump(po2, open("tests/specs/nt-ok/nt-po2.json", "w"), indent=1)
+t = copy.deepcopy(po2); t["competitions"][-1]["stages"][0]["type"] = "knockout"
+json.dump({"_expect": "the rounds end with 2 clubs, not one winner", **t}, open("tests/specs/nt-bad/nt_po_ko_2paths.json", "w"), indent=1)
