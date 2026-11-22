@@ -69,7 +69,7 @@ typedef struct {
     void *stinfo;               /* StageInfo[], all stages in order */
     int nstinfo;
     /* output */
-    Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded;
+    Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
     int nslots, nt_used, ko_used;
     const char *pending_stage;   /* the first schedule:"pending" stage (a real build refuses it) */
@@ -1666,7 +1666,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
         int oi = 0;
         for (o = outcomes->child; o; o = o->next, oi++) {
             SwcOutcome r;
-            JNode *st, *pos, *tag, *zone, *to, *season;
+            JNode *st, *pos, *tag, *zone, *to, *season, *rk;
             int a = 0, b = 0, sx, tg, z;
             char op[320];
             memset(&r, 0, sizeof r);
@@ -1679,6 +1679,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             zone = opt(c, o, "zone", J_STR, op);
             to = opt(c, o, "to", J_STR, op);
             season = opt(c, o, "season", J_STR, op);
+            rk = opt(c, o, "rank", J_OBJ, op);
             sx = st ? stage_index(all_st + first_stage, *nall - first_stage, st->str) : -1;
             if (st && sx < 0) ERR(st, op, "stage \"%s\" is not a stage of this competition", st->str);
             if (pos && !positions(pos->str, &a, &b)) ERR(pos, op, "positions \"%s\": write 'N', 'N-M' (1-based) or 'LN' (from the bottom)", pos->str);
@@ -1708,6 +1709,34 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             r.from = (uint8_t)a; r.to = (uint8_t)b;
             r.tag = (uint8_t)(tg < 0 ? 0 : tg);
             r.zone = (uint8_t)(z < 0 ? 0 : z);
+            if (rk) {                                        /* ORNK (append-only 23/11): the best-N at one group position across the groups */
+                JNode *rf = need(c, rk, "from", J_NUM, op), *rt = need(c, rk, "to", J_NUM, op), *rr = need(c, rk, "ranking", J_STR, op);
+                int rix = rr ? ranking_index(c, rr->str) : -1, ok = 1, ng = 0, j;
+                long lo = 0, hi = 0;
+                const StageInfo *si = sx >= 0 ? &all_st[first_stage + sx] : NULL;
+                if (sx < 0) ok = 0;
+                if (!(rec.flags & SWC_CF_NATIONS)) { ERR(rk, op, "rank: an outcome rank range belongs to a nations competition"); ok = 0; }
+                if (si && si->type != SWC_ST_GROUPS) { ERR(rk, op, "rank: the outcome's stage \"%s\" is not a groups stage", st->str); ok = 0; }
+                else if (si) ng = si->groups;
+                if (a != b || a < 1 || a > 127) { ERR(pos, op, "rank: positions must be one position counted from the top (\"N\"), as KOEN take best/worst"); ok = 0; }
+                if (rr && rix < 0) { ERR(rr, op, "rank: ranking \"%s\" is not in the world's 'rankings'", rr->str); ok = 0; }
+                if (!int_in(c, rf, "rank.from", op, 1, 64, &lo) | !int_in(c, rt, "rank.to", op, 1, 64, &hi)) ok = 0;
+                else if (lo > hi) { ERR(rk, op, "rank: from %ld > to %ld", lo, hi); ok = 0; }
+                else if (ng && hi > ng) { ERR(rk, op, "rank: to %ld, the stage has %d groups (one team per group at a position)", hi, ng); ok = 0; }
+                if (ok)                                      /* two ranked rows of one stage + position never overlap */
+                    for (j = 0; j < (int)(c->ornk.n / sizeof(SwcOutRank)); j++) {
+                        const SwcOutRank *q = (const SwcOutRank *)c->ornk.p + j;
+                        const SwcOutcome *qo = (const SwcOutcome *)c->outc.p + q->outc;
+                        if (qo->stage == rec.first_stage + sx && qo->from == a && !(hi < q->rank_lo || lo > q->rank_hi)) {
+                            ERR(rk, op, "rank %ld-%ld overlaps rank %d-%d of another outcome at position %d", lo, hi, q->rank_lo, q->rank_hi, a); ok = 0; break;
+                        }
+                    }
+                if (ok) {
+                    SwcOutRank q; q.outc = (uint16_t)(c->outc.n / sizeof(SwcOutcome)); q.rank_lo = (uint8_t)lo; q.rank_hi = (uint8_t)hi; q.ranking = (uint16_t)rix; q.pad = 0;
+                    bput(&c->ornk, &q, sizeof q); c->ko_used = 1;
+                }
+                unknown_keys(c, rk, op);
+            }
             unknown_keys(c, o, op);
             bput(&c->outc, &r, sizeof r);
             rec.noutc++;
@@ -1792,7 +1821,7 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
         { SWC_S_STAG, &c->stag }, { SWC_S_ENTR, &c->entr }, { SWC_S_TIEB, &c->tieb }, { SWC_S_DECI, &c->deci },
         { SWC_S_ROUN, &c->roun }, { SWC_S_OUTC, &c->outc }, { SWC_S_REG, &c->reg }, { SWC_S_META, &c->meta },
         { SWC_S_FIXT, &c->fixt }, { SWC_S_GRPS, &c->grps }, { SWC_S_SRCE, &c->srce }, { SWC_S_NATN, &c->natn },
-        { SWC_S_NTCP, &c->ntcp }, { SWC_S_KOEN, &c->koen }, { SWC_S_KODR, &c->kodr }, { SWC_S_NRNK, &c->nrnk }, { SWC_S_NDED, &c->nded } };
+        { SWC_S_NTCP, &c->ntcp }, { SWC_S_KOEN, &c->koen }, { SWC_S_KODR, &c->kodr }, { SWC_S_NRNK, &c->nrnk }, { SWC_S_NDED, &c->nded }, { SWC_S_ORNK, &c->ornk } };
     int ns = (int)(sizeof sec / sizeof sec[0]), i;
     while (ns > 13 && !sec[ns - 1].b->n) ns--;           /* sections added after the first release: only when used */
     Buf out = { 0 };
@@ -1969,7 +1998,7 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
     json_free(proot);
     free(c->clubs); free(c->comps); free(st);
     free(c->strs.p); free(c->names.p); free(c->club.p); free(c->comp.p); free(c->stag.p); free(c->entr.p);
-    free(c->tieb.p); free(c->deci.p); free(c->roun.p); free(c->outc.p); free(c->reg.p); free(c->meta.p); free(c->fixt.p); free(c->grps.p); free(c->srce.p); free(c->natn.p); free(c->ntcp.p); free(c->koen.p); free(c->kodr.p); free(c->nrnk.p); free(c->nded.p);
+    free(c->tieb.p); free(c->deci.p); free(c->roun.p); free(c->outc.p); free(c->reg.p); free(c->meta.p); free(c->fixt.p); free(c->grps.p); free(c->srce.p); free(c->natn.p); free(c->ntcp.p); free(c->koen.p); free(c->kodr.p); free(c->nrnk.p); free(c->nded.p); free(c->ornk.p);
     return c->errors;
 }
 

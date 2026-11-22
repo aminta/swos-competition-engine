@@ -121,6 +121,7 @@ typedef struct { uint32_t tag, off, len; } SwcSection;       /* directory entry,
 #define SWC_S_KODR  SWC_TAG('K','O','D','R')   /* SwcKodr: draw header / pots / real pairs of a nations round (engine_min 3) */
 #define SWC_S_NRNK  SWC_TAG('N','R','N','K')   /* SwcNrnk: the ranking RULES (criteria, exclusion, leagues, bands; not STATE's NTRANK points) (engine_min 3) */
 #define SWC_S_NDED  SWC_TAG('N','D','E','D')   /* SwcNded: points deductions of a nations competition, each cited (engine_min 3; append-only 22/11) */
+#define SWC_S_ORNK  SWC_TAG('O','R','N','K')   /* SwcOutRank: rank range of a GROUPS outcome row (the best-N at a position; engine_min 3; append-only 23/11) */
 
 #define SWC_LANGS   4                          /* it, en, fr, de: the order of SwcName.str */
 
@@ -210,6 +211,11 @@ typedef struct { uint16_t ranking; uint8_t kind, idx; uint16_t a, b, c, d; } Swc
 /* NDED (append-only, MC 22/11): one cited points deduction: comp = a nations COMP index, slot = NT registry slot, points 1..99
    taken off that team's points in every table of the competition (EURO 2016 qualifying: Serbia -3, UEFA CEDB) */
 typedef struct { uint16_t comp, slot, points, pad; } SwcNded;
+/* ORNK (append-only, 23/11): an OUTC row of a GROUPS stage with one ORNK row tags only the teams at its (single) position whose
+   rank among the teams at that position across the stage's groups, ordered by NRNK ranking `ranking`, is rank_lo..rank_hi
+   (1-based, inclusive; rank_hi <= the stage's groups). Rows of one stage + position never overlap in rank. EURO 2016 qualifying:
+   position 3 rank 1..1 = qualified, rank 2..9 = play-off. outc ascending. Without an ORNK row an OUTC row tags every team at its positions */
+typedef struct { uint16_t outc; uint8_t rank_lo, rank_hi; uint16_t ranking, pad; } SwcOutRank;
 #define SWC_SF_H2H_RECURSIVE 2                 /* SwcStage.flags: the stage's h2h is "recursive" (swcc key "h2h"; existing bit, named 22/11) */
 
 /* Tie-breaker criteria (TIEB) and deciders (DECI): dense codes shared with swcc. 0 ends a list. */
@@ -247,6 +253,7 @@ typedef struct {
     const SwcKodr *kodr;    uint32_t nkodr;
     const SwcNrnk *nrnk;    uint32_t nnrnk;
     const SwcNded *nded;    uint32_t nnded;
+    const SwcOutRank *ornk; uint32_t nornk;
 } SwcSpec;
 
 /* Checks the header, the directory, the hash and every section's bounds and record size, and decodes the records

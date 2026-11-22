@@ -3,7 +3,8 @@
 import json, copy, glob, os
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 for f in glob.glob("tests/specs/nt-bad/nt_ko_*.json") + glob.glob("tests/specs/nt-bad/nt_ent_*.json") + glob.glob("tests/specs/nt-bad/nt_rank_*.json") \
-         + glob.glob("tests/specs/nt-bad/nt_pot_*.json") + glob.glob("tests/specs/nt-bad/nt_band_*.json") + glob.glob("tests/specs/nt-bad/nt_ded_*.json"): os.remove(f)
+         + glob.glob("tests/specs/nt-bad/nt_pot_*.json") + glob.glob("tests/specs/nt-bad/nt_band_*.json") + glob.glob("tests/specs/nt-bad/nt_ded_*.json") \
+         + glob.glob("tests/specs/nt-bad/nt_orank_*.json"): os.remove(f)
 b = json.load(open("tests/specs/nt-ok/nt-groups.json"))
 REF = {"doc": "Test regulations", "article": "Art. 1", "url": "https://example.org/reg.pdf"}
 names = lambda n: {l: [n, n] for l in ["it", "en", "fr", "de"]}
@@ -31,6 +32,8 @@ po = {"id": "nt.po", "kind": "tournament", "country": "UEFA", "names": names("PO
                               "third_place": {"decider": ["penalties"], "ref": REF}}],
                   "calendar": {"fifa_windows": ["w2027-03"], "days_per_md": 3}}],
       "outcomes": [{"stage": "po", "positions": "1", "tag": "champion"}], "modes": ["career", "season", "preset", "friendly"]}
+B["outcomes"] += [{"stage": "league", "positions": "2", "tag": "qualified", "rank": {"from": 1, "to": 1, "ranking": "t"}},   # ORNK (23/11): the best 2nd
+                  {"stage": "league", "positions": "2", "tag": "playoff", "rank": {"from": 2, "to": 2, "ranking": "t"}}]
 A["deductions"] = [{"nation": "ALB", "points": 3, "ref": {"doc": "Disciplinary decision", "article": "CEDB decision", "url": "https://example.org/d.pdf"}}]
 ok = copy.deepcopy(b); ok["id"] = "test.ntko"; ok["competitions"] = [A, B, ko, po]
 ok["rankings"] = [{"id": "t", "individual": {"criteria": ["group_position", "points", "goal_difference", "goals_for", "away_goals_for", "wins", "away_wins", "fair_play", "coefficient"],
@@ -105,3 +108,12 @@ twin("nt_ded_points_zero", "points", lambda t: DED(t)[0].__setitem__("points", 0
 twin("nt_ded_unknown_nation", "is not in the NT registry", lambda t: DED(t)[0].__setitem__("nation", "ZZZ"))
 twin("nt_ded_not_participant", "deduction", lambda t: DED(t)[0].__setitem__("nation", "GER"))
 twin("nt_ded_empty", "deductions: at least one row", lambda t: t["competitions"][0].__setitem__("deductions", []))
+OR = lambda t: t["competitions"][1]["outcomes"]
+twin("nt_orank_inverted", "rank: from 2 > to 1", lambda t: OR(t)[1]["rank"].update({"from": 2, "to": 1}))
+twin("nt_orank_two_positions", "rank: positions must be one position", lambda t: OR(t)[1].__setitem__("positions", "2-3"))
+twin("nt_orank_from_bottom", "rank: positions must be one position", lambda t: OR(t)[1].__setitem__("positions", "L1"))
+twin("nt_orank_overlap", "overlaps rank 1-1", lambda t: OR(t)[2]["rank"].__setitem__("from", 1))
+twin("nt_orank_unknown_ranking", 'ranking "zz" is not in the world', lambda t: OR(t)[2]["rank"].__setitem__("ranking", "zz"))
+twin("nt_orank_too_many", "the stage has 2 groups", lambda t: OR(t)[2]["rank"].__setitem__("to", 3))
+twin("nt_orank_not_groups", "is not a groups stage", lambda t: t["competitions"][2]["outcomes"][0].__setitem__("rank", {"from": 1, "to": 1, "ranking": "t"}))
+twin("nt_orank_no_ranking", "missing 'ranking'", lambda t: OR(t)[2]["rank"].pop("ranking"))

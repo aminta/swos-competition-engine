@@ -99,6 +99,21 @@ static void ko(const char *path)
     TWIN(SWC_S_KODR, 0, 0, 0x7FFF, SWC_E_RANGE);                    /* round */
     TWIN(SWC_S_NRNK, 0, 0, 0, SWC_OK);                              /* (sanity: ranking 0 is the real one) */
 #undef TWIN
+    /* ORNK (append-only 23/11): 8-byte rows; bounds the reader keeps (overlaps are swcc's) */
+    CHECK(s.nornk == 2 && s.ornk[0].rank_lo == 1 && s.ornk[0].rank_hi == 1 && s.ornk[1].rank_lo == 2 && s.ornk[1].rank_hi == 2);
+    CHECK(s.ornk[1].outc == s.ornk[0].outc + 1 && s.outc[s.ornk[0].outc].from == 2 && s.stages[s.outc[s.ornk[0].outc].stage].type == SWC_ST_GROUPS);
+#define TWIN8(ROW, OFFSET, VAL, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_ORNK, &off, &len, &at)); \
+        SWC_BE_WRITE_U16(kotmp + off + (ROW) * 8 + (OFFSET), VAL); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
+    TWIN8(0, 6, 1, SWC_E_RESERVED);                                 /* pad */
+    TWIN8(0, 4, 0x7FFF, SWC_E_RANGE);                               /* ranking */
+    TWIN8(0, 0, 0x7FFF, SWC_E_RANGE);                               /* outc */
+    TWIN8(1, 0, s.ornk[0].outc, SWC_E_RANGE);                       /* two rows of one outcome / not ascending */
+    TWIN8(0, 2, 0x0201, SWC_E_RANGE);                               /* rank_lo > rank_hi */
+    TWIN8(0, 2, 0x0003, SWC_E_RANGE);                               /* rank_lo 0 */
+    TWIN8(0, 2, 0x0103, SWC_E_RANGE);                               /* rank_hi 3 > the stage's 2 groups */
+    TWIN8(0, 0, 0, SWC_OK);                                         /* (sanity: OUTC 0 = nt.l.a position 1, also a groups row) */
+    TWIN8(1, 0, s.noutc - 1, SWC_E_RANGE);                          /* the last OUTC row = nt.po's knockout: not GROUPS */
+#undef TWIN8
 }
 
 static void sample(const char *path);

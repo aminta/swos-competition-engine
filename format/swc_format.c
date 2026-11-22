@@ -102,6 +102,7 @@ const char *swc_layout(uint32_t tag)
     case SWC_S_KODR: return "2112222";
     case SWC_S_NRNK: return "2112222";
     case SWC_S_NDED: return "2222";
+    case SWC_S_ORNK: return "21122";
     default:         return 0;
     }
 }
@@ -206,6 +207,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
     SEC(SWC_S_KODR, SwcKodr, kodr, nkodr, 0)
     SEC(SWC_S_NRNK, SwcNrnk, nrnk, nnrnk, 0)
     SEC(SWC_S_NDED, SwcNded, nded, nnded, 0)
+    SEC(SWC_S_ORNK, SwcOutRank, ornk, nornk, 0)
 #undef SEC
     if (!s->nstrs || s->strs[s->nstrs - 1]) return SWC_E_TRUNC;       /* the string table ends with a NUL */
     for (i = 0; i < s->ncomps; i++) {                                  /* cross-references in range */
@@ -240,7 +242,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             (uint32_t)n->host_first + n->nhost > s->nnatn || (uint32_t)n->guest_first + n->nguest > s->nnatn)
             return SWC_E_TRUNC;
     }
-    if ((s->nkoen || s->nkodr || s->nnrnk || s->nnded) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
+    if ((s->nkoen || s->nkodr || s->nnrnk || s->nnded || s->nornk) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
     {
         uint32_t nrk = 0, nstg = s->nstages;
         for (i = 0; i < s->nnrnk; i++) if (s->nrnk[i].kind == SWC_NRNK_HEAD) nrk++;
@@ -306,6 +308,18 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
     for (i = 0; i < s->noutc; i++)
         if (s->outc[i].stage >= s->nstages || (s->outc[i].target < 0xFFFE && s->outc[i].target >= s->ncomps))
             return SWC_E_TRUNC;
+    {                                                                  /* rank ranges (bounds only; overlaps are swcc's) */
+        uint32_t nrk = 0;
+        for (i = 0; i < s->nnrnk; i++) if (s->nrnk[i].kind == SWC_NRNK_HEAD) nrk++;
+        for (i = 0; i < s->nornk; i++) {
+            const SwcOutRank *r = &s->ornk[i];
+            const SwcOutcome *o;
+            if (r->outc >= s->noutc || (i && r->outc <= s->ornk[i - 1].outc) || r->ranking >= nrk || r->rank_lo < 1 || r->rank_hi < r->rank_lo) return SWC_E_RANGE;
+            if (r->pad) return SWC_E_RESERVED;
+            o = &s->outc[r->outc];
+            if (s->stages[o->stage].type != SWC_ST_GROUPS || o->from != o->to || o->from < 1 || o->from > 127 || r->rank_hi > s->stages[o->stage].groups) return SWC_E_RANGE;
+        }
+    }
     return SWC_OK;
 }
 

@@ -183,6 +183,26 @@
      "stage": "league",
      "positions": "1",
      "tag": "qualified"
+    },
+    {
+     "stage": "league",
+     "positions": "2",
+     "tag": "qualified",
+     "rank": {
+      "from": 1,
+      "to": 1,
+      "ranking": "t"
+     }
+    },
+    {
+     "stage": "league",
+     "positions": "2",
+     "tag": "playoff",
+     "rank": {
+      "from": 2,
+      "to": 2,
+      "ranking": "t"
+     }
     }
    ],
    "modes": [
