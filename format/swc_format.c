@@ -101,6 +101,7 @@ const char *swc_layout(uint32_t tag)
     case SWC_S_KOEN: return "211221111";
     case SWC_S_KODR: return "2112222";
     case SWC_S_NRNK: return "2112222";
+    case SWC_S_NDED: return "2222";
     default:         return 0;
     }
 }
@@ -204,6 +205,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
     SEC(SWC_S_KOEN, SwcKoen, koen, nkoen, 0)
     SEC(SWC_S_KODR, SwcKodr, kodr, nkodr, 0)
     SEC(SWC_S_NRNK, SwcNrnk, nrnk, nnrnk, 0)
+    SEC(SWC_S_NDED, SwcNded, nded, nnded, 0)
 #undef SEC
     if (!s->nstrs || s->strs[s->nstrs - 1]) return SWC_E_TRUNC;       /* the string table ends with a NUL */
     for (i = 0; i < s->ncomps; i++) {                                  /* cross-references in range */
@@ -238,7 +240,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             (uint32_t)n->host_first + n->nhost > s->nnatn || (uint32_t)n->guest_first + n->nguest > s->nnatn)
             return SWC_E_TRUNC;
     }
-    if ((s->nkoen || s->nkodr || s->nnrnk) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
+    if ((s->nkoen || s->nkodr || s->nnrnk || s->nnded) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
     {
         uint32_t nrk = 0, nstg = s->nstages;
         for (i = 0; i < s->nnrnk; i++) if (s->nrnk[i].kind == SWC_NRNK_HEAD) nrk++;
@@ -280,7 +282,10 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         for (i = 0; i < s->nnrnk; i++) {
             const SwcNrnk *r = &s->nrnk[i];
             if (r->kind > SWC_NRNK_BSRC) return SWC_E_RANGE;
-            if (r->kind == SWC_NRNK_HEAD) { if ((r->a & ~(uint32_t)(SWC_NRNK_F_EXCL | SWC_NRNK_F_ALWAYS)) || r->b >> 8 || r->c || r->d) return SWC_E_RESERVED; }
+            if (r->kind == SWC_NRNK_HEAD) {
+                if ((r->a & ~(uint32_t)(SWC_NRNK_F_EXCL | SWC_NRNK_F_ALWAYS)) || r->b >> 8 || r->d) return SWC_E_RESERVED;
+                if ((r->a & SWC_NRNK_F_EXCL) ? r->c < 1 || r->c > 8 : r->c != 0) return SWC_E_RANGE;   /* vs_position */
+            }
             else if (r->kind == SWC_NRNK_CRIT) { if (r->b || r->c || r->d) return SWC_E_RESERVED; }
             else if (r->kind == SWC_NRNK_LEAGUE) { if (r->a >= s->ncomps) return SWC_E_RANGE; if (r->b || r->c || r->d) return SWC_E_RESERVED; }
             else if (r->kind == SWC_NRNK_BAND) {
@@ -292,6 +297,11 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                 else { if (r->b >= nstg) return SWC_E_RANGE; if (r->c || r->d) return SWC_E_RESERVED; }
             }
         }
+    }
+    for (i = 0; i < s->nnded; i++) {                                   /* deductions: a nations competition, 1..99 points */
+        const SwcNded *d = &s->nded[i];
+        if (d->comp >= s->ncomps || !(s->comps[d->comp].flags & SWC_CF_NATIONS) || d->points < 1 || d->points > 99) return SWC_E_RANGE;
+        if (d->pad) return SWC_E_RESERVED;
     }
     for (i = 0; i < s->noutc; i++)
         if (s->outc[i].stage >= s->nstages || (s->outc[i].target < 0xFFFE && s->outc[i].target >= s->ncomps))

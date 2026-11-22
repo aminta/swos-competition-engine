@@ -106,6 +106,17 @@
     "season",
     "preset",
     "friendly"
+   ],
+   "deductions": [
+    {
+     "nation": "ALB",
+     "points": 3,
+     "ref": {
+      "doc": "Disciplinary decision",
+      "article": "CEDB decision",
+      "url": "https://example.org/d.pdf"
+     }
+    }
    ]
   },
   {
@@ -436,7 +447,8 @@
       2,
       3
      ],
-     "when": "unequal_group_sizes"
+     "when": "unequal_group_sizes",
+     "vs_position": 4
     },
     "ref": {
      "doc": "Test regulations",

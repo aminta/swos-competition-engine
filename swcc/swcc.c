@@ -69,7 +69,7 @@ typedef struct {
     void *stinfo;               /* StageInfo[], all stages in order */
     int nstinfo;
     /* output */
-    Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk;
+    Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
     int nslots, nt_used, ko_used;
     const char *pending_stage;   /* the first schedule:"pending" stage (a real build refuses it) */
@@ -1013,8 +1013,12 @@ static void nt_rankings(C *c)
         if (ind) {
             JNode *cr = need(c, ind, "criteria", J_ARR, p2), *ex = opt(c, ind, "exclude_vs_last", J_OBJ, p2), *q;
             int hflags = 0, hmask = 0, ci2 = 0;
+            long vsp = 0;
             if (ex) {
                 JNode *ps = need(c, ex, "positions", J_ARR, p2), *wn = need(c, ex, "when", J_STR, p2), *g;
+                /* vs_position (append-only, MC 22/11): WHICH placed team's results are discarded, from the cited text (UNL Art. 19.01:
+                   the 4th; EURO 2016 qualifying: the 6th, a group of 5 keeps all); never "the last" by default */
+                int_in(c, need(c, ex, "vs_position", J_NUM, p2), "exclude_vs_last.vs_position", p2, 1, 8, &vsp);
                 for (g = ps ? ps->child : NULL; g; g = g->next) if (g->type != J_NUM || g->num < 1 || g->num > 8) ERR(g, p2, "exclude_vs_last.positions: 1..8");
                 hmask = pos_mask_of(ps);
                 hflags = SWC_NRNK_F_EXCL;
@@ -1022,7 +1026,7 @@ static void nt_rankings(C *c)
                 else if (wn && !strcmp(wn->str, "always")) hflags |= SWC_NRNK_F_ALWAYS;
                 unknown_keys(c, ex, p2);
             }
-            put_nrnk(c, ri, SWC_NRNK_HEAD, 0, hflags, hmask, 0, 0); headdone = 1;
+            put_nrnk(c, ri, SWC_NRNK_HEAD, 0, hflags, hmask, ex ? (int)vsp : 0, 0); headdone = 1;
             for (q = cr ? cr->child : NULL; q; q = q->next, ci2++) {
                 int code = -1, i, w = 0;
                 JNode *cn = q;
@@ -1192,8 +1196,8 @@ static void nt_members(C *c, JNode *cp, int ci, SwcComp *rec, const char *path, 
 {
     JNode *parts = json_get(cp, "participants"), *nat = parts ? json_get(parts, "nations") : NULL, *v, *m;
     int is_nt = (rec->flags & SWC_CF_NATIONS) != 0, k;
-    static const char *const KEYS[] = { "hosts", "guests", "out_rules", "discipline" };
-    for (k = 0; k < 4; k++)
+    static const char *const KEYS[] = { "hosts", "guests", "out_rules", "discipline", "deductions" };
+    for (k = 0; k < 5; k++)
         if (json_get(cp, KEYS[k]) && !is_nt) ERR(json_get(cp, KEYS[k]), path, "'%s' belongs to a nations competition (participants.nations)", KEYS[k]);
     if (!is_nt) return;
     {
@@ -1216,6 +1220,28 @@ static void nt_members(C *c, JNode *cp, int ci, SwcComp *rec, const char *path, 
             have = 1;
         }
         if (have) bput(&c->ntcp, &nc, sizeof nc);
+    }
+    if ((v = opt(c, cp, "deductions", J_ARR, path))) {      /* points deductions (append-only, MC 22/11): each one cited, never invented */
+        int i = 0;
+        if (!v->n) ERR(v, path, "deductions: at least one row (or leave the member out)");
+        for (m = v->child; m; m = m->next, i++) {
+            char dp[300];
+            JNode *na, *pt;
+            long pts = 0;
+            int sl = -1;
+            pathf(dp, sizeof dp, "%s.deductions[%d]", path, i);
+            if (m->type != J_OBJ) { ERR(m, dp, "a row is an object {nation, points, ref}"); continue; }
+            na = need(c, m, "nation", J_STR, dp); pt = need(c, m, "points", J_NUM, dp);
+            if (na && c->ntreg && (sl = nt_slot(c, na->str)) < 0) ERR(na, dp, "nation \"%s\" is not in the NT registry", na->str);
+            if (na && nat) code_in_nations(c, na, nat, dp, "deduction");
+            int_in(c, pt, "points", dp, 1, 99, &pts);
+            ref_check(c, json_get(m, "ref"), dp, "deduction");
+            unknown_keys(c, m, dp);
+            if (sl >= 0 && pts >= 1 && pts <= 99) {
+                SwcNded d; d.comp = (uint16_t)ci; d.slot = (uint16_t)sl; d.points = (uint16_t)pts; d.pad = 0;
+                bput(&c->nded, &d, sizeof d); c->ko_used = 1;
+            }
+        }
     }
     if ((v = opt(c, cp, "out_rules", J_ARR, path))) {
         static const char *const ST[] = { "withdrawn", "excluded" }, *const SG[] = { "group", "league", "knockout" },
@@ -1766,7 +1792,7 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
         { SWC_S_STAG, &c->stag }, { SWC_S_ENTR, &c->entr }, { SWC_S_TIEB, &c->tieb }, { SWC_S_DECI, &c->deci },
         { SWC_S_ROUN, &c->roun }, { SWC_S_OUTC, &c->outc }, { SWC_S_REG, &c->reg }, { SWC_S_META, &c->meta },
         { SWC_S_FIXT, &c->fixt }, { SWC_S_GRPS, &c->grps }, { SWC_S_SRCE, &c->srce }, { SWC_S_NATN, &c->natn },
-        { SWC_S_NTCP, &c->ntcp }, { SWC_S_KOEN, &c->koen }, { SWC_S_KODR, &c->kodr }, { SWC_S_NRNK, &c->nrnk } };
+        { SWC_S_NTCP, &c->ntcp }, { SWC_S_KOEN, &c->koen }, { SWC_S_KODR, &c->kodr }, { SWC_S_NRNK, &c->nrnk }, { SWC_S_NDED, &c->nded } };
     int ns = (int)(sizeof sec / sizeof sec[0]), i;
     while (ns > 13 && !sec[ns - 1].b->n) ns--;           /* sections added after the first release: only when used */
     Buf out = { 0 };
@@ -1943,7 +1969,7 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
     json_free(proot);
     free(c->clubs); free(c->comps); free(st);
     free(c->strs.p); free(c->names.p); free(c->club.p); free(c->comp.p); free(c->stag.p); free(c->entr.p);
-    free(c->tieb.p); free(c->deci.p); free(c->roun.p); free(c->outc.p); free(c->reg.p); free(c->meta.p); free(c->fixt.p); free(c->grps.p); free(c->srce.p); free(c->natn.p); free(c->ntcp.p); free(c->koen.p); free(c->kodr.p); free(c->nrnk.p);
+    free(c->tieb.p); free(c->deci.p); free(c->roun.p); free(c->outc.p); free(c->reg.p); free(c->meta.p); free(c->fixt.p); free(c->grps.p); free(c->srce.p); free(c->natn.p); free(c->ntcp.p); free(c->koen.p); free(c->kodr.p); free(c->nrnk.p); free(c->nded.p);
     return c->errors;
 }
 

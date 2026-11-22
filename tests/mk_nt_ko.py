@@ -3,7 +3,7 @@
 import json, copy, glob, os
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 for f in glob.glob("tests/specs/nt-bad/nt_ko_*.json") + glob.glob("tests/specs/nt-bad/nt_ent_*.json") + glob.glob("tests/specs/nt-bad/nt_rank_*.json") \
-         + glob.glob("tests/specs/nt-bad/nt_pot_*.json") + glob.glob("tests/specs/nt-bad/nt_band_*.json"): os.remove(f)
+         + glob.glob("tests/specs/nt-bad/nt_pot_*.json") + glob.glob("tests/specs/nt-bad/nt_band_*.json") + glob.glob("tests/specs/nt-bad/nt_ded_*.json"): os.remove(f)
 b = json.load(open("tests/specs/nt-ok/nt-groups.json"))
 REF = {"doc": "Test regulations", "article": "Art. 1", "url": "https://example.org/reg.pdf"}
 names = lambda n: {l: [n, n] for l in ["it", "en", "fr", "de"]}
@@ -31,9 +31,10 @@ po = {"id": "nt.po", "kind": "tournament", "country": "UEFA", "names": names("PO
                               "third_place": {"decider": ["penalties"], "ref": REF}}],
                   "calendar": {"fifa_windows": ["w2027-03"], "days_per_md": 3}}],
       "outcomes": [{"stage": "po", "positions": "1", "tag": "champion"}], "modes": ["career", "season", "preset", "friendly"]}
+A["deductions"] = [{"nation": "ALB", "points": 3, "ref": {"doc": "Disciplinary decision", "article": "CEDB decision", "url": "https://example.org/d.pdf"}}]
 ok = copy.deepcopy(b); ok["id"] = "test.ntko"; ok["competitions"] = [A, B, ko, po]
 ok["rankings"] = [{"id": "t", "individual": {"criteria": ["group_position", "points", "goal_difference", "goals_for", "away_goals_for", "wins", "away_wins", "fair_play", "coefficient"],
-                   "exclude_vs_last": {"positions": [1, 2, 3], "when": "unequal_group_sizes"}, "ref": REF},
+                   "exclude_vs_last": {"positions": [1, 2, 3], "when": "unequal_group_sizes", "vs_position": 4}, "ref": REF},
                    "interim_overall": {"leagues": ["nt.l.a", "nt.l.b"], "ref": REF},
                    "final_overall": {"bands": [
                        {"places": "1-2", "sources": [{"kind": "stage_winners", "comp": "nt.ko", "stage": "qf"}]},
@@ -96,3 +97,11 @@ twin("nt_third_club_comp", "third_place belongs to a nations competition", lambd
 twin("nt_third_empty_decider", "decider: at least one entry", lambda t: TP(t)["third_place"].__setitem__("decider", []))
 twin("nt_third_unknown_key", "unknown member 'legs'", lambda t: TP(t)["third_place"].__setitem__("legs", 2))
 twin("nt_third_no_ref", "'ref'", lambda t: TP(t)["third_place"].pop("ref"))
+twin("nt_rank_no_vs_position", "missing 'vs_position'", lambda t: RK(t)["individual"]["exclude_vs_last"].pop("vs_position"))
+twin("nt_rank_vs_position_range", "vs_position", lambda t: RK(t)["individual"]["exclude_vs_last"].__setitem__("vs_position", 9))
+DED = lambda t: t["competitions"][0]["deductions"]
+twin("nt_ded_no_ref", "deduction: a 'ref'", lambda t: DED(t)[0].pop("ref"))
+twin("nt_ded_points_zero", "points", lambda t: DED(t)[0].__setitem__("points", 0))
+twin("nt_ded_unknown_nation", "is not in the NT registry", lambda t: DED(t)[0].__setitem__("nation", "ZZZ"))
+twin("nt_ded_not_participant", "deduction", lambda t: DED(t)[0].__setitem__("nation", "GER"))
+twin("nt_ded_empty", "deductions: at least one row", lambda t: t["competitions"][0].__setitem__("deductions", []))

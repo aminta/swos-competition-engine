@@ -70,6 +70,7 @@ static void ko(const char *path)
     swc_init(&a3, mem3, sizeof mem3);
     CHECK(swc_spec_open(&s, kobuf, n, &a3) == SWC_OK);
     CHECK(s.h.engine_min == SWC_VERSION_NT3 && s.nkoen == 3 && s.nkodr > 0 && s.nnrnk > 0);
+    CHECK(s.nnded == 1 && s.nded[0].points == 3 && s.nrnk[0].c == 4);           /* the deduction + vs_position (append-only 22/11) */
     CHECK(swc_spec_check_nations(&s, 16) == SWC_OK && swc_spec_check_nations(&s, 1) == SWC_E_NTREG);
     for (i = 0; i < s.nkoen; i++) CHECK(s.koen[i].sel < 8);
     CHECK(s.koen[0].sel == 0 && s.koen[1].sel == 0 && s.koen[2].sel == 1);       /* sel = the selector's index in its stage */
@@ -81,13 +82,17 @@ static void ko(const char *path)
     CHECK(dir_find(kotmp, SWC_S_KODR, &off, &len, &at));
     SWC_BE_WRITE_U32(kotmp + at + 8, len - 1);
     CHECK(open_ko(kotmp, n) == SWC_E_TRUNC);
-    /* every undefined bit must be 0: KOEN pad, KODR d, DRAW flag bit 2, NRNK HEAD c, NRNK CRIT b */
+    /* every undefined bit must be 0: KOEN pad, KODR d, DRAW flag bit 2, NRNK CRIT b; NRNK HEAD c / NDED in range */
 #define TWIN(TAG, ROW, OFFSET, VAL, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, TAG, &off, &len, &at)); \
         SWC_BE_WRITE_U16(kotmp + off + (ROW) * 12 + (OFFSET), VAL); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
     TWIN(SWC_S_KOEN, 0, 6, 0x0001, SWC_E_RESERVED);                /* POS row: league must be 0xFFFF */
     TWIN(SWC_S_KODR, 0, 10, 1, SWC_E_RESERVED);                     /* d */
     TWIN(SWC_S_KODR, 0, 4, 4, SWC_E_RESERVED);                      /* DRAW flags bit 2 */
-    TWIN(SWC_S_NRNK, 0, 8, 1, SWC_E_RESERVED);                      /* HEAD c */
+    TWIN(SWC_S_NRNK, 0, 8, 9, SWC_E_RANGE);                         /* HEAD c = vs_position: 1..8 with F_EXCL (MC 22/11) */
+    TWIN(SWC_S_NRNK, 0, 8, 0, SWC_E_RANGE);                         /* ... never 0 with F_EXCL */
+    TWIN(SWC_S_NDED, 0, 4, 0, SWC_E_RANGE);                         /* NDED points 0 */
+    TWIN(SWC_S_NDED, 0, 6, 1, SWC_E_RESERVED);                      /* NDED pad */
+    TWIN(SWC_S_NDED, 0, 0, 0x7FFF, SWC_E_RANGE);                    /* NDED comp */
     TWIN(SWC_S_NRNK, 1, 6, 1, SWC_E_RESERVED);                      /* CRIT b */
     /* an index out of range */
     TWIN(SWC_S_KOEN, 0, 0, 0x7FFF, SWC_E_RANGE);                    /* stage */

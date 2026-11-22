@@ -120,6 +120,7 @@ typedef struct { uint32_t tag, off, len; } SwcSection;       /* directory entry,
 #define SWC_S_KOEN  SWC_TAG('K','O','E','N')   /* SwcKoen: entrant selectors of a nations knockout stage (engine_min 3) */
 #define SWC_S_KODR  SWC_TAG('K','O','D','R')   /* SwcKodr: draw header / pots / real pairs of a nations round (engine_min 3) */
 #define SWC_S_NRNK  SWC_TAG('N','R','N','K')   /* SwcNrnk: the ranking RULES (criteria, exclusion, leagues, bands; not STATE's NTRANK points) (engine_min 3) */
+#define SWC_S_NDED  SWC_TAG('N','D','E','D')   /* SwcNded: points deductions of a nations competition, each cited (engine_min 3; append-only 22/11) */
 
 #define SWC_LANGS   4                          /* it, en, fr, de: the order of SwcName.str */
 
@@ -201,9 +202,15 @@ typedef struct { uint16_t round; uint8_t kind, idx; uint16_t a, b, c, d; } SwcKo
 enum { SWC_NRNK_HEAD = 0, SWC_NRNK_CRIT = 1, SWC_NRNK_LEAGUE = 2, SWC_NRNK_BAND = 3, SWC_NRNK_BSRC = 4 };
 #define SWC_NRNK_F_EXCL   1                    /* HEAD.a bit0: the exclusion of results vs the last-placed team is on */
 #define SWC_NRNK_F_ALWAYS 2                    /* HEAD.a bit1: when == "always" (else "unequal_group_sizes") */
+/* HEAD.c (append-only, MC 22/11): with F_EXCL, vs_position 1..8 = the results against the team placed c-th are discarded, for the
+   positions of HEAD.b; a group with fewer than c teams keeps all its results (EURO 2016 qualifying: 6th; UNL Art. 19.01: 4th). 0 without F_EXCL */
 #define SWC_NRNK_CRIT_GROUP_POSITION 0x100     /* CRIT.a: the group position (the other codes are TIEB codes) */
 enum { SWC_BSRC_WINNERS = 0, SWC_BSRC_LOSERS = 1, SWC_BSRC_GROUP_POS = 2 };
 typedef struct { uint16_t ranking; uint8_t kind, idx; uint16_t a, b, c, d; } SwcNrnk;
+/* NDED (append-only, MC 22/11): one cited points deduction: comp = a nations COMP index, slot = NT registry slot, points 1..99
+   taken off that team's points in every table of the competition (EURO 2016 qualifying: Serbia -3, UEFA CEDB) */
+typedef struct { uint16_t comp, slot, points, pad; } SwcNded;
+#define SWC_SF_H2H_RECURSIVE 2                 /* SwcStage.flags: the stage's h2h is "recursive" (swcc key "h2h"; existing bit, named 22/11) */
 
 /* Tie-breaker criteria (TIEB) and deciders (DECI): dense codes shared with swcc. 0 ends a list. */
 typedef enum { SWC_TB_END = 0, SWC_TB_POINTS, SWC_TB_GOAL_DIFFERENCE, SWC_TB_GOALS_FOR, SWC_TB_GOALS_AGAINST,
@@ -239,6 +246,7 @@ typedef struct {
     const SwcKoen *koen;    uint32_t nkoen;
     const SwcKodr *kodr;    uint32_t nkodr;
     const SwcNrnk *nrnk;    uint32_t nnrnk;
+    const SwcNded *nded;    uint32_t nnded;
 } SwcSpec;
 
 /* Checks the header, the directory, the hash and every section's bounds and record size, and decodes the records
