@@ -17,6 +17,8 @@
 # smw.py --revenue on the sample's synthetic revenue-sample.tsv), golden-rv-.
 # tables-wk-<tag>: row 13, oracle_i.run_weeks with the career in pack career-wk-<tag>.txt: every country's own windows
 # as instances by home group (SMT2 'G' / 'S' / 'X'), C6 ends at each country's E, golden-wk-.
+# tables-wr-<tag>: Q5 = B (Davide 22/11): the same in a career frame from week S (career-wr-<tag>.txt 'CO:S'), windows
+# by their real dates open across the roll (native end, season += 1), golden-wr-.
 # SM_RUN_BUDGET (sm_run) applies to every run.
 # sh tests/market/check.sh SM_RUN SAMPLE_DIR OUT_DIR
 set -eu
@@ -26,7 +28,7 @@ out=$3
 mkdir -p "$out"
 fail=0
 n=0
-for t in "$dir"/tables-*.smt; do
+for t in "$dir"/tables-${SM_CHECK_ONLY:-}*.smt; do   # (SM_CHECK_ONLY=PREFIX: those runs only, e.g. wr-)
     tag=${t##*/tables-}
     tag=${tag%.smt}
     g=""                                         # tables-h-<tag> / -h2-: the runs with oracle_i.TestHuman's / 2's moves
@@ -49,6 +51,8 @@ for t in "$dir"/tables-*.smt; do
         lc6-*) g=lc6-; base=${tag#lc6-}; lg=$(cat "$dir/league-lc6-$base.txt") ;;
         rv-*) g=rv-; base=${tag#rv-}; smw=$dir/world-rv.smw ;;
         wk-*) g=wk-; base=${tag#wk-} ;;          # row 13: run_weeks (career-wk-<tag>.txt), G / S / X instances
+        wr-*) g=wr-; base=${tag#wr-} ;;          # Q5 = B: run_weeks in a frame from week S (career-wr-<tag>.txt
+                                                 #   'CO:S'): instances open across the roll
     esac
     prof=${base%-s*}
     seed=${base##*-s}

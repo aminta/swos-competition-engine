@@ -1230,6 +1230,9 @@ static void seopen_test(SmWorld *w, SwcArena *a, const Ev *e)
     static SmMoves mv;
     uint8_t cs[SM_MKT_NCO / 8] = { 1 };          /* (the group: home 0) */
     int r;
+    uint32_t i, m0, nlv = 0, nret = 0, nce = 0;
+    int16_t *cap0;
+    uint16_t *lv0;
     mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
     if (!mv.m || !(wk_order = malloc(2u * w->nc + 2))) die("memory");
     if (!lg.row && (!(lg.row = calloc(4u * w->nc + 1, 2)) || !(lg.str = calloc(w->nc + 1u, 2)))) die("memory");
@@ -1240,6 +1243,11 @@ static void seopen_test(SmWorld *w, SwcArena *a, const Ev *e)
     wt_n = 1;
     memcpy(e_cset, e->cset, sizeof e_cset);
     e_cs = e->season, e_native = e->kind;
+    if (!(cap0 = malloc(4u * w->nkeys)) || !(lv0 = malloc(2u * w->nc))) die("memory");
+    memcpy(cap0, wt[0].cap, 4u * w->nkeys);      /* (MC's C6 3, CHOSEN: the caps written at the begin stay till the
+                                                    close, promotions or not) */
+    for (i = 0; i < w->nc; i++) lv0[i] = w->cl[i].level;
+    m0 = mv.n;
     check(sm_season_end_begin(w, &se, e->t, e->nt, e_cset, e_cs, e_native, a), "seopen test: sm_season_end_begin");
     if ((r = sm_season_end_step(w, &se, 1, &mv, a)) != SM_MORE || w->open != 2 || w->nwin != 1)
         { fprintf(stderr, "sm_run: seopen test: one slice: %d, open %u, nwin %u\n", r, w->open, w->nwin); exit(1); }
@@ -1249,10 +1257,19 @@ static void seopen_test(SmWorld *w, SwcArena *a, const Ev *e)
     while ((r = sm_season_end_step(w, &se, 0, &mv, a)) == SM_MORE) {}
     check(r, "seopen test: the season end's rest");
     if (w->open != 1 || w->nwin != 1) die("seopen test: open after the season end (1 wanted: the instance)");
+    if (memcmp(cap0, wt[0].cap, 4u * w->nkeys)) die("seopen test: a cap changed by the season end");
+    for (i = 0; i < w->nc; i++) nlv += w->cl[i].level != lv0[i];
+    for (i = m0; i < mv.n; i++)                  /* (the group's own clubs: contract ends and retirements mid-window) */
+        if (mv.m[i].from >= 0 && w->cl[mv.m[i].from].home == 0)
+            nret += mv.m[i].kind == SM_K_RETIRE, nce += mv.m[i].kind == SM_K_CONTRACT_END;
+    if (!nlv || (w->ageing == SM_AGEING_SI && (!nret || !nce)))
+        { fprintf(stderr, "sm_run: seopen test: %u level changes, %u retirements, %u contract ends\n", nlv, nret, nce); exit(1); }
     check(sm_window_step(w, &wt[0], 0, &mv, a), "seopen test: the instance's close");
     if (w->open || w->nwin) die("seopen test: open after the close");
     fprintf(stderr, "sm_run: seopen test (a season end sliced while a group's instance sits between buyers: NAME.MKT "
-            "at open 2 with 1 open record read back, the same bytes; open 1 after it, 0 after the close): ok\n");
+            "at open 2 with 1 open record read back, the same bytes; open 1 after it, 0 after the close; the group's "
+            "own clubs: %u retirements + %u contract ends mid-window; %u clubs changed level, the caps kept): ok\n",
+            nret, nce, nlv);
     exit(0);
 }
 
