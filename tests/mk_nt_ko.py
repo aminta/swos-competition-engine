@@ -50,10 +50,10 @@ EQ = {"id": "nt.eq", "kind": "tournament", "country": "UEFA", "names": names("EQ
                       {"cap": 1, "tag": "winter", "ref": REF}]}],
       "outcomes": [{"stage": "groups", "positions": "1", "tag": "qualified"}], "modes": ["career", "season", "preset", "friendly"]}
 GC = {"id": "nt.gc", "kind": "tournament", "country": "UEFA", "names": names("GC"), "participants": {"count": 8, "from": "link", "source": ["nt.l.a"]},   # bracket (23/11): Gold Cup 2025 Art. 12.9-12.11
-      "stages": [{"id": "ko", "type": "playoff", "entrants": [{"from": "nt.l.a:league", "group_pos": [1], "count": 4, "ref": REF}, {"from": "nt.l.a:league", "group_pos": [2], "count": 4, "ref": REF}],
+      "stages": [{"id": "ko", "type": "playoff", "entrants": [{"from": "nt.l.a:league", "group_pos": [1, 2], "count": 8, "ref": REF}],
                   "rounds": [{"ties": 4, "legs": 1, "home": "neutral", "pairing": "ranked", "decider": ["extra_time", "penalties"], "pairs_by_rank_ref": REF,
-                              "pairs_by_rank": [{"home": {"selector": 0, "order": 4}, "away": {"selector": 1, "order": 1}}, {"home": {"selector": 0, "order": 2}, "away": {"selector": 1, "order": 3}},
-                                                {"home": {"selector": 0, "order": 1}, "away": {"selector": 1, "order": 4}}, {"home": {"selector": 0, "order": 3}, "away": {"selector": 1, "order": 2}}]},
+                              "pairs_by_rank": [{"home": {"selector": 0, "order": 1}, "away": {"selector": 0, "order": 8}}, {"home": {"selector": 0, "order": 2}, "away": {"selector": 0, "order": 7}},
+                                                {"home": {"selector": 0, "order": 3}, "away": {"selector": 0, "order": 6}}, {"home": {"selector": 0, "order": 4}, "away": {"selector": 0, "order": 5}}]},
                              {"ties": 2, "legs": 1, "home": "neutral", "pairing": "bracket", "decider": ["extra_time", "penalties"]},
                              {"ties": 1, "legs": 1, "home": "neutral", "pairing": "bracket", "decider": ["extra_time", "penalties"]}],
                   "calendar": {"fifa_windows": ["w2027-03"], "days_per_md": 3}}],
@@ -113,7 +113,8 @@ twin("nt_band_sources_count", "the sources give 3 teams for 8 places", lambda t:
 twin("nt_band_source_unknown", "naming things of this world", lambda t: BANDS(t)[0]["sources"][0].__setitem__("comp", "nt.none"))
 twin("nt_band_source_kind", "naming things of this world", lambda t: BANDS(t)[0]["sources"][0].__setitem__("kind", "select"))
 twin("nt_band_no_sources", "missing 'sources'", lambda t: BANDS(t)[0].pop("sources"))
-br = copy.deepcopy(b); br["id"] = "test.ntbr"; br["competitions"] = [A, GC]
+A2 = copy.deepcopy(A); A2["outcomes"] = [{"stage": "league", "positions": "1-2", "tag": "qualified"}]   # the knockout's entrants = one tag set (swstg)
+br = copy.deepcopy(b); br["id"] = "test.ntbr"; br["competitions"] = [A2, GC]
 json.dump(br, open("tests/specs/nt-ok/nt-bracket.json", "w"), indent=1)
 def twinb(name, exp, f):
     t = copy.deepcopy(br); f(t); json.dump({"_expect": exp, **t}, open("tests/specs/nt-bad/%s.json" % name, "w"), indent=1)

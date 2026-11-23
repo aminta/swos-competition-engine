@@ -117,7 +117,7 @@
    "outcomes": [
     {
      "stage": "league",
-     "positions": "1",
+     "positions": "1-2",
      "tag": "qualified"
     }
    ],
@@ -176,21 +176,10 @@
       {
        "from": "nt.l.a:league",
        "group_pos": [
-        1
-       ],
-       "count": 4,
-       "ref": {
-        "doc": "Test regulations",
-        "article": "Art. 1",
-        "url": "https://example.org/reg.pdf"
-       }
-      },
-      {
-       "from": "nt.l.a:league",
-       "group_pos": [
+        1,
         2
        ],
-       "count": 4,
+       "count": 8,
        "ref": {
         "doc": "Test regulations",
         "article": "Art. 1",
@@ -217,11 +206,11 @@
         {
          "home": {
           "selector": 0,
-          "order": 4
+          "order": 1
          },
          "away": {
-          "selector": 1,
-          "order": 1
+          "selector": 0,
+          "order": 8
          }
         },
         {
@@ -230,28 +219,28 @@
           "order": 2
          },
          "away": {
-          "selector": 1,
-          "order": 3
+          "selector": 0,
+          "order": 7
          }
         },
         {
          "home": {
           "selector": 0,
-          "order": 1
+          "order": 3
          },
          "away": {
-          "selector": 1,
+          "selector": 0,
+          "order": 6
+         }
+        },
+        {
+         "home": {
+          "selector": 0,
           "order": 4
-         }
-        },
-        {
-         "home": {
-          "selector": 0,
-          "order": 3
          },
          "away": {
-          "selector": 1,
-          "order": 2
+          "selector": 0,
+          "order": 5
          }
         }
        ]
