@@ -11,24 +11,25 @@ REF = {"doc": "Test regulations", "article": "Art. 1", "url": "https://example.o
 names = lambda n: {l: [n, n] for l in ["it", "en", "fr", "de"]}
 def league(cid, groups, nm):
     nat = [c for g in groups for c in g]
-    return {"id": cid, "kind": "tournament", "country": "UEFA", "names": names(nm), "participants": {"count": 8, "nations": nat},
-            "stages": [{"id": "league", "type": "groups", "groups": 2, "legs": 2, "tiebreakers": ["points", "goal_difference", "goals_for"],
+    return {"id": cid, "kind": "tournament", "country": "UEFA", "names": names(nm), "participants": {"count": len(nat), "nations": nat},
+            "stages": [{"id": "league", "type": "groups", "groups": len(groups), "legs": 2, "tiebreakers": ["points", "goal_difference", "goals_for"],
                         "calendar": {"fifa_windows": ["w2026-09", "w2026-11"], "days_per_md": 3}, "group_nations": groups}],
             "outcomes": [{"stage": "league", "positions": "1", "tag": "qualified"}], "modes": ["career", "season", "preset", "friendly"]}
-A = league("nt.l.a", [["ALB", "ARM", "AUT", "BEL"], ["CRO", "DEN", "ESP", "FRA"]], "LEAGUE A")
-B = league("nt.l.b", [["GER", "ITA", "NED", "POR"], ["SUI", "SWE", "ENG", "WAL"]], "LEAGUE B")
-ko = {"id": "nt.ko", "kind": "tournament", "country": "UEFA", "names": names("KO"), "participants": {"count": 4, "from": "link", "source": ["nt.l.a"]},
-      "stages": [{"id": "qf", "type": "playoff", "entrants": [{"from": "nt.l.a:league", "group_pos": [1, 2], "count": 4, "ref": REF}],
-                  "rounds": [{"ties": 2, "legs": 2, "home": "better_placed_second_leg", "pairing": "seeded", "decider": ["aggregate", "extra_time", "penalties"],
+A = league("nt.l.a", [["ALB", "ARM", "AUT", "BEL"], ["CRO", "DEN", "ESP", "FRA"], ["CZE", "FIN", "GRE", "HUN"], ["ISL", "ISR", "NOR", "POL"]], "LEAGUE A")
+B = league("nt.l.b", [["GER", "ITA", "NED", "POR"], ["SUI", "SWE", "ENG", "WAL"], ["ROU", "SCO", "SRB", "SVK"], ["SVN", "TUR", "UKR", "BIH"]], "LEAGUE B")
+ko = {"id": "nt.ko", "kind": "tournament", "country": "UEFA", "names": names("KO"), "participants": {"count": 8, "from": "link", "source": ["nt.l.a"]},
+      "stages": [{"id": "qf", "type": "playoff", "entrants": [{"from": "nt.l.a:league", "group_pos": [1, 2], "count": 8, "ref": REF}],
+                  "rounds": [{"ties": 4, "legs": 2, "home": "better_placed_second_leg", "pairing": "seeded", "decider": ["aggregate", "extra_time", "penalties"],
                               "draw": {"pots": [{"id": "seed", "group_pos": [1]}, {"id": "unseeded", "group_pos": [2]}], "constraints": ["different_group"], "leg1_host": "unseeded", "ref": REF}}],
                   "calendar": {"fifa_windows": ["w2027-03"], "days_per_md": 3}}],
       "outcomes": [{"stage": "qf", "positions": "1", "tag": "champion"}], "modes": ["career", "season", "preset", "friendly"]}
-po = {"id": "nt.po", "kind": "tournament", "country": "UEFA", "names": names("PO"), "participants": {"count": 4, "from": "link", "source": ["nt.l.a", "nt.l.b"]},
+po = {"id": "nt.po", "kind": "tournament", "country": "UEFA", "names": names("PO"), "participants": {"count": 8, "from": "link", "source": ["nt.l.a", "nt.l.b"]},
       "stages": [{"id": "po", "type": "knockout", "entrants": [
-          {"from": "rank:t", "where": {"league": "nt.l.a", "group_pos": 4}, "rank": "7-8", "count": 2, "ref": REF},
-          {"from": "rank:t", "where": {"league": "nt.l.b", "group_pos": 2}, "rank": "11-12", "count": 2, "ref": REF}],
-                  "rounds": [{"ties": 2, "legs": 2, "home": "lower_league_first_leg", "pairing": "seeded", "decider": ["aggregate", "extra_time", "penalties"],
+          {"from": "rank:t", "where": {"league": "nt.l.a"}, "rank": "11-14", "count": 4, "ref": REF},
+          {"from": "rank:t", "where": {"league": "nt.l.b", "group_pos": 2}, "rank": "21-24", "count": 4, "ref": REF}],
+                  "rounds": [{"ties": 4, "legs": 2, "home": "lower_league_first_leg", "pairing": "seeded", "decider": ["aggregate", "extra_time", "penalties"],
                               "draw": {"pots": [{"id": "higher", "selectors": [0]}, {"id": "lower", "selectors": [1]}], "leg1_host": "lower_league", "ref": REF}},
+                             {"ties": 2, "legs": 1, "home": "neutral", "pairing": "draw", "decider": ["extra_time", "penalties"]},
                              {"ties": 1, "legs": 1, "home": "neutral", "pairing": "draw", "decider": ["penalties"],
                               "third_place": {"decider": ["penalties"], "ref": REF}}],
                   "calendar": {"fifa_windows": ["w2027-03"], "days_per_md": 3}}],
@@ -54,10 +55,10 @@ ok["rankings"] = [{"id": "t", "individual": {"criteria": ["group_position", "poi
                    "exclude_vs_last": {"positions": [1, 2, 3], "when": "unequal_group_sizes", "vs_position": 4}, "ref": REF},
                    "interim_overall": {"leagues": ["nt.l.a", "nt.l.b"], "ref": REF},
                    "final_overall": {"bands": [
-                       {"places": "1-2", "sources": [{"kind": "stage_winners", "comp": "nt.ko", "stage": "qf"}]},
-                       {"places": "3-4", "sources": [{"kind": "stage_losers", "comp": "nt.ko", "stage": "qf"}]},
-                       {"places": "5-8", "sources": [{"kind": "group_pos", "league": "nt.l.a", "group_pos": [3, 4], "take": "all"}]},
-                       {"places": "9-16", "sources": [{"kind": "group_pos", "league": "nt.l.b", "group_pos": [1, 2, 3, 4], "take": "all"}]}], "ref": REF}}]
+                       {"places": "1-4", "sources": [{"kind": "stage_winners", "comp": "nt.ko", "stage": "qf"}]},
+                       {"places": "5-8", "sources": [{"kind": "stage_losers", "comp": "nt.ko", "stage": "qf"}]},
+                       {"places": "9-16", "sources": [{"kind": "group_pos", "league": "nt.l.a", "group_pos": [3, 4], "take": "all"}]},
+                       {"places": "17-32", "sources": [{"kind": "group_pos", "league": "nt.l.b", "group_pos": [1, 2, 3, 4], "take": "all"}]}], "ref": REF}}]
 json.dump(ok, open("tests/specs/nt-ok/nt-ko.json", "w"), indent=1)
 R = REF
 def twin(name, exp, f):
@@ -68,7 +69,7 @@ def pairs(t, p, fixed=True):
     R0(t).pop("draw"); R0(t)["pairs"] = p; R0(t)["pairs_ref"] = {"doc": "D", "article": "A", "url": "https://example.org/p"}
     if fixed: R0(t)["pairing"] = "fixed"
 twin("nt_ko_pairs_and_draw", "are exclusive", lambda t: (R0(t).__setitem__("pairs", [["ALB", "CRO"], ["ARM", "DEN"]]), R0(t).__setitem__("pairing", "fixed")))
-twin("nt_ko_pairs_count", "pairs listed, 'ties' says 2", lambda t: pairs(t, [["ALB", "CRO"]]))
+twin("nt_ko_pairs_count", "pairs listed, 'ties' says 4", lambda t: pairs(t, [["ALB", "CRO"]]))
 twin("nt_ko_pairs_unknown_code", "is not in the NT registry", lambda t: pairs(t, [["ALB", "ZZZ"], ["ARM", "DEN"]]))
 twin("nt_ko_pairs_twice", "is drawn twice in this round", lambda t: pairs(t, [["ALB", "CRO"], ["ALB", "DEN"]]))
 twin("nt_ko_pairs_self", "cannot play itself", lambda t: pairs(t, [["ALB", "ALB"], ["ARM", "DEN"]]))
@@ -84,10 +85,10 @@ twin("nt_pot_position_twice", "position 1 is in 2 pots", lambda t: R0(t)["draw"]
 twin("nt_pot_position_missing", "position 2 is in 0 pots", lambda t: R0(t)["draw"]["pots"][1].__setitem__("group_pos", [1]) or R0(t)["draw"]["pots"][1].__setitem__("group_pos", [3]))
 twin("nt_pot_selector_missing", "selector 1 is in 0 pots", lambda t: PO(t)["rounds"][0]["draw"]["pots"][1].__setitem__("selectors", []))
 twin("nt_pot_selector_unknown", "indices of the stage's entrants selectors", lambda t: PO(t)["rounds"][0]["draw"]["pots"][1].__setitem__("selectors", [5]))
-twin("nt_ent_total", "the stage has 4", lambda t: (KO(t)["entrants"][0].__setitem__("group_pos", [1]), KO(t)["entrants"][0].__setitem__("count", 2)))
-twin("nt_ent_stage_count", "x 2 groups = 4 teams, count says 3", lambda t: KO(t)["entrants"][0].__setitem__("count", 3))
-twin("nt_ent_rank_size", "has 2 places, count says 3", lambda t: PO(t)["entrants"][0].__setitem__("count", 3))
-twin("nt_ent_rank_outside_band", "lie outside nt.l.a's interim band 1-8", lambda t: PO(t)["entrants"][0].__setitem__("rank", "9-10"))
+twin("nt_ent_total", "the stage has 8", lambda t: (KO(t)["entrants"][0].__setitem__("group_pos", [1]), KO(t)["entrants"][0].__setitem__("count", 4)))
+twin("nt_ent_stage_count", "x 4 groups = 8 teams, count says 3", lambda t: KO(t)["entrants"][0].__setitem__("count", 3))
+twin("nt_ent_rank_size", "has 4 places, count says 3", lambda t: PO(t)["entrants"][0].__setitem__("count", 3))
+twin("nt_ent_rank_outside_band", "lie outside nt.l.a's interim band 1-16", lambda t: PO(t)["entrants"][0].__setitem__("rank", "15-18"))
 twin("nt_ent_unknown_league", "is not in the ranking's interim_overall.leagues", lambda t: PO(t)["entrants"][0]["where"].__setitem__("league", "nt.ko"))
 twin("nt_ent_no_ref", "entrants selector: a 'ref'", lambda t: PO(t)["entrants"][0].pop("ref"))
 twin("nt_ent_unknown_ranking", 'no ranking "zzz"', lambda t: PO(t)["entrants"][0].__setitem__("from", "rank:zzz"))
@@ -96,16 +97,16 @@ twin("nt_rank_no_when", "missing 'when'", lambda t: RK(t)["individual"]["exclude
 twin("nt_rank_when_bad", "the cited text decides", lambda t: RK(t)["individual"]["exclude_vs_last"].__setitem__("when", "sometimes"))
 twin("nt_rank_band_gap", "is in no band", lambda t: BANDS(t).pop())
 twin("nt_rank_band_overlap", "is in two bands", lambda t: BANDS(t)[2].__setitem__("places", "4-8"))
-twin("nt_rank_band_past", "is past the 16 ranked teams", lambda t: BANDS(t)[3].__setitem__("places", "9-17"))
+twin("nt_rank_band_past", "is past the 32 ranked teams", lambda t: BANDS(t)[3].__setitem__("places", "17-33"))
 twin("nt_rank_leagues_unknown", "is not a nations competition of this world", lambda t: RK(t)["interim_overall"].__setitem__("leagues", ["nt.l.a", "nt.none"]))
 twin("nt_rank_no_ref", "individual ranking: a 'ref'", lambda t: RK(t)["individual"].pop("ref"))
-twin("nt_band_sources_count", "the sources give 3 teams for 4 places", lambda t: BANDS(t)[2]["sources"][0].update({"take": "best", "n": 3}))
+twin("nt_band_sources_count", "the sources give 3 teams for 8 places", lambda t: BANDS(t)[2]["sources"][0].update({"take": "best", "n": 3}))
 twin("nt_band_source_unknown", "naming things of this world", lambda t: BANDS(t)[0]["sources"][0].__setitem__("comp", "nt.none"))
 twin("nt_band_source_kind", "naming things of this world", lambda t: BANDS(t)[0]["sources"][0].__setitem__("kind", "select"))
 twin("nt_band_no_sources", "missing 'sources'", lambda t: BANDS(t)[0].pop("sources"))
 twin("nt_ko_bracket", 'pairing "bracket": not in the nations stage driver', lambda t: PO(t)["rounds"][1].__setitem__("pairing", "bracket"))
 twin("nt_ko_open_draw_entrants", "an open round-0 draw over selector entrants", lambda t: (R0(t).pop("draw"), R0(t).__setitem__("pairing", "draw")))
-TP = lambda t: PO(t)["rounds"][1]
+TP = lambda t: PO(t)["rounds"][2]
 twin("nt_third_two_ties", "third_place goes on a single-tie round", lambda t: PO(t)["rounds"][0].__setitem__("third_place", {"decider": ["penalties"], "ref": R}))
 twin("nt_third_club_comp", "third_place belongs to a nations competition", lambda t: t["competitions"].append(
     {"id": "club.c", "kind": "tournament", "country": "TST", "names": names("C"), "participants": {"count": 2, "clubs": []}, "stages": [
@@ -128,7 +129,7 @@ twin("nt_orank_two_positions", "rank: positions must be one position", lambda t:
 twin("nt_orank_from_bottom", "rank: positions must be one position", lambda t: OR(t)[1].__setitem__("positions", "L1"))
 twin("nt_orank_overlap", "overlaps rank 1-1", lambda t: OR(t)[2]["rank"].__setitem__("from", 1))
 twin("nt_orank_unknown_ranking", 'ranking "zz" is not in the world', lambda t: OR(t)[2]["rank"].__setitem__("ranking", "zz"))
-twin("nt_orank_too_many", "the stage has 2 groups", lambda t: OR(t)[2]["rank"].__setitem__("to", 3))
+twin("nt_orank_too_many", "the stage has 4 groups", lambda t: OR(t)[2]["rank"].__setitem__("to", 5))
 twin("nt_orank_not_groups", "is not a groups stage", lambda t: t["competitions"][2]["outcomes"][0].__setitem__("rank", {"from": 1, "to": 1, "ranking": "t"}))
 twin("nt_orank_plain_mix", "a plain row and a ranked row tag a team twice", lambda t: OR(t).append({"stage": "league", "positions": "1-2", "tag": "qualified"}))
 twin("nt_orank_plain_mix_before", "with a ranked row a team is tagged twice", lambda t: OR(t).insert(1, {"stage": "league", "positions": "2", "tag": "qualified"}))

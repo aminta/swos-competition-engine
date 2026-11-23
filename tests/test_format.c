@@ -71,7 +71,7 @@ static void ko(const char *path)
     CHECK(swc_spec_open(&s, kobuf, n, &a3) == SWC_OK);
     CHECK(s.h.engine_min == SWC_VERSION_NT3 && s.nkoen == 3 && s.nkodr > 0 && s.nnrnk > 0);
     CHECK(s.nnded == 1 && s.nded[0].points == 3 && s.nrnk[0].c == 4);           /* the deduction + vs_position (append-only 22/11) */
-    CHECK(swc_spec_check_nations(&s, 16) == SWC_OK && swc_spec_check_nations(&s, 1) == SWC_E_NTREG);
+    CHECK(swc_spec_check_nations(&s, 32) == SWC_OK && swc_spec_check_nations(&s, 1) == SWC_E_NTREG);
     for (i = 0; i < s.nkoen; i++) CHECK(s.koen[i].sel < 8);
     CHECK(s.koen[0].sel == 0 && s.koen[1].sel == 0 && s.koen[2].sel == 1);       /* sel = the selector's index in its stage */
     /* engine_min 2 with the sections: refused */
@@ -110,7 +110,7 @@ static void ko(const char *path)
     TWIN8(1, 0, s.ornk[0].outc, SWC_E_RANGE);                       /* two rows of one outcome / not ascending */
     TWIN8(0, 2, 0x0201, SWC_E_RANGE);                               /* rank_lo > rank_hi */
     TWIN8(0, 2, 0x0003, SWC_E_RANGE);                               /* rank_lo 0 */
-    TWIN8(0, 2, 0x0103, SWC_E_RANGE);                               /* rank_hi 3 > the stage's 2 groups */
+    TWIN8(0, 2, 0x0105, SWC_E_RANGE);                               /* rank_hi 5 > the stage's 4 groups */
     TWIN8(0, 0, 0, SWC_OK);                                         /* (sanity: OUTC 0 = nt.l.a position 1, also a groups row) */
     TWIN8(1, 0, s.noutc - 2, SWC_E_RANGE);                          /* nt.po's OUTC row (the one before nt.eq's): a knockout, not GROUPS */
 #undef TWIN8
@@ -171,16 +171,16 @@ static void po(const char *path)
     CHECK(n > 32);
     swc_init(&a3, mem3, sizeof mem3);
     CHECK(swc_spec_open(&s, kobuf, n, &a3) == SWC_OK);
-    CHECK(s.h.engine_min == SWC_VERSION_NT4 && SWC_VERSION >= SWC_VERSION_NT4 && s.nkoen == 5 && s.nngdr == 9 && s.nrounds == 5);
+    CHECK(s.h.engine_min == SWC_VERSION_NT4 && SWC_VERSION >= SWC_VERSION_NT4 && s.nkoen == 5 && s.nngdr == 9 && s.nrounds == 6);
     CHECK(s.koen[4].kind == SWC_KOEN_RANK && s.koen[4].sel == (1 | SWC_KOEN_F_FILL | 3 << 4) && SWC_KOEN_EXCL(s.koen[4].sel) == 3);
     CHECK(s.koen[4].from == 4 && s.stages[4].type == SWC_ST_GROUPS && s.koen[4].league == 0 && s.koen[4].rank_hi == 16 && s.koen[4].count == 2);
-    for (i = 0; i < s.nkodr; i++) if (s.kodr[i].kind == SWC_KODR_RPOT) { CHECK(s.kodr[i].round == 3 && s.kodr[i].idx == nr && s.kodr[i].b == 1 && s.kodr[i].c == (nr == 3)); nr++; }
-    CHECK(nr == 4 && s.rounds[3].pairing == SWC_PAIR_PATHS && s.rounds[4].pairing == SWC_PAIR_PATHS && s.rounds[3].ties == 2 && s.rounds[4].ties == 1);
-    CHECK(s.ngdr[8].stage == 5 && s.ngdr[8].kind == SWC_GDR_PAIR && !s.ngdr[8].a && s.stages[5].first_round == 3);
+    for (i = 0; i < s.nkodr; i++) if (s.kodr[i].kind == SWC_KODR_RPOT) { CHECK(s.kodr[i].round == 4 && s.kodr[i].idx == nr && s.kodr[i].b == 1 && s.kodr[i].c == (nr == 3)); nr++; }
+    CHECK(nr == 4 && s.rounds[4].pairing == SWC_PAIR_PATHS && s.rounds[5].pairing == SWC_PAIR_PATHS && s.rounds[4].ties == 2 && s.rounds[5].ties == 1);
+    CHECK(s.ngdr[8].stage == 5 && s.ngdr[8].kind == SWC_GDR_PAIR && !s.ngdr[8].a && s.stages[5].first_round == 4);
     /* engine_min 3: every new value refused (ROUN PATHS first; then, with the pairings back to 0, the KOEN bits; then RPOT; then NGDR) */
     memcpy(kotmp, kobuf, n); SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT3); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);
     CHECK(dir_find(kotmp, SWC_S_ROUN, &off, &len, &at));
-    kotmp[off + 3 * 8 + 6] = 0; kotmp[off + 4 * 8 + 6] = 0; rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);   /* KOEN sel bits */
+    kotmp[off + 4 * 8 + 6] = 0; kotmp[off + 5 * 8 + 6] = 0; rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);   /* KOEN sel bits */
     CHECK(dir_find(kotmp, SWC_S_KOEN, &off, &len, &at));
     kotmp[off + 4 * 12 + 11] = 1; SWC_BE_WRITE_U16(kotmp + off + 4 * 12 + 4, 0); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);   /* RPOT */
     { uint8_t v4[16384]; memcpy(v4, kotmp, n); SWC_BE_WRITE_U16(v4 + 6, SWC_VERSION_NT4); rehash(v4, n); CHECK(open_ko(v4, n) == SWC_E_RANGE); }   /* (RPOT off PATHS) */
@@ -193,26 +193,26 @@ static void po(const char *path)
     TWIN(SWC_S_KOEN, 12, 4, 6, 0x7FFF, SWC_E_RANGE);                /* league */
     TWIN(SWC_S_KOEN, 12, 4, 8, 0x0201, SWC_E_RANGE);                /* rank_lo > rank_hi */
     TWIN(SWC_S_KOEN, 12, 4, 4, 0, SWC_OK);                          /* (sanity: nt.l.a:league is a GROUPS stage too) */
-    TWIN(SWC_S_KODR, 12, 6, 2, 0x0504, SWC_E_RANGE);                /* RPOT idx 4 */
-    TWIN(SWC_S_KODR, 12, 6, 4, 8, SWC_E_RANGE);                     /* RPOT selector 8 */
-    TWIN(SWC_S_KODR, 12, 6, 6, 0, SWC_E_RANGE);                     /* RPOT size 0 */
-    TWIN(SWC_S_KODR, 12, 6, 8, 2, SWC_E_RANGE);                     /* RPOT source 2 */
-    TWIN(SWC_S_KODR, 12, 6, 10, 1, SWC_E_RESERVED);                 /* RPOT d */
-    TWIN(SWC_S_KODR, 12, 6, 0, 4, SWC_E_RANGE);                     /* RPOT on round 1 of the paths */
-    TWIN(SWC_S_KODR, 12, 6, 0, 2, SWC_E_RANGE);                     /* RPOT on a seeded round */
-    TWIN(SWC_S_KODR, 12, 6, 2, 0x0600, SWC_E_RANGE);                /* KODR kind 6 */
-    TWIN(SWC_S_ROUN, 8, 3, 2, 0x0201, SWC_E_RANGE);                 /* PATHS legs 2 */
-    TWIN(SWC_S_ROUN, 8, 3, 0, 3, SWC_E_RANGE);                      /* PATHS round 0 odd ties */
-    TWIN(SWC_S_ROUN, 8, 4, 0, 2, SWC_E_RANGE);                      /* PATHS round 1 != half of round 0 */
-    TWIN(SWC_S_ROUN, 8, 3, 6, 0x0100, SWC_E_RANGE);                 /* round 1 PATHS after a seeded round 0 */
+    TWIN(SWC_S_KODR, 12, 7, 2, 0x0504, SWC_E_RANGE);                /* RPOT idx 4 */
+    TWIN(SWC_S_KODR, 12, 7, 4, 8, SWC_E_RANGE);                     /* RPOT selector 8 */
+    TWIN(SWC_S_KODR, 12, 7, 6, 0, SWC_E_RANGE);                     /* RPOT size 0 */
+    TWIN(SWC_S_KODR, 12, 7, 8, 2, SWC_E_RANGE);                     /* RPOT source 2 */
+    TWIN(SWC_S_KODR, 12, 7, 10, 1, SWC_E_RESERVED);                 /* RPOT d */
+    TWIN(SWC_S_KODR, 12, 7, 0, 5, SWC_E_RANGE);                     /* RPOT on round 1 of the paths */
+    TWIN(SWC_S_KODR, 12, 7, 0, 2, SWC_E_RANGE);                     /* RPOT on a seeded round */
+    TWIN(SWC_S_KODR, 12, 7, 2, 0x0600, SWC_E_RANGE);                /* KODR kind 6 */
+    TWIN(SWC_S_ROUN, 8, 4, 2, 0x0201, SWC_E_RANGE);                 /* PATHS legs 2 */
+    TWIN(SWC_S_ROUN, 8, 4, 0, 3, SWC_E_RANGE);                      /* PATHS round 0 odd ties */
+    TWIN(SWC_S_ROUN, 8, 5, 0, 2, SWC_E_RANGE);                      /* PATHS round 1 != half of round 0 */
+    TWIN(SWC_S_ROUN, 8, 4, 6, 0x0100, SWC_E_RANGE);                 /* round 1 PATHS after a seeded round 0 */
     TWIN(SWC_S_ROUN, 8, 2, 6, 0x0500, SWC_E_RANGE);                 /* PATHS on a round 1 (nt.po) after a seeded round 0 */
     TWIN(SWC_S_NGDR, 10, 8, 2, 0x0201, SWC_E_RANGE);                /* a travel pair on the paths stage */
     TWIN(SWC_S_NGDR, 10, 8, 2, 0x0100, SWC_E_RANGE);                /* a CAP on the paths stage */
     TWIN(SWC_S_NGDR, 10, 8, 0, 6, SWC_E_RANGE);                     /* stage out of range */
     memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NGDR, &off, &len, &at));      /* a clash on nt.po (no PATHS round 0): rows ordered, still refused */
-    { CHECK(dir_find(kotmp, SWC_S_ROUN, &off, &len, &at)); kotmp[off + 3 * 8 + 6] = 1; kotmp[off + 4 * 8 + 6] = 1; }
+    { CHECK(dir_find(kotmp, SWC_S_ROUN, &off, &len, &at)); kotmp[off + 4 * 8 + 6] = 1; kotmp[off + 5 * 8 + 6] = 1; }
     CHECK(dir_find(kotmp, SWC_S_KODR, &off, &len, &at));
-    for (i = 6; i < 10; i++) { kotmp[off + i * 12 + 2] = SWC_KODR_PAIR; kotmp[off + i * 12 + 3] = (uint8_t)i; SWC_BE_WRITE_U16(kotmp + off + i * 12 + 8, 0); }
+    for (i = 7; i < 11; i++) { kotmp[off + i * 12 + 2] = SWC_KODR_PAIR; kotmp[off + i * 12 + 3] = (uint8_t)i; SWC_BE_WRITE_U16(kotmp + off + i * 12 + 8, 0); }
     rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);
 #undef TWIN
 }

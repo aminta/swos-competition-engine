@@ -38,7 +38,7 @@ twin("nt_po_excl_pos5", "exclude_positions.group_pos is 1..4", lambda t: SEL(t)[
 twin("nt_po_excl_nopos", "exclude_positions names its group_pos", lambda t: SEL(t)["exclude_positions"].pop("group_pos"))
 twin("nt_po_excl_key", "unknown member 'positions'", lambda t: SEL(t)["exclude_positions"].__setitem__("positions", [1]))
 twin("nt_po_excl_short_rank", "fewer than count", lambda t: SEL(t).__setitem__("rank", "1-1"))
-twin("nt_po_excl_band", "lie outside", lambda t: SEL(t).__setitem__("rank", "1-17"))
+twin("nt_po_excl_band", "lie outside", lambda t: SEL(t).__setitem__("rank", "1-33"))
 twin("nt_po_three_pots", "a paths draw has 4 pots", lambda t: POTS(t).pop())
 twin("nt_po_pot_order", "pots in order", lambda t: POTS(t)[1].__setitem__("pot", 3))
 twin("nt_po_pot_size", "a path takes one team of each pot", lambda t: POTS(t)[0].__setitem__("size", 2))

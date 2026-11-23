@@ -48,7 +48,7 @@
     ]
    },
    "participants": {
-    "count": 8,
+    "count": 16,
     "nations": [
      "ALB",
      "ARM",
@@ -57,14 +57,22 @@
      "CRO",
      "DEN",
      "ESP",
-     "FRA"
+     "FRA",
+     "CZE",
+     "FIN",
+     "GRE",
+     "HUN",
+     "ISL",
+     "ISR",
+     "NOR",
+     "POL"
     ]
    },
    "stages": [
     {
      "id": "league",
      "type": "groups",
-     "groups": 2,
+     "groups": 4,
      "legs": 2,
      "tiebreakers": [
       "points",
@@ -90,6 +98,18 @@
        "DEN",
        "ESP",
        "FRA"
+      ],
+      [
+       "CZE",
+       "FIN",
+       "GRE",
+       "HUN"
+      ],
+      [
+       "ISL",
+       "ISR",
+       "NOR",
+       "POL"
       ]
      ]
     }
@@ -142,7 +162,7 @@
     ]
    },
    "participants": {
-    "count": 8,
+    "count": 16,
     "nations": [
      "GER",
      "ITA",
@@ -151,14 +171,22 @@
      "SUI",
      "SWE",
      "ENG",
-     "WAL"
+     "WAL",
+     "ROU",
+     "SCO",
+     "SRB",
+     "SVK",
+     "SVN",
+     "TUR",
+     "UKR",
+     "BIH"
     ]
    },
    "stages": [
     {
      "id": "league",
      "type": "groups",
-     "groups": 2,
+     "groups": 4,
      "legs": 2,
      "tiebreakers": [
       "points",
@@ -184,6 +212,18 @@
        "SWE",
        "ENG",
        "WAL"
+      ],
+      [
+       "ROU",
+       "SCO",
+       "SRB",
+       "SVK"
+      ],
+      [
+       "SVN",
+       "TUR",
+       "UKR",
+       "BIH"
       ]
      ]
     }
@@ -245,7 +285,7 @@
     ]
    },
    "participants": {
-    "count": 4,
+    "count": 8,
     "from": "link",
     "source": [
      "nt.l.a"
@@ -262,7 +302,7 @@
         1,
         2
        ],
-       "count": 4,
+       "count": 8,
        "ref": {
         "doc": "Test regulations",
         "article": "Art. 1",
@@ -272,7 +312,7 @@
      ],
      "rounds": [
       {
-       "ties": 2,
+       "ties": 4,
        "legs": 2,
        "home": "better_placed_second_leg",
        "pairing": "seeded",
@@ -353,7 +393,7 @@
     ]
    },
    "participants": {
-    "count": 4,
+    "count": 8,
     "from": "link",
     "source": [
      "nt.l.a",
@@ -368,11 +408,10 @@
       {
        "from": "rank:t",
        "where": {
-        "league": "nt.l.a",
-        "group_pos": 4
+        "league": "nt.l.a"
        },
-       "rank": "7-8",
-       "count": 2,
+       "rank": "11-14",
+       "count": 4,
        "ref": {
         "doc": "Test regulations",
         "article": "Art. 1",
@@ -385,8 +424,8 @@
         "league": "nt.l.b",
         "group_pos": 2
        },
-       "rank": "11-12",
-       "count": 2,
+       "rank": "21-24",
+       "count": 4,
        "ref": {
         "doc": "Test regulations",
         "article": "Art. 1",
@@ -396,7 +435,7 @@
      ],
      "rounds": [
       {
-       "ties": 2,
+       "ties": 4,
        "legs": 2,
        "home": "lower_league_first_leg",
        "pairing": "seeded",
@@ -427,6 +466,16 @@
          "url": "https://example.org/reg.pdf"
         }
        }
+      },
+      {
+       "ties": 2,
+       "legs": 1,
+       "home": "neutral",
+       "pairing": "draw",
+       "decider": [
+        "extra_time",
+        "penalties"
+       ]
       },
       {
        "ties": 1,
@@ -683,7 +732,7 @@
    "final_overall": {
     "bands": [
      {
-      "places": "1-2",
+      "places": "1-4",
       "sources": [
        {
         "kind": "stage_winners",
@@ -693,7 +742,7 @@
       ]
      },
      {
-      "places": "3-4",
+      "places": "5-8",
       "sources": [
        {
         "kind": "stage_losers",
@@ -703,7 +752,7 @@
       ]
      },
      {
-      "places": "5-8",
+      "places": "9-16",
       "sources": [
        {
         "kind": "group_pos",
@@ -717,7 +766,7 @@
       ]
      },
      {
-      "places": "9-16",
+      "places": "17-32",
       "sources": [
        {
         "kind": "group_pos",

@@ -96,6 +96,102 @@
    "fifa": "WAL",
    "team": 20495,
    "kind": "game"
+  },
+  {
+   "slot": 16,
+   "fifa": "CZE",
+   "team": 20496,
+   "kind": "game"
+  },
+  {
+   "slot": 17,
+   "fifa": "FIN",
+   "team": 20497,
+   "kind": "game"
+  },
+  {
+   "slot": 18,
+   "fifa": "GRE",
+   "team": 20498,
+   "kind": "game"
+  },
+  {
+   "slot": 19,
+   "fifa": "HUN",
+   "team": 20499,
+   "kind": "game"
+  },
+  {
+   "slot": 20,
+   "fifa": "ISL",
+   "team": 20500,
+   "kind": "game"
+  },
+  {
+   "slot": 21,
+   "fifa": "ISR",
+   "team": 20501,
+   "kind": "game"
+  },
+  {
+   "slot": 22,
+   "fifa": "NOR",
+   "team": 20502,
+   "kind": "game"
+  },
+  {
+   "slot": 23,
+   "fifa": "POL",
+   "team": 20503,
+   "kind": "game"
+  },
+  {
+   "slot": 24,
+   "fifa": "ROU",
+   "team": 20504,
+   "kind": "game"
+  },
+  {
+   "slot": 25,
+   "fifa": "SCO",
+   "team": 20505,
+   "kind": "game"
+  },
+  {
+   "slot": 26,
+   "fifa": "SRB",
+   "team": 20506,
+   "kind": "game"
+  },
+  {
+   "slot": 27,
+   "fifa": "SVK",
+   "team": 20507,
+   "kind": "game"
+  },
+  {
+   "slot": 28,
+   "fifa": "SVN",
+   "team": 20508,
+   "kind": "game"
+  },
+  {
+   "slot": 29,
+   "fifa": "TUR",
+   "team": 20509,
+   "kind": "game"
+  },
+  {
+   "slot": 30,
+   "fifa": "UKR",
+   "team": 20510,
+   "kind": "game"
+  },
+  {
+   "slot": 31,
+   "fifa": "BIH",
+   "team": 20511,
+   "kind": "game"
   }
  ],
  "hash": "0badf00d"
