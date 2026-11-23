@@ -54,6 +54,8 @@ into this binary; an engine decodes it once when it opens a world (reference rea
 | `OUTC` | stage, from, to (positions: 1..127, or 128 + N = N-th from the bottom), tag, zone, target (0xFFFE = out of the world), season, pad | `21111211` |
 | `REG ` | competition, game modes | `22` |
 | `META` | pack id, pack version (string offsets) | `44` |
+
+NT packs: META version = the season, YYYY-YY (a `swunl.PROFILES` key): the NT adapter's decode binds the UNL profile to it (spec top-level `"version"`; natcomp2627's generators set it: unl2627 / cnl2627 / afcon2027q `2026-27`, wcpo2026 `2024-25` = the UNL 2024/25 leagues it holds).
 | `FIXT` | round, home club, away club (fixed draws) | `222` |
 | `GRPS` | stage, size (one record per group; only with unequal groups) | `22` |
 | `SRCE` | competition, source competition | `22` |
