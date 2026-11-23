@@ -49,6 +49,15 @@ EQ = {"id": "nt.eq", "kind": "tournament", "country": "UEFA", "names": names("EQ
                       {"define_tag": "winter", "nations": ["DEN", "CRO"], "ref": REF},
                       {"cap": 1, "tag": "winter", "ref": REF}]}],
       "outcomes": [{"stage": "groups", "positions": "1", "tag": "qualified"}], "modes": ["career", "season", "preset", "friendly"]}
+GC = {"id": "nt.gc", "kind": "tournament", "country": "UEFA", "names": names("GC"), "participants": {"count": 8, "from": "link", "source": ["nt.l.a"]},   # bracket (23/11): Gold Cup 2025 Art. 12.9-12.11
+      "stages": [{"id": "ko", "type": "playoff", "entrants": [{"from": "nt.l.a:league", "group_pos": [1], "count": 4, "ref": REF}, {"from": "nt.l.a:league", "group_pos": [2], "count": 4, "ref": REF}],
+                  "rounds": [{"ties": 4, "legs": 1, "home": "neutral", "pairing": "ranked", "decider": ["extra_time", "penalties"], "pairs_by_rank_ref": REF,
+                              "pairs_by_rank": [{"home": {"selector": 0, "order": 4}, "away": {"selector": 1, "order": 1}}, {"home": {"selector": 0, "order": 2}, "away": {"selector": 1, "order": 3}},
+                                                {"home": {"selector": 0, "order": 1}, "away": {"selector": 1, "order": 4}}, {"home": {"selector": 0, "order": 3}, "away": {"selector": 1, "order": 2}}]},
+                             {"ties": 2, "legs": 1, "home": "neutral", "pairing": "bracket", "decider": ["extra_time", "penalties"]},
+                             {"ties": 1, "legs": 1, "home": "neutral", "pairing": "bracket", "decider": ["extra_time", "penalties"]}],
+                  "calendar": {"fifa_windows": ["w2027-03"], "days_per_md": 3}}],
+      "outcomes": [{"stage": "ko", "positions": "1", "tag": "champion"}], "modes": ["career", "season", "preset", "friendly"]}
 A["deductions"] = [{"nation": "ALB", "points": 3, "ref": {"doc": "Disciplinary decision", "article": "CEDB decision", "url": "https://example.org/d.pdf"}}]
 ok = copy.deepcopy(b); ok["id"] = "test.ntko"; ok["competitions"] = [A, B, ko, po, EQ]
 ok["rankings"] = [{"id": "t", "individual": {"criteria": ["group_position", "points", "goal_difference", "goals_for", "away_goals_for", "wins", "away_wins", "fair_play", "coefficient"],
@@ -104,7 +113,13 @@ twin("nt_band_sources_count", "the sources give 3 teams for 8 places", lambda t:
 twin("nt_band_source_unknown", "naming things of this world", lambda t: BANDS(t)[0]["sources"][0].__setitem__("comp", "nt.none"))
 twin("nt_band_source_kind", "naming things of this world", lambda t: BANDS(t)[0]["sources"][0].__setitem__("kind", "select"))
 twin("nt_band_no_sources", "missing 'sources'", lambda t: BANDS(t)[0].pop("sources"))
-twin("nt_ko_bracket", 'pairing "bracket": not in the nations stage driver', lambda t: PO(t)["rounds"][1].__setitem__("pairing", "bracket"))
+br = copy.deepcopy(b); br["id"] = "test.ntbr"; br["competitions"] = [A, GC]
+json.dump(br, open("tests/specs/nt-ok/nt-bracket.json", "w"), indent=1)
+def twinb(name, exp, f):
+    t = copy.deepcopy(br); f(t); json.dump({"_expect": exp, **t}, open("tests/specs/nt-bad/%s.json" % name, "w"), indent=1)
+GCS = lambda t: t["competitions"][1]["stages"][0]
+twinb("nt_ko_bracket", 'pairing "bracket": round 0 of a nations stage has no earlier round', lambda t: GCS(t)["rounds"][0].__setitem__("pairing", "bracket"))
+twinb("nt_ko_bracket_ties", 'pairing "bracket": 1 ties need 2 in the round before, not 1', lambda t: GCS(t)["rounds"][1].__setitem__("ties", 1))
 twin("nt_ko_open_draw_entrants", "an open round-0 draw over selector entrants", lambda t: (R0(t).pop("draw"), R0(t).__setitem__("pairing", "draw")))
 TP = lambda t: PO(t)["rounds"][2]
 twin("nt_third_two_ties", "third_place goes on a single-tie round", lambda t: PO(t)["rounds"][0].__setitem__("third_place", {"decider": ["penalties"], "ref": R}))
