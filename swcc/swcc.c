@@ -1405,7 +1405,7 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
         pathf(p2, sizeof p2, "%s.pots", sp);
         if (!is_nt) ERR(v, p2, "pots.from \"fifa_ranking\" belongs to a nations competition");
         if (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) ERR(v, p2, "pots go on a groups or league_phase stage");
-        JNode *rows = opt(c, v, "rows", J_ARR, p2);
+        JNode *rows = opt(c, v, "rows", J_ARR, p2), *pins = opt(c, v, "pins", J_ARR, p2);
         int fifa, rix = -1;
         fr = need(c, v, "from", J_STR, p2);
         fifa = fr && !strcmp(fr->str, "fifa_ranking");
@@ -1416,12 +1416,38 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
             ERR(v, p2, "pots.from \"fifa_ranking\" needs a 'snapshot' id (never a live ranking)");
         if (rows && sn) ERR(sn, p2, "pots with rows cut from the game's own ranking at the draw: no snapshot (Davide 23/11: FIFA ranking computed in the game)");
         if (!fifa && sn) ERR(sn, p2, "pots.snapshot goes with from \"fifa_ranking\"");
+        if (pins && !rows) ERR(pins, p2, "pots.pins go with pots.rows (a pin takes its place out of its pot's row)");
         if (rows) {                                          /* NPOT (append-only 23/11): the pot cut, from the cited draw procedure */
             JNode *q;
             int qi = 0, last = -1, prev_pre = 0, rest = 0, fixed = 0, bad = 0, me = (int)(c->stag.n / sizeof(SwcStage));
+            int npin = 0, pinpot[16], pinused[16], prepot = -1;
             uint16_t ref = (uint16_t)(fifa || rix < 0 ? 0 : rix);              /* FIFA: the game's ranking (E3 swrank_order), ref 0 */
             if (!is_nt || (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) || !fr || (!fifa && rix < 0)) bad = 1;
             if (!rows->n) { ERR(rows, p2, "pots.rows: at least one row"); bad = 1; }
+            if (pins) {                                      /* PIN (Gold Cup 2027, 23/11): a nation into a pot whatever its rank; rows first */
+                int slots[16], k;
+                if (!pins->n) { ERR(pins, p2, "pots.pins: at least one pin"); bad = 1; }
+                for (q = pins->child; q; q = q->next) {
+                    JNode *na = need(c, q, "nation", J_STR, p2), *pt = need(c, q, "pot", J_NUM, p2);
+                    long pot = 0; int sl = -1;
+                    char p3[360];
+                    snprintf(p3, sizeof p3, "%s.pins[%d]", p2, npin);
+                    ref_check(c, json_get(q, "ref"), p3, "pot pin");
+                    unknown_keys(c, q, p3);
+                    if (!na || !pt || !int_in(c, pt, "pot", p3, 0, 15, &pot)) { bad = 1; continue; }
+                    if ((sl = nt_slot(c, na->str)) < 0) { ERR(na, p3, "%s is not in the NT registry", na->str); bad = 1; continue; }
+                    for (k = 0; k < npin && slots[k] != sl; k++) {}
+                    if (k < npin) { ERR(na, p3, "%s is pinned twice", na->str); bad = 1; continue; }
+                    if (npin == 16) { ERR(q, p3, "at most 16 pins in one stage's pots"); bad = 1; continue; }
+                    slots[npin] = sl; pinpot[npin] = (int)pot; pinused[npin++] = 0;
+                }
+                for (k = 0; k < npin && !bad; k++) {
+                    SwcPot r;
+                    memset(&r, 0, sizeof r);
+                    r.stage = (uint16_t)me; r.pot = (uint8_t)pinpot[k]; r.size = 1; r.flags = SWC_POT_PIN; r.ref = (uint16_t)slots[k];
+                    bput(&c->npot, &r, sizeof r);
+                }
+            }
             for (q = rows->child; q; q = q->next, qi++) {
                 JNode *pt = need(c, q, "pot", J_NUM, p2), *sz = opt(c, q, "size", J_NUM, p2), *pre = opt(c, q, "pre", J_STR, p2), *ti = opt(c, q, "tier", J_BOOL, p2);
                 long pot = 0, size = 0;
@@ -1461,6 +1487,14 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
                 if (!pre && !tier && qi && prev_pre) bad = 1;
                 prev_pre = pre != NULL;
                 last = (int)pot;
+                if (pre || tier) prepot = (int)pot;
+                else if (size) {                             /* the pins of this pot take their places out of its first plain row */
+                    int k, n = 0;
+                    for (k = 0; k < npin; k++) if (pinpot[k] == pot && !pinused[k]) { pinused[k] = 1; n++; }
+                    if (n > size) { ERR(q, p3, "pot %ld: %d pins in a row of %ld", pot, n, size); bad = 1; }
+                    size -= n;
+                    if (!size) { unknown_keys(c, q, p3); continue; }         /* a pot of pins only: no plain row */
+                } else { int k; for (k = 0; k < npin; k++) if (pinpot[k] == pot) pinused[k] = 1; }   /* the rest row takes what is left */
                 memset(&r, 0, sizeof r);
                 r.stage = (uint16_t)me; r.pot = (uint8_t)pot; r.size = (uint8_t)size;
                 r.flags = (uint8_t)((pre ? SWC_POT_PRE : 0) | (tier ? SWC_POT_TIER : 0) | (!pre && fifa ? SWC_POT_FIFA : 0));
@@ -1469,6 +1503,9 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
                 unknown_keys(c, q, p3);
             }
             if (prev_pre) { ERR(rows, p2, "a 'pre' row is followed by a 'tier' row (the tier fixes the count)"); bad = 1; }
+            { int k; for (k = 0; k < npin; k++) {
+                if (pinpot[k] == prepot) { ERR(pins, p2, "pots.pins[%d]: pot %d is cut by 'pre' / 'tier' rows: no pin there", k, pinpot[k]); bad = 1; }
+                else if (!pinused[k]) { ERR(pins, p2, "pots.pins[%d]: pot %d has no plain row to take the pin from", k, pinpot[k]); bad = 1; } } }
             if (!bad) maxpot = last;
             if (!bad && s->teams && (rest ? fixed >= s->teams : fixed != s->teams))
                 ERR(rows, p2, "pots.rows hold %d fixed places%s, the stage has %d teams", fixed, rest ? " before the rest" : "", s->teams);

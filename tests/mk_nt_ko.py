@@ -39,7 +39,8 @@ B["outcomes"] += [{"stage": "league", "positions": "2", "tag": "qualified", "ran
 EQ = {"id": "nt.eq", "kind": "tournament", "country": "UEFA", "names": names("EQ"), "participants": {"count": 8, "nations": ["ALB", "ARM", "AUT", "BEL", "CRO", "DEN", "ESP", "FRA"]},
       "stages": [{"id": "groups", "type": "groups", "groups": 2, "legs": 2, "tiebreakers": ["points", "goal_difference", "goals_for"],
                   "calendar": {"fifa_windows": ["w2026-09", "w2026-11"], "days_per_md": 3},
-                  "pots": {"from": "rank:t", "rows": [{"pot": 0, "pre": "nt.ko:qf"}, {"pot": 0, "size": 4, "tier": True}, {"pot": 1, "size": 0}]},   # NPOT (23/11)
+                  "pots": {"from": "rank:t", "rows": [{"pot": 0, "pre": "nt.ko:qf"}, {"pot": 0, "size": 4, "tier": True}, {"pot": 1, "size": 0}],   # NPOT (23/11)
+                           "pins": [{"nation": "FRA", "pot": 1, "ref": REF}]},   # PIN (Gold Cup 2027, 23/11): into the rest's pot
                   "group_draw": [                                    # NGDR (23/11): range, cap, clash, travel, define_tag
                       {"groups": "A", "tag": "qf_winner", "ref": REF},
                       {"cap": 1, "tags": ["qf_loser", "unl_po"], "groups": "B", "ref": REF},
@@ -163,6 +164,20 @@ twin("nt_npot_overall", "unknown member 'overall'", lambda t: NP(t).__setitem__(
 twin("nt_npot_fifa_snapshot", "no snapshot", lambda t: NP(t).update({"from": "fifa_ranking", "snapshot": "fifa-2024-11-28"}))
 twin("nt_npot_tier_first", "not the first row", lambda t: NR(t).__setitem__(0, {"pot": 0, "size": 4, "tier": True}))
 twin("nt_npot_pre_and_tier", "'pre' or 'tier', not both", lambda t: NR(t)[0].update({"size": 4, "tier": True}))
+PN = lambda t: NP(t)["pins"]
+twin("nt_npot_pin_unknown", "ZZZ is not in the NT registry", lambda t: PN(t)[0].__setitem__("nation", "ZZZ"))
+twin("nt_npot_pin_twice", "FRA is pinned twice", lambda t: PN(t).append({"nation": "FRA", "pot": 1, "ref": REF}))
+twin("nt_npot_pin_pre_pot", "is cut by 'pre' / 'tier' rows", lambda t: PN(t)[0].__setitem__("pot", 0))
+twin("nt_npot_pin_no_row", "pot 2 has no plain row", lambda t: PN(t)[0].__setitem__("pot", 2))
+twin("nt_npot_pin_no_ref", "a 'ref' {doc, article, url} is required", lambda t: PN(t)[0].pop("ref"))
+twin("nt_npot_pin_no_rows", "pots.pins go with pots.rows", lambda t: NP(t).pop("rows"))
+twin("nt_npot_pin_over_row", "pot 1: 2 pins in a row of 1", lambda t: NR(t).__setitem__(2, {"pot": 1, "size": 1}) or PN(t).append({"nation": "ESP", "pot": 1, "ref": REF}))
+twin("nt_npot_pin_empty", "pots.pins: at least one pin", lambda t: NP(t).__setitem__("pins", []))
+twin("nt_npot_pin_member", "unknown member 'rank'", lambda t: PN(t)[0].__setitem__("rank", 1))
+# a pot of pins only (its plain row dropped) + a pin into a later fixed row: the Gold Cup shape (host alone in its pot, a guest in the last)
+gp = copy.deepcopy(ok); gp["id"] = "test.ntgcpin"; NP(gp)["rows"] = [{"pot": 0, "size": 1}, {"pot": 1, "size": 3}, {"pot": 2, "size": 4}]
+NP(gp)["pins"] = [{"nation": "ALB", "pot": 0, "ref": REF}, {"nation": "FRA", "pot": 2, "ref": REF}]
+json.dump(gp, open("tests/specs/nt-ok/nt-gcpin.json", "w"), indent=1)
 twin("nt_orank_no_ranking", "missing 'ranking'", lambda t: OR(t)[2]["rank"].pop("ranking"))
 GD = lambda t: t["competitions"][4]["stages"][0]["group_draw"]
 twin("nt_gdr_no_ref", "a 'ref' {doc, article, url} is required", lambda t: GD(t)[0].pop("ref"))

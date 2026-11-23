@@ -243,6 +243,11 @@ typedef struct { uint16_t outc; uint8_t rank_lo, rank_hi; uint16_t ranking, pad;
 #define SWC_POT_PRE    1
 #define SWC_POT_TIER   2
 #define SWC_POT_FIFA   4
+/* PIN (Gold Cup 2027 draw procedure, 23/11): ref = an NT registry slot, size 1: that nation goes into `pot` whatever its rank
+   (the host / champions into pot 1, a guest into the last pot). PIN rows come first in the stage's rows (any pot order), the
+   flag alone; swcc takes each pin out of its pot's plain row (a pot of pins only has no plain row) and never pins into a pot
+   cut by PRE / TIER rows. The engine refuses (never guesses) a pin that is not an entrant of the stage. */
+#define SWC_POT_PIN    8
 typedef struct { uint16_t stage; uint8_t pot, size, flags, pad; uint16_t ref; } SwcPot;
 /* NGDR (append-only, 23/11): the rules of a nations groups draw (from its NPOT pots into the groups), all holding at once; the
    placement (pots in order, each ball into the first available group A.. with a look-ahead so the draw never deadlocks) is the

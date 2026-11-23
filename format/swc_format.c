@@ -356,14 +356,17 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         for (i = 0; i < s->nnpot; i++) {                               /* draw pots (bounds only; sizes and order are swcc's) */
             const SwcPot *q = &s->npot[i];
             int same = i && s->npot[i - 1].stage == q->stage, ty;
-            if (q->pad || (q->flags & ~7u)) return SWC_E_RESERVED;
-            if (q->stage >= s->nstages || (i && q->stage < s->npot[i - 1].stage) || (same && q->pot < s->npot[i - 1].pot)) return SWC_E_RANGE;
+            if (q->pad || (q->flags & ~15u)) return SWC_E_RESERVED;
+            if (q->stage >= s->nstages || (i && q->stage < s->npot[i - 1].stage)) return SWC_E_RANGE;
+            if (q->flags & SWC_POT_PIN) {                              /* a pin: alone, size 1, before the stage's other rows */
+                if (q->flags != SWC_POT_PIN || q->size != 1 || (same && !(s->npot[i - 1].flags & SWC_POT_PIN))) return SWC_E_RANGE;
+            } else if (same && !(s->npot[i - 1].flags & SWC_POT_PIN) && q->pot < s->npot[i - 1].pot) return SWC_E_RANGE;
             ty = s->stages[q->stage].type;
             if (ty != SWC_ST_GROUPS && ty != SWC_ST_LEAGUE_PHASE) return SWC_E_RANGE;
             if (q->flags & SWC_POT_PRE) {
                 if ((q->flags & ~(unsigned)SWC_POT_PRE) || q->ref >= s->nstages || (s->stages[q->ref].type != SWC_ST_KNOCKOUT && s->stages[q->ref].type != SWC_ST_PLAYOFF)) return SWC_E_RANGE;
                 if (i + 1 >= s->nnpot || s->npot[i + 1].stage != q->stage || !(s->npot[i + 1].flags & SWC_POT_TIER)) return SWC_E_RANGE;
-            } else if ((q->flags & SWC_POT_FIFA) ? q->ref != 0 : q->ref >= nrk) return SWC_E_RANGE;
+            } else if (!(q->flags & SWC_POT_PIN) && ((q->flags & SWC_POT_FIFA) ? q->ref != 0 : q->ref >= nrk)) return SWC_E_RANGE;
             if ((q->flags & SWC_POT_TIER) && (!same || !q->size)) return SWC_E_RANGE;
         }
         for (i = 0; i < s->nngdr; i++) {                               /* group draw rules (bounds; the rules' sense is swcc's) */
@@ -396,5 +399,6 @@ SwcStatus swc_spec_check_nations(const SwcSpec *s, uint32_t nslots)
     for (i = 0; i < s->nkodr; i++)
         if (s->kodr[i].kind == SWC_KODR_PAIR && (s->kodr[i].a >= nslots || s->kodr[i].b >= nslots)) return SWC_E_NTREG;
     for (i = 0; i < s->nkoen; i++) if (s->koen[i].kind == SWC_KOEN_FIXED && s->koen[i].from >= nslots) return SWC_E_NTREG;
+    for (i = 0; i < s->nnpot; i++) if ((s->npot[i].flags & SWC_POT_PIN) && s->npot[i].ref >= nslots) return SWC_E_NTREG;
     return SWC_OK;
 }

@@ -1,0 +1,803 @@
+{
+ "_expect": "pot 2 has no plain row",
+ "schema": "swc/1",
+ "id": "test.ntko",
+ "host_world": 9,
+ "languages": [
+  "it",
+  "en",
+  "fr",
+  "de"
+ ],
+ "countries": {
+  "TST": {
+   "names": {
+    "it": "TESTLANDIA",
+    "en": "TESTLAND",
+    "fr": "TESTLANDE",
+    "de": "TESTLAND"
+   }
+  }
+ },
+ "clubs": [],
+ "nt_registry": {
+  "file": "swnt_slots.json",
+  "hash": "0badf00d"
+ },
+ "competitions": [
+  {
+   "id": "nt.l.a",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "en": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "fr": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "de": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ]
+   },
+   "participants": {
+    "count": 16,
+    "nations": [
+     "ALB",
+     "ARM",
+     "AUT",
+     "BEL",
+     "CRO",
+     "DEN",
+     "ESP",
+     "FRA",
+     "CZE",
+     "FIN",
+     "GRE",
+     "HUN",
+     "ISL",
+     "ISR",
+     "NOR",
+     "POL"
+    ]
+   },
+   "stages": [
+    {
+     "id": "league",
+     "type": "groups",
+     "groups": 4,
+     "legs": 2,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for"
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2026-09",
+       "w2026-11"
+      ],
+      "days_per_md": 3
+     },
+     "group_nations": [
+      [
+       "ALB",
+       "ARM",
+       "AUT",
+       "BEL"
+      ],
+      [
+       "CRO",
+       "DEN",
+       "ESP",
+       "FRA"
+      ],
+      [
+       "CZE",
+       "FIN",
+       "GRE",
+       "HUN"
+      ],
+      [
+       "ISL",
+       "ISR",
+       "NOR",
+       "POL"
+      ]
+     ]
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "league",
+     "positions": "1",
+     "tag": "qualified"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ],
+   "deductions": [
+    {
+     "nation": "ALB",
+     "points": 3,
+     "ref": {
+      "doc": "Disciplinary decision",
+      "article": "CEDB decision",
+      "url": "https://example.org/d.pdf"
+     }
+    }
+   ]
+  },
+  {
+   "id": "nt.l.b",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "LEAGUE B",
+     "LEAGUE B"
+    ],
+    "en": [
+     "LEAGUE B",
+     "LEAGUE B"
+    ],
+    "fr": [
+     "LEAGUE B",
+     "LEAGUE B"
+    ],
+    "de": [
+     "LEAGUE B",
+     "LEAGUE B"
+    ]
+   },
+   "participants": {
+    "count": 16,
+    "nations": [
+     "GER",
+     "ITA",
+     "NED",
+     "POR",
+     "SUI",
+     "SWE",
+     "ENG",
+     "WAL",
+     "ROU",
+     "SCO",
+     "SRB",
+     "SVK",
+     "SVN",
+     "TUR",
+     "UKR",
+     "BIH"
+    ]
+   },
+   "stages": [
+    {
+     "id": "league",
+     "type": "groups",
+     "groups": 4,
+     "legs": 2,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for"
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2026-09",
+       "w2026-11"
+      ],
+      "days_per_md": 3
+     },
+     "group_nations": [
+      [
+       "GER",
+       "ITA",
+       "NED",
+       "POR"
+      ],
+      [
+       "SUI",
+       "SWE",
+       "ENG",
+       "WAL"
+      ],
+      [
+       "ROU",
+       "SCO",
+       "SRB",
+       "SVK"
+      ],
+      [
+       "SVN",
+       "TUR",
+       "UKR",
+       "BIH"
+      ]
+     ]
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "league",
+     "positions": "1",
+     "tag": "qualified"
+    },
+    {
+     "stage": "league",
+     "positions": "2",
+     "tag": "qualified",
+     "rank": {
+      "from": 1,
+      "to": 1,
+      "ranking": "t"
+     }
+    },
+    {
+     "stage": "league",
+     "positions": "2",
+     "tag": "playoff",
+     "rank": {
+      "from": 2,
+      "to": 2,
+      "ranking": "t"
+     }
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
+  },
+  {
+   "id": "nt.ko",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "KO",
+     "KO"
+    ],
+    "en": [
+     "KO",
+     "KO"
+    ],
+    "fr": [
+     "KO",
+     "KO"
+    ],
+    "de": [
+     "KO",
+     "KO"
+    ]
+   },
+   "participants": {
+    "count": 8,
+    "from": "link",
+    "source": [
+     "nt.l.a"
+    ]
+   },
+   "stages": [
+    {
+     "id": "qf",
+     "type": "playoff",
+     "entrants": [
+      {
+       "from": "nt.l.a:league",
+       "group_pos": [
+        1,
+        2
+       ],
+       "count": 8,
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      }
+     ],
+     "rounds": [
+      {
+       "ties": 4,
+       "legs": 2,
+       "home": "better_placed_second_leg",
+       "pairing": "seeded",
+       "decider": [
+        "aggregate",
+        "extra_time",
+        "penalties"
+       ],
+       "draw": {
+        "pots": [
+         {
+          "id": "seed",
+          "group_pos": [
+           1
+          ]
+         },
+         {
+          "id": "unseeded",
+          "group_pos": [
+           2
+          ]
+         }
+        ],
+        "constraints": [
+         "different_group"
+        ],
+        "leg1_host": "unseeded",
+        "ref": {
+         "doc": "Test regulations",
+         "article": "Art. 1",
+         "url": "https://example.org/reg.pdf"
+        }
+       }
+      }
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2027-03"
+      ],
+      "days_per_md": 3
+     }
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "qf",
+     "positions": "1",
+     "tag": "champion"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
+  },
+  {
+   "id": "nt.po",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "PO",
+     "PO"
+    ],
+    "en": [
+     "PO",
+     "PO"
+    ],
+    "fr": [
+     "PO",
+     "PO"
+    ],
+    "de": [
+     "PO",
+     "PO"
+    ]
+   },
+   "participants": {
+    "count": 8,
+    "from": "link",
+    "source": [
+     "nt.l.a",
+     "nt.l.b"
+    ]
+   },
+   "stages": [
+    {
+     "id": "po",
+     "type": "knockout",
+     "entrants": [
+      {
+       "from": "rank:t",
+       "where": {
+        "league": "nt.l.a"
+       },
+       "rank": "11-14",
+       "count": 4,
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "from": "rank:t",
+       "where": {
+        "league": "nt.l.b",
+        "group_pos": 2
+       },
+       "rank": "21-24",
+       "count": 4,
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      }
+     ],
+     "rounds": [
+      {
+       "ties": 4,
+       "legs": 2,
+       "home": "lower_league_first_leg",
+       "pairing": "seeded",
+       "decider": [
+        "aggregate",
+        "extra_time",
+        "penalties"
+       ],
+       "draw": {
+        "pots": [
+         {
+          "id": "higher",
+          "selectors": [
+           0
+          ]
+         },
+         {
+          "id": "lower",
+          "selectors": [
+           1
+          ]
+         }
+        ],
+        "leg1_host": "lower_league",
+        "ref": {
+         "doc": "Test regulations",
+         "article": "Art. 1",
+         "url": "https://example.org/reg.pdf"
+        }
+       }
+      },
+      {
+       "ties": 2,
+       "legs": 1,
+       "home": "neutral",
+       "pairing": "draw",
+       "decider": [
+        "extra_time",
+        "penalties"
+       ]
+      },
+      {
+       "ties": 1,
+       "legs": 1,
+       "home": "neutral",
+       "pairing": "draw",
+       "decider": [
+        "penalties"
+       ],
+       "third_place": {
+        "decider": [
+         "penalties"
+        ],
+        "ref": {
+         "doc": "Test regulations",
+         "article": "Art. 1",
+         "url": "https://example.org/reg.pdf"
+        }
+       }
+      }
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2027-03"
+      ],
+      "days_per_md": 3
+     }
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "po",
+     "positions": "1",
+     "tag": "champion"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
+  },
+  {
+   "id": "nt.eq",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "EQ",
+     "EQ"
+    ],
+    "en": [
+     "EQ",
+     "EQ"
+    ],
+    "fr": [
+     "EQ",
+     "EQ"
+    ],
+    "de": [
+     "EQ",
+     "EQ"
+    ]
+   },
+   "participants": {
+    "count": 8,
+    "nations": [
+     "ALB",
+     "ARM",
+     "AUT",
+     "BEL",
+     "CRO",
+     "DEN",
+     "ESP",
+     "FRA"
+    ]
+   },
+   "stages": [
+    {
+     "id": "groups",
+     "type": "groups",
+     "groups": 2,
+     "legs": 2,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for"
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2026-09",
+       "w2026-11"
+      ],
+      "days_per_md": 3
+     },
+     "pots": {
+      "from": "rank:t",
+      "rows": [
+       {
+        "pot": 0,
+        "pre": "nt.ko:qf"
+       },
+       {
+        "pot": 0,
+        "size": 4,
+        "tier": true
+       },
+       {
+        "pot": 1,
+        "size": 0
+       }
+      ],
+      "pins": [
+       {
+        "nation": "FRA",
+        "pot": 2,
+        "ref": {
+         "doc": "Test regulations",
+         "article": "Art. 1",
+         "url": "https://example.org/reg.pdf"
+        }
+       }
+      ]
+     },
+     "group_draw": [
+      {
+       "groups": "A",
+       "tag": "qf_winner",
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "cap": 1,
+       "tags": [
+        "qf_loser",
+        "unl_po"
+       ],
+       "groups": "B",
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "clash": [
+        "ARM",
+        "AUT"
+       ],
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "travel": [
+        "ALB",
+        "ESP"
+       ],
+       "max": 1,
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "travel": [
+        "BEL",
+        "FRA"
+       ],
+       "max": 1,
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "define_tag": "winter",
+       "nations": [
+        "DEN",
+        "CRO"
+       ],
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "cap": 1,
+       "tag": "winter",
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      }
+     ]
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "groups",
+     "positions": "1",
+     "tag": "qualified"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
+  }
+ ],
+ "rankings": [
+  {
+   "id": "t",
+   "individual": {
+    "criteria": [
+     "group_position",
+     "points",
+     "goal_difference",
+     "goals_for",
+     "away_goals_for",
+     "wins",
+     "away_wins",
+     "fair_play",
+     "coefficient"
+    ],
+    "exclude_vs_last": {
+     "positions": [
+      1,
+      2,
+      3
+     ],
+     "when": "unequal_group_sizes",
+     "vs_position": 4
+    },
+    "ref": {
+     "doc": "Test regulations",
+     "article": "Art. 1",
+     "url": "https://example.org/reg.pdf"
+    }
+   },
+   "interim_overall": {
+    "leagues": [
+     "nt.l.a",
+     "nt.l.b"
+    ],
+    "ref": {
+     "doc": "Test regulations",
+     "article": "Art. 1",
+     "url": "https://example.org/reg.pdf"
+    }
+   },
+   "final_overall": {
+    "bands": [
+     {
+      "places": "1-4",
+      "sources": [
+       {
+        "kind": "stage_winners",
+        "comp": "nt.ko",
+        "stage": "qf"
+       }
+      ]
+     },
+     {
+      "places": "5-8",
+      "sources": [
+       {
+        "kind": "stage_losers",
+        "comp": "nt.ko",
+        "stage": "qf"
+       }
+      ]
+     },
+     {
+      "places": "9-16",
+      "sources": [
+       {
+        "kind": "group_pos",
+        "league": "nt.l.a",
+        "group_pos": [
+         3,
+         4
+        ],
+        "take": "all"
+       }
+      ]
+     },
+     {
+      "places": "17-32",
+      "sources": [
+       {
+        "kind": "group_pos",
+        "league": "nt.l.b",
+        "group_pos": [
+         1,
+         2,
+         3,
+         4
+        ],
+        "take": "all"
+       }
+      ]
+     }
+    ],
+    "ref": {
+     "doc": "Test regulations",
+     "article": "Art. 1",
+     "url": "https://example.org/reg.pdf"
+    }
+   }
+  }
+ ]
+}
