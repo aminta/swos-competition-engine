@@ -716,6 +716,44 @@ static void ntfixtures(void)
     cases += 65;
 }
 
+
+/* rule 5 and PLAYED fixtures (MC 23/11, the NT consecutive units): two club ties of the career club at consecutive
+   units (every unit an advance: the second installed at the first's unit). Queued / installed, the first still holds
+   slot 4: refused R5. Played (its result in at its match, before that advance's poll), it blocks nothing: the second
+   is added, revalidated after a load and installed at the first's unit. sr_port_check (no state) compares all */
+static void r5_played(void)
+{
+    sr_port P;
+    static sr_port L;
+    static uint8_t buf[4096];
+    sr_port_fixture f, two[2];
+    int32_t bad = -1;
+    const sr_port_fixture a = fx(0x401, 10, 10, JUV, NAP, 1, SR_PORT_LV_ET_PENS, 0),
+                          b = fx(0x402, 11, 11, JUV, BOC, 1, SR_PORT_LV_ET_PENS, 0);
+    nlg = nsim = ndone = 0;
+    two[0] = a; two[1] = b;
+    EQ(sr_port_check(two, 2, 0, S4, &H, &bad), SR_PORT_E_R5, "no state: consecutive units refused (unchanged)");
+    sr_port_init(&P, JUV, 0, S4, 1);
+    EQ(sr_port_add(&P, &H, &a), 0, "the tie at 10");
+    EQ(sr_port_add(&P, &H, &b), SR_PORT_E_R5, "control: the tie at 11 while the first is queued");
+    EQ(sr_port_poll(&P, &H, 9, 10, &f), 1, "unit 9: the tie at 10 installed"); EQ(f.match_id, 0x401, "the first");
+    EQ(sr_port_add(&P, &H, &b), SR_PORT_E_R5, "control: the tie at 11 while the first is installed");
+    sr_port_result r = res(0x401, 2, 1, 0, 0, NG, NG, NG, NG, 0);
+    EQ(sr_port_result_in(&P, &H, &r), 0, "the first's result in (played at 10)");
+    EQ(P.state[0], SR_PORT_PLAYED, "played");
+    EQ(sr_port_add(&P, &H, &b), 0, "played: the tie at 11 added");
+    EQ(sr_port_check_queue(P.f, P.n, P.n, P.state, P.unit, P.s4first, &H, &bad), 0, "check_queue with the state: clean");
+    const int32_t n = sr_port_save(&P, buf, sizeof buf);
+    EQ(sr_port_load(&L, buf, n, 1), 0, "saved + loaded");
+    EQ(sr_port_revalidate(&L, &H, &bad), 0, "revalidate after the load: clean");
+    EQ(sr_port_poll(&P, &H, 10, 11, &f), 1, "unit 10 (the first's): the tie at 11 installed"); EQ(f.match_id, 0x402, "the second");
+    r = res(0x402, 0, 1, 0, 0, NG, NG, NG, NG, 1);
+    EQ(sr_port_result_in(&P, &H, &r), 0, "the second's result in");
+    EQ(ndone, 2, "both to the producer"); EQ(nsim, 0, "neither simulated");
+    nlg = nsim = ndone = 0;
+    cases++;
+}
+
 int main(void)
 {
     SUP = fx(0x101, 2, 2, INT, NAP, 1, SR_PORT_LV_PENS, 1);
@@ -725,9 +763,9 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played(); ntwindows(); ntfixtures();
+    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played(); ntwindows(); ntfixtures(); r5_played();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
-           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, rule 7 NT windows, "
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, rule 7 NT windows, R5 vs played (consecutive units), "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }

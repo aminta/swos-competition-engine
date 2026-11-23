@@ -126,9 +126,13 @@ static int32_t check(const sr_port_fixture *f, int32_t n, int32_t from, const ui
         for (int32_t j = 0; !e && j < i; j++) {
             const sr_port_fixture *y = &f[j];
             if (y->match_id == x->match_id) e = SR_PORT_E_ID;
-            else if (shares(x, y) && !(y->unit2 < inst(h, x->unit1) || x->unit2 < inst(h, y->unit1)))
+            else if (shares(x, y) && !(state && state[j] == SR_PORT_PLAYED) &&
+                     !(y->unit2 < inst(h, x->unit1) || x->unit2 < inst(h, y->unit1)))
                 e = SR_PORT_E_R5;           /* (the later one is installed over slot 4 at the advance before it: the
-                                               earlier ends strictly before that; any club's, a job change keeps it) */
+                                               earlier ends strictly before that; any club's, a job change keeps it.
+                                               A PLAYED one no longer holds slot 4 - its result was taken at its last
+                                               match (gp_rec), before that advance's poll - so it blocks nothing:
+                                               consecutive units, MC 23/11; sr_port_check, no state: all compared) */
         }
         if (!e && live && h && h->league_plays)
             for (int32_t s = 0; s < 2 && !e; s++)
