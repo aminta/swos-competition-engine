@@ -353,21 +353,28 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             o = &s->outc[r->outc];
             if (s->stages[o->stage].type != SWC_ST_GROUPS || o->from != o->to || o->from < 1 || o->from > 127 || r->rank_hi > s->stages[o->stage].groups) return SWC_E_RANGE;
         }
+        int pinmax = -1;                                               /* the highest pin pot of the current stage */
         for (i = 0; i < s->nnpot; i++) {                               /* draw pots (bounds only; sizes and order are swcc's) */
             const SwcPot *q = &s->npot[i];
             int same = i && s->npot[i - 1].stage == q->stage, ty;
             if (q->pad || (q->flags & ~15u)) return SWC_E_RESERVED;
             if (q->stage >= s->nstages || (i && q->stage < s->npot[i - 1].stage)) return SWC_E_RANGE;
+            if (!same) pinmax = -1;
             if (q->flags & SWC_POT_PIN) {                              /* a pin: alone, size 1, before the stage's other rows */
                 if (q->flags != SWC_POT_PIN || q->size != 1 || (same && !(s->npot[i - 1].flags & SWC_POT_PIN))) return SWC_E_RANGE;
-            } else if (same && !(s->npot[i - 1].flags & SWC_POT_PIN) && q->pot < s->npot[i - 1].pot) return SWC_E_RANGE;
+                if (q->pot > pinmax) pinmax = q->pot;
+                if (i + 1 >= s->nnpot || s->npot[i + 1].stage != q->stage) return SWC_E_RANGE;   /* pins alone: no row cuts the stage */
+            } else {
+                if (same && !(s->npot[i - 1].flags & SWC_POT_PIN) && q->pot < s->npot[i - 1].pot) return SWC_E_RANGE;
+                if ((i + 1 >= s->nnpot || s->npot[i + 1].stage != q->stage) && pinmax > (int)q->pot) return SWC_E_RANGE;   /* a pin past the last row's pot */
+            }
             ty = s->stages[q->stage].type;
             if (ty != SWC_ST_GROUPS && ty != SWC_ST_LEAGUE_PHASE) return SWC_E_RANGE;
             if (q->flags & SWC_POT_PRE) {
                 if ((q->flags & ~(unsigned)SWC_POT_PRE) || q->ref >= s->nstages || (s->stages[q->ref].type != SWC_ST_KNOCKOUT && s->stages[q->ref].type != SWC_ST_PLAYOFF)) return SWC_E_RANGE;
                 if (i + 1 >= s->nnpot || s->npot[i + 1].stage != q->stage || !(s->npot[i + 1].flags & SWC_POT_TIER)) return SWC_E_RANGE;
             } else if (!(q->flags & SWC_POT_PIN) && ((q->flags & SWC_POT_FIFA) ? q->ref != 0 : q->ref >= nrk)) return SWC_E_RANGE;
-            if ((q->flags & SWC_POT_TIER) && (!same || !q->size)) return SWC_E_RANGE;
+            if ((q->flags & SWC_POT_TIER) && (!same || !q->size || !(s->npot[i - 1].flags & SWC_POT_PRE))) return SWC_E_RANGE;   /* TIER completes a PRE */
         }
         for (i = 0; i < s->nngdr; i++) {                               /* group draw rules (bounds; the rules' sense is swcc's) */
             const SwcGdr *q = &s->ngdr[i];

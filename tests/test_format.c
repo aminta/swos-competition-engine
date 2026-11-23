@@ -139,6 +139,12 @@ static void ko(const char *path)
     TWINP(0, 4, 0x0C00, SWC_E_RANGE);                               /* PIN + FIFA together */
     TWINP(0, 2, 0x0102, SWC_E_RANGE);                               /* PIN size 2 */
     TWINP(0, 2, 0x0001, SWC_OK);                                    /* (sanity: a PIN's pot may be any, before the rows' pot 0) */
+    TWINP(0, 2, 0x0201, SWC_E_RANGE);                               /* a PIN into pot 2, past the stage's last row (pot 1) */
+    memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NPOT, &off, &len, &at));   /* PRE -> a FIFA row: the TIER after it follows no PRE */
+    SWC_BE_WRITE_U16(kotmp + off + 8 + 4, 0x0400); SWC_BE_WRITE_U16(kotmp + off + 8 + 6, 0); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);
+    memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NPOT, &off, &len, &at));   /* a stage of PIN rows only (rows 1-3 = PINs) */
+    { int j; for (j = 1; j < 4; j++) { SWC_BE_WRITE_U16(kotmp + off + j * 8 + 2, 0x0101); SWC_BE_WRITE_U16(kotmp + off + j * 8 + 4, 0x0800); SWC_BE_WRITE_U16(kotmp + off + j * 8 + 6, (uint16_t)(10 + j)); } }
+    rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);
     memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NPOT, &off, &len, &at));   /* PIN ref = a nation slot past the registry */
     SWC_BE_WRITE_U16(kotmp + off + 6, 0x7FFF); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_OK);   /* (bounds are the registry's: */
     { static uint8_t m4[65536]; SwcArena a4; SwcSpec t; swc_init(&a4, m4, sizeof m4);

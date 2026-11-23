@@ -1479,6 +1479,7 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
                     }
                 } else if (tier) {
                     if (!qi) { ERR(q, p3, "a 'tier' row completes the previous pot: not the first row"); bad = 1; }
+                    else if (!prev_pre) { ERR(q, p3, "a 'tier' row completes a 'pre' row (the row before it)"); bad = 1; }
                     if (!size) { ERR(q, p3, "a 'tier' row has a size"); bad = 1; }
                     fixed += (int)size;
                 } else if (!sz) { ERR(q, p3, "a row has a size (0 = the rest)"); bad = 1; }

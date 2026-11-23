@@ -173,6 +173,7 @@ twin("nt_npot_pin_no_ref", "a 'ref' {doc, article, url} is required", lambda t: 
 twin("nt_npot_pin_no_rows", "pots.pins go with pots.rows", lambda t: NP(t).pop("rows"))
 twin("nt_npot_pin_over_row", "pot 1: 2 pins in a row of 1", lambda t: NR(t).__setitem__(2, {"pot": 1, "size": 1}) or PN(t).append({"nation": "ESP", "pot": 1, "ref": REF}))
 twin("nt_npot_pin_empty", "pots.pins: at least one pin", lambda t: NP(t).__setitem__("pins", []))
+twin("nt_npot_tier_after_plain", "a 'tier' row completes a 'pre' row", lambda t: NR(t).insert(0, {"pot": 0, "size": 2}) or NR(t).pop(1))
 twin("nt_npot_pin_member", "unknown member 'rank'", lambda t: PN(t)[0].__setitem__("rank", 1))
 # a pot of pins only (its plain row dropped) + a pin into a later fixed row: the Gold Cup shape (host alone in its pot, a guest in the last)
 gp = copy.deepcopy(ok); gp["id"] = "test.ntgcpin"; NP(gp)["rows"] = [{"pot": 0, "size": 1}, {"pot": 1, "size": 3}, {"pot": 2, "size": 4}]
