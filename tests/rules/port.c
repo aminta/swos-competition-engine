@@ -754,6 +754,59 @@ static void r5_played(void)
     cases++;
 }
 
+/* 5.0 N4 HELD (MC 23/11: a refusal never plays a match before its date): the pending F_NT the host refused at install
+   -> sr_port_hold: no poll / missed / advance takes it again; sr_port_held_due simulates it only once its last leg is
+   due (a two-leg fixture's first leg is the host's); one HELD at most; never saved */
+static void held(void)
+{
+    const sr_port_host N = { plays, sim, done, 0, 0, 0, ntw };
+    sr_port P;
+    static uint8_t a[4096];
+    sr_port_fixture f, n = fx(0x80000201u, 71, 71, ITN, ESN, 1, SR_PORT_LV_ET_PENS, 0),
+                    m = fx(0x80000202u, 83, 83, ITN, ESN, 1, SR_PORT_LV_ET_PENS, 0);
+    n.flags = m.flags = SR_PORT_F_NT;
+    nlg = nsim = ndone = 0;
+    EQ(SR_PORT_HELD, 3, "HELD = 3");
+    sr_port_init(&P, JUV, 56, SR_PORT_NONE, 9);
+    EQ(sr_port_hold(&P), SR_PORT_E_PENDING, "hold with nothing pending");
+    EQ(sr_port_add_nt(&P, &N, &n), 0, "NT 71"); EQ(sr_port_add_nt(&P, &N, &m), 0, "NT 83");
+    sr_port_fixture c = fx(0x601, 60, 60, JUV, BOC, 1, SR_PORT_LV_ET_PENS, 0);
+    EQ(sr_port_add(&P, &N, &c), 0, "a club tie at 60");
+    P.state[2] = SR_PORT_INSTALLED; P.pending = 0x601;
+    EQ(sr_port_hold(&P), SR_PORT_E_PENDING, "a club fixture pending: never held"); EQ(P.state[2], SR_PORT_INSTALLED, "untouched");
+    P.state[2] = SR_PORT_PLAYED; P.r[2] = res(0x601, 1, 0, 0, 0, NG, NG, NG, NG, 0); P.pending = 0;
+    EQ(sr_port_poll(&P, &N, 69, 71, &f), 1, "the F_NT at 71 installed (pending)");
+    EQ(sr_port_hold(&P), 0, "refused by the host: held"); EQ(P.state[0], SR_PORT_HELD, "HELD"); EQ(P.pending, 0, "pending cleared");
+    EQ(sr_port_poll(&P, &N, 69, 71, &f), 0, "the same advance's next poll: nothing (no re-poll loop)");
+    EQ(sr_port_missed(&P, &N, 69, 71), 0, "missed never takes it");
+    EQ(sr_port_advance(&P, &N, 69), 0, "advance never takes it");
+    EQ(sr_port_held_due(&P, &N, 70), 0, "before its date: no result"); EQ(nsim, 0, "not simulated");
+    EQ(sr_port_poll(&P, &N, 70, 71, &f), 0, "the next advance's poll: nothing");
+    EQ(sr_port_missed(&P, &N, 71, 73), 0, "missed past its date: still not (HELD is held_due's)");
+    EQ(sr_port_save_size(&P), 20 + 33 + 16, "never saved (the club row only)");
+    EQ(sr_port_save(&P, a, sizeof a), 20 + 33 + 16, "the section");
+    EQ(sr_port_held_due(&P, &N, 71), 1, "on its date: simulated"); EQ(P.state[0], SR_PORT_PLAYED, "PLAYED");
+    EQ(nsim, 1, "simulated once"); EQ(ndone, 1, "done once");
+    EQ(sr_port_held_due(&P, &N, 72), 0, "twice: none held");
+    /* one HELD at most: a second refusal while one is held is refused, nothing changed */
+    sr_port_init(&P, JUV, 56, SR_PORT_NONE, 9);
+    EQ(sr_port_add_nt(&P, &N, &n), 0, "NT 71"); EQ(sr_port_add_nt(&P, &N, &m), 0, "NT 83");
+    EQ(sr_port_poll(&P, &N, 69, 71, &f), 1, "71 installed"); EQ(sr_port_hold(&P), 0, "71 held");
+    EQ(sr_port_poll(&P, &N, 81, 83, &f), 1, "83 installed (HELD blocks no poll)");
+    EQ(sr_port_hold(&P), SR_PORT_E_FULL, "a second HELD: refused"); EQ(P.state[1], SR_PORT_INSTALLED, "83 still installed");
+    EQ(P.pending, 0x80000202u, "83 still pending");
+    /* two legs: held_due takes the fixture at its last leg (unit2) only */
+    sr_port_init(&P, JUV, 56, SR_PORT_NONE, 9);
+    f = fx(0x80000203u, 70, 73, ITN, ESN, 2, SR_PORT_LV_ET_PENS, 0); f.flags = SR_PORT_F_NT;
+    EQ(sr_port_add_nt(&P, &N, &f), 0, "two legs 70 / 73");
+    EQ(sr_port_poll(&P, &N, 69, 70, &f), 1, "installed"); EQ(sr_port_hold(&P), 0, "held");
+    nsim = 0;
+    EQ(sr_port_held_due(&P, &N, 70), 0, "leg 1's date: not the port's"); EQ(nsim, 0, "nothing simulated");
+    EQ(sr_port_held_due(&P, &N, 73), 1, "leg 2's date: simulated"); EQ(P.state[0], SR_PORT_PLAYED, "PLAYED");
+    nlg = nsim = ndone = 0;
+    cases++;
+}
+
 int main(void)
 {
     SUP = fx(0x101, 2, 2, INT, NAP, 1, SR_PORT_LV_PENS, 1);
@@ -763,9 +816,9 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played(); ntwindows(); ntfixtures(); r5_played();
+    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played(); ntwindows(); ntfixtures(); r5_played(); held();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
-           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, rule 7 NT windows, R5 vs played (consecutive units), "
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, rule 7 NT windows, R5 vs played (consecutive units), HELD (a refused F_NT at its date), "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }

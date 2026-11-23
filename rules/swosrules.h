@@ -1077,7 +1077,9 @@ typedef struct {                    /* 16 B, the doc's SwcPortResult: each leg a
     uint8_t  status, winner;        /* status 0 played, 1 / 2 forfeit home / away; winner 0 home (the fixture's), 1 away,
                                        2 none (SR_PORT_LV_DRAW level: only an F_NT fixture, never saved) */
 } sr_port_result;
-enum { SR_PORT_QUEUED, SR_PORT_INSTALLED, SR_PORT_PLAYED };
+enum { SR_PORT_QUEUED, SR_PORT_INSTALLED, SR_PORT_PLAYED,
+       SR_PORT_HELD };                  /* (5.0 N4, MC 23/11) an F_NT fixture refused at its install: out of every poll /
+                                           missed / advance path, simulated only at its date by sr_port_held_due; never saved */
 typedef struct {
     int32_t  (*league_plays)(void *ctx, uint16_t team, uint16_t unit);  /* rule 1: 1 = a league match that unit */
     int32_t  (*sim)(void *ctx, const sr_port_fixture *f, sr_port_result *r);   /* a non-career fixture: 0 ok */
@@ -1142,6 +1144,15 @@ int32_t sr_port_add_nt(sr_port *p, const sr_port_host *h, const sr_port_fixture 
 int32_t sr_port_reinstall(sr_port *p, uint32_t match_id);
 /* (5.0 N4) the NT job ended: every QUEUED F_NT fixture simulated (sim / done, as a non-career one). The number. */
 int32_t sr_port_nt_drop(sr_port *p, const sr_port_host *h);
+/* (5.0 N4, MC 23/11 - a refusal never plays a match before its date) the pending INSTALLED F_NT fixture the host refused
+ * to install (slot policy, swap): HELD, pending cleared - no poll, missed or advance takes it again, no result yet. At
+ * most ONE HELD fixture (the NT queue is one-pending). 0; SR_PORT_E_PENDING none pending / not F_NT; SR_PORT_E_FULL a HELD
+ * one already (nothing changed: the caller's fallback). */
+int32_t sr_port_hold(sr_port *p);
+/* At the advance to unit: the HELD fixture whose last leg is due (unit2 <= unit) simulated (sim, the host's kept class)
+ * and done -> PLAYED. A two-leg fixture's first leg at unit1 is the host's (its NT data, not the port's). The number
+ * played (0 / 1); SR_PORT_E_SIM / _RESULT / _WINNER. */
+int32_t sr_port_held_due(sr_port *p, const sr_port_host *h, uint16_t unit);
 /* The calendar advance to unit: every queued fixture without the career club whose unit2 <= unit simulated (sim),
  * checked as a result and passed to done. The number played; SR_PORT_E_SIM / _RESULT / _WINNER. */
 int32_t sr_port_advance(sr_port *p, const sr_port_host *h, uint16_t unit);

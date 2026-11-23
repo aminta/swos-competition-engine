@@ -344,6 +344,31 @@ int32_t sr_port_nt_drop(sr_port *p, const sr_port_host *h)
     return played;
 }
 
+int32_t sr_port_hold(sr_port *p)
+{
+    int32_t k = -1;
+    if (!p) return SR_PORT_E_ARGS;
+    for (int32_t i = 0; i < p->n; i++) {
+        if (p->state[i] == SR_PORT_HELD) return SR_PORT_E_FULL;            /* (one HELD at most) */
+        if (p->pending && p->f[i].match_id == p->pending && p->state[i] == SR_PORT_INSTALLED) k = i;
+    }
+    if (k < 0 || !(p->f[k].flags & SR_PORT_F_NT)) return SR_PORT_E_PENDING;
+    p->state[k] = SR_PORT_HELD;
+    p->pending = 0;
+    return 0;
+}
+
+int32_t sr_port_held_due(sr_port *p, const sr_port_host *h, uint16_t unit)
+{
+    if (!p) return SR_PORT_E_ARGS;
+    for (int32_t i = 0; i < p->n; i++)
+        if (p->state[i] == SR_PORT_HELD && p->f[i].unit2 <= unit) {
+            const int32_t e = simulate(p, h, i);
+            return e ? e : 1;
+        }
+    return 0;
+}
+
 int32_t sr_port_club_change(sr_port *p, const sr_port_host *h, uint16_t career)
 {
     if (!p) return SR_PORT_E_ARGS;
