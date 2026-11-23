@@ -75,6 +75,7 @@ exactly as a file loaded from disk.
 - `NTCP`: one `SwcNatComp` per competition with hosts / guests: ranges into NATN (12 bytes: comp, host_first, nhost, guest_first, nguest, pad).
 - `engine_min` is `SWC_VERSION_NT` only for a spec with a nations competition; every other spec keeps 1 (byte-identical). Stage flag bit 1 = `h2h: recursive`.
 - `swc_spec_check_nations(spec, nslots)` refuses a slot past the registry. refs, discipline and out_rules are validated by swcc and not compiled (the NT engine reads them from the pack's JSON in v1).
+- **NT weeks are ABSOLUTE (MC 23/11, the Mod's NTSTAGE calendar, `swntcal.h` `week`):** a stage's `calendar.fifa_windows` keys name the season's windows (`w<yyyy>-<mm>[a|b|c]`); the Mod turns them into the calendar entries' weeks as `abs = 96 x s + x` (s = the career season index, 0 = 2026-27; x = the week in that season's own frame, 8 a month from January of its first year). The packs and NTSTAGE carry these absolute weeks, so an entry is never renumbered at the season roll (the Gold Cup 2027 knockout is abs 144-146 whichever season's career plays it); season 0 is byte-identical to the weeks before this rule.
 
 ## v1.x national teams: knockouts and rankings, sections KOEN, KODR, NRNK (engine_min 3)
 Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/nt-ko-sections-layout-20261119.h` in the Mod; MC-reviewed).
