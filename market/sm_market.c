@@ -107,7 +107,9 @@ static int moves_add(SmMoves *o, const SmWorld *w, int kind, int reason, uint32_
 static int lists_build(SmWorld *w, uint32_t *lst, uint32_t nl[SM_ROLES], SwcArena *a);
 
 /* ---- the world -------------------------------------------------------------------------------------------------- */
-static int32_t age_of(const SmWorld *w, const SmPlayer *p) { return (int32_t)w->start_year + (int32_t)w->season - 1 - p->born; }
+static int32_t age_y(const SmWorld *w, uint32_t season)   /* the ages' year: SI start + season - 1; NO frozen at start (4.3) */
+{ return (int32_t)w->start_year + (w->ageing == SM_AGEING_SI ? (int32_t)season - 1 : 0); }
+static int32_t age_of(const SmWorld *w, const SmPlayer *p) { return age_y(w, w->season) - p->born; }
 
 static int32_t value(uint32_t q16, int32_t age)
 {
@@ -119,7 +121,7 @@ static int32_t val(const SmWorld *w, const SmPlayer *p) { return value(p->q, age
 
 static int32_t squad_value_s(const SmWorld *w, const SmClub *c, uint32_t season)   /* (season's ages) */
 {
-    int32_t s = 0, y = (int32_t)w->start_year + (int32_t)season - 1;
+    int32_t s = 0, y = age_y(w, season);
     uint32_t i;
     for (i = 0; i < c->n; i++) s += value(w->pl[c->players[i]].q, y - w->pl[c->players[i]].born);
     return s;
@@ -351,7 +353,7 @@ static int make_player(SmWorld *w, SmClub *c, int youth, int role, int why, SmMo
     p->pid = w->next_pid++;
     p->nat = c->nat;
     p->role = (uint8_t)role;
-    p->born = (uint16_t)((int32_t)w->start_year + (int32_t)season - 1 - age);
+    p->born = (uint16_t)(age_y(w, season) - age);
     p->q = (uint16_t)clampq(q);
     p->club = (int16_t)(c - w->cl);
     p->fa_since = 0;
@@ -1563,7 +1565,7 @@ static int age_one(SmWorld *w, SmSeasonEnd *s, uint32_t i, SmMoves *o)
     int ret = 0, e;
     if (p->club == SM_RETIRED || ((p->flags & SM_F_AGED) ? 1u : 0u) == par) return SM_OK;
     p->flags = (uint8_t)((p->flags & ~SM_F_AGED) | (par ? SM_F_AGED : 0u));
-    ag = (int32_t)w->start_year + (int32_t)s->cs - p->born;
+    ag = age_y(w, s->cs + 1u) - p->born;
     if (w->ageing == SM_AGEING_SI) {             /* (ageing off: only the unsigned free agents leave, no draws) */
         ae = ag - (p->role == SM_G ? SM_GK_AGE_SHIFT : 0);
         p->q = (uint16_t)clampq((int32_t)p->q + curve_age(ae) + ih(&s->rng[0], SM_AGE_K));
