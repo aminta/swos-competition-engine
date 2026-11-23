@@ -617,6 +617,11 @@
      "stage": "groups",
      "positions": "1",
      "tag": "qualified"
+    },
+    {
+     "stage": "groups",
+     "positions": "2",
+     "tag": "playoff"
     }
    ],
    "modes": [

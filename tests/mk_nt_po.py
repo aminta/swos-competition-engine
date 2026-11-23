@@ -23,6 +23,8 @@ WPO = {"id": "nt.wpo", "kind": "tournament", "country": "UEFA", "names": names("
                    "calendar": {"fifa_windows": ["w2027-03"], "days_per_md": 3}}],
        "outcomes": [{"stage": "po", "positions": "1", "tag": "champion"}], "modes": ["career", "season", "preset", "friendly"]}
 ok = copy.deepcopy(b); ok["id"] = "test.ntpo"; ok["competitions"].append(WPO)
+# the runners-up the play-off takes carry their own outcome (Shaved's decode, MC 23/11: a GROUPS entrant must be in the stage's tag set): position 2 "playoff"
+EQ = [c for c in ok["competitions"] if c["id"] == "nt.eq"][0]; EQ["outcomes"].append({"stage": "groups", "positions": "2", "tag": "playoff"})
 json.dump(ok, open("tests/specs/nt-ok/nt-po.json", "w"), indent=1)
 def twin(name, exp, f):
     t = copy.deepcopy(ok); f(t); json.dump({"_expect": exp, **t}, open("tests/specs/nt-bad/%s.json" % name, "w"), indent=1)
