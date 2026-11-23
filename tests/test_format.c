@@ -114,31 +114,42 @@ static void ko(const char *path)
     TWIN8(0, 0, 0, SWC_OK);                                         /* (sanity: OUTC 0 = nt.l.a position 1, also a groups row) */
     TWIN8(1, 0, s.noutc - 2, SWC_E_RANGE);                          /* nt.po's OUTC row (the one before nt.eq's): a knockout, not GROUPS */
 #undef TWIN8
-    /* NPOT (append-only 23/11): 8-byte rows {stage, pot, size, flags, pad, ref}; PRE (ref = a knock-out stage) + TIER + rest */
-    CHECK(s.nnpot == 3 && s.npot[0].flags == SWC_POT_PRE && s.npot[1].flags == SWC_POT_TIER && s.npot[1].size == 4 && s.npot[2].pot == 1 && !s.npot[2].size);
-    CHECK(s.stages[s.npot[0].ref].type == SWC_ST_PLAYOFF && s.npot[2].ref == 0 && s.stages[s.npot[2].stage].type == SWC_ST_GROUPS);
+    /* NPOT (append-only 23/11): 8-byte rows {stage, pot, size, flags, pad, ref}; a PIN (Gold Cup 2027: FRA into pot 1) first, then
+       PRE (ref = a knock-out stage) + TIER + rest */
+    CHECK(s.nnpot == 4 && s.npot[0].flags == SWC_POT_PIN && s.npot[0].pot == 1 && s.npot[0].size == 1 && s.npot[0].ref < 0x400);
+    CHECK(s.npot[1].flags == SWC_POT_PRE && s.npot[2].flags == SWC_POT_TIER && s.npot[2].size == 4 && s.npot[3].pot == 1 && !s.npot[3].size);
+    CHECK(s.stages[s.npot[1].ref].type == SWC_ST_PLAYOFF && s.npot[3].ref == 0 && s.stages[s.npot[3].stage].type == SWC_ST_GROUPS);
 #define TWINP(ROW, OFFSET, VAL, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NPOT, &off, &len, &at)); \
         SWC_BE_WRITE_U16(kotmp + off + (ROW) * 8 + (OFFSET), VAL); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
-    TWINP(0, 4, 0x0101, SWC_E_RESERVED);                            /* pad */
-    TWINP(2, 4, 0x0800, SWC_E_RESERVED);                            /* flags bit 3 (no "final overall" selector: MC 23/11) */
-    TWINP(2, 0, 0x7FFF, SWC_E_RANGE);                               /* stage */
-    TWINP(2, 0, 0, SWC_E_RANGE);                                    /* stage 0 = nt.l.a's: rows not ascending */
-    TWINP(2, 6, 0x7FFF, SWC_E_RANGE);                               /* ranking */
+    TWINP(1, 4, 0x0101, SWC_E_RESERVED);                            /* pad */
+    TWINP(3, 4, 0x1000, SWC_E_RESERVED);                            /* flags bit 4 */
+    TWINP(3, 0, 0x7FFF, SWC_E_RANGE);                               /* stage */
+    TWINP(3, 0, 0, SWC_E_RANGE);                                    /* stage 0 = nt.l.a's: rows not ascending */
+    TWINP(3, 6, 0x7FFF, SWC_E_RANGE);                               /* ranking */
     memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NPOT, &off, &len, &at));   /* FIFA with ref != 0 */
-    SWC_BE_WRITE_U16(kotmp + off + 2 * 8 + 4, 0x0400); SWC_BE_WRITE_U16(kotmp + off + 2 * 8 + 6, 1); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);
-    TWINP(0, 6, s.npot[2].stage, SWC_E_RANGE);                      /* PRE ref = a groups stage, not knock-out */
-    TWINP(1, 4, 0x0000, SWC_E_RANGE);                               /* PRE not followed by TIER */
-    TWINP(0, 4, 0x0300, SWC_E_RANGE);                               /* PRE + TIER together */
-    TWINP(1, 2, 0x0000, SWC_E_RANGE);                               /* TIER size 0 */
-    TWINP(1, 2, 0x0204, SWC_E_RANGE);                               /* TIER pot 2, then the rest's pot 1: pots go down */
-    TWINP(2, 4, 0x0400, SWC_OK);                                    /* (sanity: FIFA with ref 0 = the game's FIFA ranking) */
+    SWC_BE_WRITE_U16(kotmp + off + 3 * 8 + 4, 0x0400); SWC_BE_WRITE_U16(kotmp + off + 3 * 8 + 6, 1); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);
+    TWINP(1, 6, s.npot[3].stage, SWC_E_RANGE);                      /* PRE ref = a groups stage, not knock-out */
+    TWINP(2, 4, 0x0000, SWC_E_RANGE);                               /* PRE not followed by TIER */
+    TWINP(1, 4, 0x0300, SWC_E_RANGE);                               /* PRE + TIER together */
+    TWINP(2, 2, 0x0000, SWC_E_RANGE);                               /* TIER size 0 */
+    TWINP(2, 2, 0x0204, SWC_E_RANGE);                               /* TIER pot 2, then the rest's pot 1: pots go down */
+    TWINP(3, 4, 0x0400, SWC_OK);                                    /* (sanity: FIFA with ref 0 = the game's FIFA ranking) */
+    TWINP(3, 4, 0x0800, SWC_E_RANGE);                               /* PIN after the stage's other rows */
+    TWINP(0, 4, 0x0900, SWC_E_RANGE);                               /* PIN + PRE together */
+    TWINP(0, 4, 0x0C00, SWC_E_RANGE);                               /* PIN + FIFA together */
+    TWINP(0, 2, 0x0102, SWC_E_RANGE);                               /* PIN size 2 */
+    TWINP(0, 2, 0x0001, SWC_OK);                                    /* (sanity: a PIN's pot may be any, before the rows' pot 0) */
+    memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NPOT, &off, &len, &at));   /* PIN ref = a nation slot past the registry */
+    SWC_BE_WRITE_U16(kotmp + off + 6, 0x7FFF); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == SWC_OK);   /* (bounds are the registry's: */
+    { static uint8_t m4[65536]; SwcArena a4; SwcSpec t; swc_init(&a4, m4, sizeof m4);
+      CHECK(swc_spec_open(&t, kotmp, n, &a4) == SWC_OK && swc_spec_check_nations(&t, 0x400) == SWC_E_NTREG); }   /* check_nations) */
 #undef TWINP
     /* NGDR (append-only 23/11): 10-byte rows {stage, kind, a, lo, hi, x, y}; nt.eq's group_draw = CAP 0 (range A for qf_winner -> never B),
        CAP 1 on B, PAIR clash, 2 PAIR travel, 2 TAG (winter), CAP winter */
     CHECK(s.nngdr == 8 && s.ngdr[0].kind == SWC_GDR_CAP && !s.ngdr[0].a && s.ngdr[0].lo == 1 && s.ngdr[0].hi == 1 && s.ngdr[0].x == 1);
     CHECK(s.ngdr[1].a == 1 && s.ngdr[1].x == 6 && s.ngdr[2].kind == SWC_GDR_PAIR && !s.ngdr[2].a && s.ngdr[3].a == 1 && s.ngdr[4].a == 1);
     CHECK(s.ngdr[5].kind == SWC_GDR_TAG && s.ngdr[5].a == 3 && s.ngdr[7].kind == SWC_GDR_CAP && s.ngdr[7].x == 8 && s.ngdr[7].hi == 1);
-    CHECK(s.ngdr[0].stage == s.npot[0].stage && s.ngdr[7].stage == s.npot[0].stage);
+    CHECK(s.ngdr[0].stage == s.npot[1].stage && s.ngdr[7].stage == s.npot[1].stage);
 #define TWING(ROW, OFFSET, VAL, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NGDR, &off, &len, &at)); \
         SWC_BE_WRITE_U16(kotmp + off + (ROW) * 10 + (OFFSET), VAL); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
     TWING(0, 0, 0x7FFF, SWC_E_RANGE);                               /* stage */

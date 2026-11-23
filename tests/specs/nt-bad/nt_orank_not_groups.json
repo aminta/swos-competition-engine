@@ -593,6 +593,17 @@
         "pot": 1,
         "size": 0
        }
+      ],
+      "pins": [
+       {
+        "nation": "FRA",
+        "pot": 1,
+        "ref": {
+         "doc": "Test regulations",
+         "article": "Art. 1",
+         "url": "https://example.org/reg.pdf"
+        }
+       }
       ]
      },
      "group_draw": [
