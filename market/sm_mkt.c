@@ -364,11 +364,11 @@ int sm_mkt_end(SmMkt *s)
         const SmLoan *l = &w->ln[i];
         uint32_t lo = 0, hi = w->np, m;
         if (l->parent >= w->nc || l->borrower >= w->nc || l->parent == l->borrower || (l->kind & SM_LK_KIND) > SM_LOAN_RIGHT
-            || l->cond > SM_LC_EUROPE || (l->kind & SM_LK_VOID & (l->kind >> 2)) || !w->loans)
+            || (l->kind & SM_LK_VOID & (l->kind >> 2)) || !w->loans)
             goto bad;                            /* (VOID 32 and ARMED 128: never both) */
         if (l->kind & SM_LK_VOID) continue;
-        while (lo < hi) { m = (lo + hi) / 2; if (w->pl[m].pid < l->pid) lo = m + 1; else hi = m; }
-        if (lo >= w->np || w->pl[lo].pid != l->pid || w->pl[lo].club != (int32_t)l->borrower || w->pl[lo].fa_since != SM_FA_LOAN)
+        while (lo < hi) { m = (lo + hi) / 2; if (w->pl[m].pid < SM_LN_PID(l)) lo = m + 1; else hi = m; }
+        if (lo >= w->np || w->pl[lo].pid != SM_LN_PID(l) || w->pl[lo].club != (int32_t)l->borrower || w->pl[lo].fa_since != SM_FA_LOAN)
             goto bad;
         w->pl[lo].fa_since = SM_FA_LOAN - 1u;
     }

@@ -81,14 +81,14 @@ static void ln_check(const SmWorld *w)
     for (i = 0; i < w->nln; i++) {
         const SmLoan *l = &w->ln[i];
         uint32_t lo = 0, hi = w->np, m, pair = 0;
-        if (l->cond == SM_LC_EUROPE) die("loans: a CPU deal with a Europe clause");
+        if (SM_LN_COND(l) == SM_LC_EUROPE) die("loans: a CPU deal with a Europe clause");
         if (l->parent >= w->nc || l->borrower >= w->nc || l->parent == l->borrower) die("loans: the clubs");
         if ((w->human && (l->parent == w->human - 1u || l->borrower == w->human - 1u))
             || (w->human2 && (l->parent == w->human2 - 1u || l->borrower == w->human2 - 1u))) die("loans: a human club");
         if (l->kind & SM_LK_VOID) { if (l->kind & SM_LK_ARMED) die("loans: an armed VOID record"); continue; }
         live++;
-        while (lo < hi) { m = (lo + hi) / 2; if (w->pl[m].pid < l->pid) lo = m + 1; else hi = m; }
-        if (lo >= w->np || w->pl[lo].pid != l->pid || w->pl[lo].club != (int16_t)l->borrower || w->pl[lo].fa_since != SM_FA_LOAN)
+        while (lo < hi) { m = (lo + hi) / 2; if (w->pl[m].pid < SM_LN_PID(l)) lo = m + 1; else hi = m; }
+        if (lo >= w->np || w->pl[lo].pid != SM_LN_PID(l) || w->pl[lo].club != (int16_t)l->borrower || w->pl[lo].fa_since != SM_FA_LOAN)
             die("loans: a record's player not at the borrower on loan");
         if (l->kind & SM_LK_YOUNG) continue;
         if (++out[l->parent] > SM_LOAN_OUT_MAX || ++in[l->borrower] > SM_LOAN_IN_MAX) die("loans: 6 out / 6 in passed");
@@ -940,20 +940,22 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
     BAD("another club's player", n, memcpy(b + cl0 + 32, b + cl0 + 64 + 4u * b[cl0 + 27], 4), 1);
     BAD("open vs the phases", n, b[23] = b[23] ? 0 : 1, 1);
     {   /* 4.3 loans (format 5): the records' checks - the section is the file's tail before the FNV */
-        uint32_t nln = rd32(m->b + 120), lo = (uint32_t)n - 4u - 16u * nln, i, k = nln;
-        for (i = 0; i < nln; i++) if (!(m->b[lo + 16u * i + 8] & SM_LK_VOID)) { k = i; break; }
+        const uint32_t ls = (uint32_t)sizeof(SmLoan);   /* (12 B since loans 2b: pa, parent +4, borrower +6, kind +8,
+                                                           ca +9, price4 +10) */
+        uint32_t nln = rd32(m->b + 120), lo = (uint32_t)n - 4u - ls * nln, i, k = nln;
+        for (i = 0; i < nln; i++) if (!(m->b[lo + ls * i + 8] & SM_LK_VOID)) { k = i; break; }
         if (k < nln) {
-            uint32_t r = lo + 16u * k;
+            uint32_t r = lo + ls * k;
             BAD("loans with the switch off", n, b[124] = 0, 1);
             BAD("a loan's borrower = its parent", n, memcpy(b + r + 6, b + r + 4, 2), 1);
             BAD("a loan VOID and ARMED", n, b[r + 8] |= SM_LK_VOID | SM_LK_ARMED, 1);
             BAD("a loan's kind 3", n, b[r + 8] |= SM_LK_KIND, 1);
-            BAD("a loan's cond 4", n, b[r + 9] = 4, 1);
+            /* (a cond past 3 cannot be written: 2 bits of ca since loans 2b) */
             BAD("a loan's player not on loan at the borrower", n, b[r + 6] ^= 1, 1);
             BAD("a player on loan without his record", n, b[r + 8] |= SM_LK_VOID, 1);
             for (i = 0; i < nln; i++)
-                if (i != k && !(m->b[lo + 16u * i + 8] & SM_LK_VOID)) {
-                    BAD("two records of one player", n, memcpy(b + lo + 16u * i, b + r, 16), 1);
+                if (i != k && !(m->b[lo + ls * i + 8] & SM_LK_VOID)) {
+                    BAD("two records of one player", n, memcpy(b + lo + ls * i, b + r, ls), 1);
                     break;
                 }
         }
@@ -1346,6 +1348,118 @@ static void seopen_test(SmWorld *w, SwcArena *a, const Ev *e)
             "at open 2 with 1 open record read back, the same bytes; open 1 after it, 0 after the close; the group's "
             "own clubs: %u retirements + %u contract ends mid-window; %u clubs changed level, the caps kept): ok\n",
             nret, nce, nlv);
+    exit(0);
+}
+
+/* SM_RUN_LOANREC_TEST=1 (loans 2b, MC 24/11 (b) + (c)): the 12-B loan record and the table.
+   (1) sm_loan_pack at each limit value (pid SM_LN_PID_MAX, arg SM_LN_ARG_MAX, price SM_LN_P4_MAX << 2, apps 255) packs
+       and reads back; one past it (and a price not a multiple of 4) is SM_E_ARG with the record untouched.
+   (2) a full table: loans on, ln_cap 2 with a canary record behind it; a summer window makes no third loan, ln_full
+       counts the refusals, the canary is intact. Red twin: sm_run built with -DSM_RED_LNROOM (no cap check) FAILs.
+   (3) the open instance's VOID tombstones are live state: a group's instance, lender s with SM_LOAN_LEND_WIN - 1
+       VOID records to c (both in the group) may lend (sm_loan_lend_open 1), one more -> 0; NAME.MKT saved there and
+       read back (mkt_rt): still 0, the records all there. Red twin SM_RUN_LNTOMB_RED=1: the file without the
+       tombstones (what a writer dropping them writes) -> the reloaded answer 1 -> FAIL. */
+static void loanrec_test(SmWorld *w, SwcArena *a)
+{
+    static SmMoves mv;
+    SmLoan l, z;
+    uint8_t cs[SM_MKT_NCO / 8] = { 1 };          /* (the group: home 0) */
+    uint32_t i, sc = 0xFFFFFFFFu, cc = 0xFFFFFFFFu, ws, nfull, n0;
+    SmWorld w2;
+    SmLoan *tab;
+    int r;
+    /* (1) the writer's limits */
+    memset(&z, 0x5A, sizeof z);
+    l = z;
+    if (sm_loan_pack(&l, SM_LN_PID_MAX, 0xFFFF, 1, 255, 3, SM_LN_ARG_MAX, 255, (int32_t)(SM_LN_P4_MAX << 2))
+        || SM_LN_PID(&l) != SM_LN_PID_MAX || SM_LN_APPS(&l) != 255 || l.parent != 0xFFFF || l.borrower != 1
+        || l.kind != 255 || SM_LN_COND(&l) != 3 || SM_LN_ARG(&l) != SM_LN_ARG_MAX
+        || SM_LN_PRICE(&l) != (int32_t)(SM_LN_P4_MAX << 2))
+        die("loanrec test: the limit values do not pack / read back");
+    {
+        struct { uint32_t pid, arg, apps; int32_t price; const char *what; } bad[] = {
+            { SM_LN_PID_MAX + 1u, 0, 0, 0, "pid SM_LN_PID_MAX + 1" }, { 1, SM_LN_ARG_MAX + 1u, 0, 0, "arg 64" },
+            { 1, 0, 256, 0, "apps 256" }, { 1, 0, 0, (int32_t)((SM_LN_P4_MAX + 1u) << 2), "price (65535 + 1) << 2" },
+            { 1, 0, 0, 6, "price 6 (not a multiple of 4)" }, { 1, 0, 0, -4, "price -4" } };
+        for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+            l = z;
+            if (sm_loan_pack(&l, bad[i].pid, 0, 1, 0, 0, bad[i].arg, bad[i].apps, bad[i].price) != SM_E_ARG
+                || memcmp(&l, &z, sizeof l)) {
+                fprintf(stderr, "sm_run: loanrec test: %s packed (or the record touched)\n", bad[i].what);
+                exit(1);
+            }
+        }
+    }
+    /* (2) a full table */
+    mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
+    if (!mv.m || !(tab = malloc(sizeof(SmLoan) * 3u))) die("memory");
+    w2 = *w;
+    if (!(w2.pl = malloc(sizeof(SmPlayer) * w->cap)) || !(w2.cl = malloc(sizeof(SmClub) * w->nc))) die("memory");
+    memcpy(w2.pl, w->pl, sizeof(SmPlayer) * w->cap);
+    memcpy(w2.cl, w->cl, sizeof(SmClub) * w->nc);
+    w2.lst = 0, w2.lst_np = 0;                   /* (its own lists: rebuilt in the arena) */
+    w2.loans = 1, w2.ln = tab, w2.nln = 0, w2.ln_cap = 2, w2.ln_full = 0;
+    memset(&tab[2], 0xA5, sizeof tab[2]);
+    {
+        uint32_t mark = a->used;
+        check(sm_window(&w2, SM_K_SUMMER, 2u * w2.season, &mv, a), "loanrec test: the full table's window");
+        swc_reset(a, mark);
+    }
+    for (i = 0; i < sizeof tab[2]; i++) if (((uint8_t *)&tab[2])[i] != 0xA5) die("loanrec test: past ln_cap (the canary)");
+    if (w2.nln != 2 || !w2.ln_full) {
+        fprintf(stderr, "sm_run: loanrec test: full table: nln %u (cap 2), ln_full %u\n", w2.nln, w2.ln_full);
+        exit(1);
+    }
+    nfull = w2.ln_full;
+    free(w2.pl); free(w2.cl); free(tab);
+    mv.n = 0;
+    /* (3) the open instance's tombstones through NAME.MKT */
+    if (!(wk_order = malloc(2u * w->nc + 2))) die("memory");
+    if (!lg.row && (!(lg.row = calloc(4u * w->nc + 1, 2)) || !(lg.str = calloc(w->nc + 1u, 2)))) die("memory");
+    if (!se.smed && !(se.smed = malloc(4u * (w->nkeys ? w->nkeys : 1u)))) die("memory");
+    w->loans = 1;
+    memset(&wt[0], 0, sizeof wt[0]);
+    wt[0].order = wk_order, wt[0].cap = win.cap, wt[0].need = win.need;
+    check(sm_window_begin(w, &wt[0], 0, 2u * w->season, cs, 0, a), "loanrec test: the group's begin");
+    wt_n = 1;
+    for (i = 0; i < w->nc && cc == 0xFFFFFFFFu; i++) {
+        if (w->cl[i].home != 0 || (w->human && i == w->human - 1u) || (w->human2 && i == w->human2 - 1u)) continue;
+        if (sc == 0xFFFFFFFFu) sc = i; else cc = i;
+    }
+    if (cc == 0xFFFFFFFFu) die("loanrec test: no two CPU clubs in the group");
+    ws = ((2u * w->season) >> 1) & 3u;
+    n0 = w->nln;
+    for (i = 0; i < SM_LOAN_LEND_WIN; i++) {
+        if (i == SM_LOAN_LEND_WIN - 1u && (r = sm_loan_lend_open(w, &wt[0], sc, a)) != 1) {
+            fprintf(stderr, "sm_run: loanrec test: %u tombstones: lend_open %d (1 wanted)\n", i, r);
+            exit(1);
+        }
+        if (w->nln >= w->ln_cap || sm_loan_pack(&w->ln[w->nln], 1u + i, sc, cc, SM_LOAN_STRAIGHT | ws << 2 | SM_LK_VOID, 0, 0,
+                                                0, 0))
+            die("loanrec test: a tombstone");
+        w->nln++;
+    }
+    if ((r = sm_loan_lend_open(w, &wt[0], sc, a)) != 0) {
+        fprintf(stderr, "sm_run: loanrec test: %u tombstones: lend_open %d (0 wanted)\n", SM_LOAN_LEND_WIN, r);
+        exit(1);
+    }
+    if (getenv("SM_RUN_LNTOMB_RED") && *getenv("SM_RUN_LNTOMB_RED") == '1') {
+        uint32_t k = 0;                          /* (red twin: the tombstones dropped, as a writer leaving them out) */
+        for (i = 0; i < w->nln; i++) if (!(w->ln[i].kind & SM_LK_VOID)) w->ln[k++] = w->ln[i];
+        w->nln = k;
+    }
+    mkt_test = 1;
+    mkt_rt(w, a, &mv, 1);                        /* (save, read into a fresh world, the same bytes: it goes on) */
+    if ((r = sm_loan_lend_open(w, &wt[0], sc, a)) != 0 || w->nln != n0 + SM_LOAN_LEND_WIN) {
+        fprintf(stderr, "sm_run: loanrec test: reloaded: lend_open %d (0 wanted), nln %u (%u wanted)\n", r, w->nln,
+                n0 + SM_LOAN_LEND_WIN);
+        exit(1);
+    }
+    fprintf(stderr, "sm_run: loanrec test (the 12-B record: the limit values pack and read back, one past each refused "
+            "untouched; a full table of 2: no third loan, ln_full %u, the canary intact; %u VOID tombstones of the "
+            "open instance close the lender - %u keep it open - and stay through NAME.MKT): ok\n", nfull,
+            SM_LOAN_LEND_WIN, SM_LOAN_LEND_WIN - 1u);
     exit(0);
 }
 
@@ -1839,6 +1953,7 @@ int main(int argc, char **argv)
     if (getenv("SM_RUN_FAPICK_TEST") && *getenv("SM_RUN_FAPICK_TEST") == '1') fapick_test(&w, &a);
     if (getenv("SM_RUN_NNEW_TEST") && *getenv("SM_RUN_NNEW_TEST") == '1') nnew_test(&w, &a);
     if (getenv("SM_RUN_GAME_TEST") && *getenv("SM_RUN_GAME_TEST") == '1') game_test(&w, &a);
+    if (getenv("SM_RUN_LOANREC_TEST") && *getenv("SM_RUN_LOANREC_TEST") == '1') loanrec_test(&w, &a);
     if (getenv("SM_RUN_SEOPEN_TEST") && *getenv("SM_RUN_SEOPEN_TEST") == '1') {
         for (iev = 0; iev < nev && !(ev[iev].type == 'E' && ev[iev].kind); iev++) {}
         if (iev == nev) die("seopen test: no native season end");

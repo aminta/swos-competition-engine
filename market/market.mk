@@ -10,11 +10,15 @@ $(OUT)/sm_run: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
 	$(CC) -std=c99 -O1 -g -Wall -Wextra -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -Imarket -Iformat -o $@ \
 	    tests/market/sm_run.c $(MARKET) $(FORMAT)
 
+$(OUT)/sm_run_red_lnroom: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
+	$(CC) -std=c99 -O1 -g -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -DSM_RED_LNROOM -Imarket -Iformat -o $@ \
+	    tests/market/sm_run.c $(MARKET) $(FORMAT)
+
 $(OUT)/market_i486/%.o: market/%.c $(MARKET_H) | $(OUT)
 	@mkdir -p $(OUT)/market_i486
 	$(CC) $(I486) -Imarket -Iformat -c -o $@ $<
 
-market: $(OUT)/sm_run $(MARKET_I486)
+market: $(OUT)/sm_run $(OUT)/sm_run_red_lnroom $(MARKET_I486)
 
 market-check: market $(OUT)/swc_i486.o
 	@sh tests/market/expect.sh --selftest
@@ -32,6 +36,9 @@ market-check: market $(OUT)/swc_i486.o
 	@ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market need cursors' '' sh tests/market/needcur.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-needcur
 	@SM_RUN_NNEW_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: nnew test' 'market nnew test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
 	@SM_RUN_GAME_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: game test' 'market game test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
+	@SM_RUN_LOANREC_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: loanrec test' 'market loanrec test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
+	@if SM_RUN_LNTOMB_RED=1 SM_RUN_LOANREC_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 >/dev/null 2>&1; then echo "FAIL market loanrec red twin (tombstones dropped at save) PASSED"; exit 1; else echo "market loanrec red twin (the open instance's tombstones dropped at save): FAILs, as it must"; fi
+	@if SM_RUN_LOANREC_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run_red_lnroom tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 >/dev/null 2>&1; then echo "FAIL market loanrec red twin (no ln_cap check) PASSED"; exit 1; else echo "market loanrec red twin (SM_RED_LNROOM: no ln_cap check): FAILs, as it must"; fi
 	@SM_RUN_SEOPEN_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: seopen test' 'market seopen test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
 	@SM_CHECK_ONLY=wr- SM_RUN_MKT_TEST=1 SM_RUN_MKT_EVERY=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market roll (Q5 = B: wr-, windows open across the season roll; NAME.MKT at every step boundary, every roll week included):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-roll
 	@SM_RUN_AGEING_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: ageing test' 'market ageing test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1

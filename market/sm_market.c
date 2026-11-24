@@ -957,6 +957,22 @@ static int ln_ctx(const SmWorld *w, const SmWin *s, LnCtx *x, SwcArena *a)
     return SM_OK;
 }
 
+#ifdef SM_CHECKS
+/* host tests only (loans 2b, MC 24/11 (b)): SM_LOAN_LEND_WIN's answer for lender club in instance s - 1 it may lend
+   again, 0 its instance's records (SM_LK_VOID tombstones included) reached the limit; < 0 an error */
+int sm_loan_lend_open(const SmWorld *w, const SmWin *s, uint32_t club, SwcArena *a)
+{
+    LnCtx x = { 0, 0, 0 };
+    uint32_t mark = a->used;
+    int r;
+    if (club >= w->nc) return SM_E_ARG;
+    if ((r = ln_ctx(w, s, &x, a))) return r;
+    r = x.lent[club] < SM_LOAN_LEND_WIN;
+    swc_reset(a, mark);
+    return r;
+}
+#endif
+
 static int32_t xi_sum(const SmWorld *w, const SmClub *c)
 {
     int32_t x[11], t = 0;
@@ -1000,7 +1016,11 @@ static int loan_ok(const SmWorld *w, const LnCtx *x, const SmClub *s, const SmCl
 
 static int ln_room(SmWorld *w)
 {
+#ifndef SM_RED_LNROOM                            /* (the host's red twin, loans 2b: no cap check - the table overflows) */
     if (w->ln && w->nln < w->ln_cap) return 1;
+#else
+    if (w->ln) return 1;
+#endif
     if (w->ln_full < 0xFFFFu) w->ln_full++;
     return 0;
 }
@@ -1010,10 +1030,13 @@ static int loan_new(SmWorld *w, const SmWin *win, LnCtx *x, uint32_t pi, SmClub 
                     uint32_t cond, uint32_t arg, int32_t price, int young, int32_t fee, int why, SmMoves *o)
 {
     SmPlayer *p = &w->pl[pi];
-    SmLoan *l = &w->ln[w->nln];
+    SmLoan rec;
     uint32_t si = (uint32_t)(s - w->cl), ci = (uint32_t)(c - w->cl);
     int e;
     if (c->n >= SM_SQUAD_CAP) return SM_E_STATE;
+    if ((e = sm_loan_pack(&rec, p->pid, si, ci, kind | ((win->wno >> 1) & 3u) << 2 | (young ? SM_LK_YOUNG : 0u), cond,
+                          arg, 0, price)))
+        return e;                            /* (a value past its 12-B field: nothing changed, MC 24/11 (c)) */
     rem(w, s, pi);
     add(w, c, pi);
     s->cash += fee;
@@ -1022,10 +1045,7 @@ static int loan_new(SmWorld *w, const SmWin *win, LnCtx *x, uint32_t pi, SmClub 
     p->club = (int16_t)ci;
     p->flags = (uint8_t)((p->flags & ~SM_F_LISTED) | SM_F_MOVED);
     p->fa_since = SM_FA_LOAN;
-    l->pid = p->pid, l->parent = (uint16_t)si, l->borrower = (uint16_t)ci;
-    l->kind = (uint8_t)(kind | ((win->wno >> 1) & 3u) << 2 | (young ? SM_LK_YOUNG : 0u));
-    l->cond = (uint8_t)cond, l->arg = (uint8_t)arg, l->apps = 0, l->price = price;
-    w->nln++;
+    w->ln[w->nln++] = rec;
     x->lent[si]++;
     if (!young) x->out[si]++, x->in[ci]++;
     if ((e = moves_add(o, w, SM_K_LOAN, why, pi, (int32_t)si, (int32_t)ci, fee))) return e;
@@ -1170,7 +1190,7 @@ static void loan_end(SmWorld *w, SmPlayer *p)
     uint32_t i;
     p->fa_since = 0;
     for (i = 0; i < w->nln; i++)
-        if (w->ln[i].pid == p->pid && !(w->ln[i].kind & SM_LK_VOID)) {
+        if (SM_LN_PID(&w->ln[i]) == p->pid && !(w->ln[i].kind & SM_LK_VOID)) {
             if (!(w->ln[i].kind & SM_LK_ARMED)) { w->ln[i].kind |= SM_LK_VOID; return; }
             for (; i + 1 < w->nln; i++) w->ln[i] = w->ln[i + 1];
             w->nln--;
@@ -1971,22 +1991,22 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
         for (i = 0; i < w->nln; i++) {
             SmLoan l = w->ln[i];
             SmClub *b = &w->cl[l.borrower], *par = &w->cl[l.parent];
-            uint32_t x = find_pid(w, l.pid), co = b->lcountry, kd = l.kind & SM_LK_KIND;
+            uint32_t x = find_pid(w, SM_LN_PID(&l)), co = b->lcountry, kd = l.kind & SM_LK_KIND;
             int met = 0;
             if (!(l.kind & SM_LK_ARMED) || !(co < w->nco ? cset_has(s, co) : s->native)) { w->ln[k++] = l; continue; }
             if (kd == SM_LOAN_OBLIG_COND)
-                met = l.cond == SM_LC_STAY_UP ? !(b->place & SM_PLACE_DOWN)
-                    : l.cond == SM_LC_PLACE ? co < w->nco && b->nplace && (b->place & SM_PLACE_MASK) < l.arg : 0;
+                met = SM_LN_COND(&l) == SM_LC_STAY_UP ? !(b->place & SM_PLACE_DOWN)
+                    : SM_LN_COND(&l) == SM_LC_PLACE ? co < w->nco && b->nplace && (b->place & SM_PLACE_MASK) < SM_LN_ARG(&l) : 0;
             else if (kd == SM_LOAN_RIGHT) {
                 uint32_t ids[11], n = xi_ids(w, b, ids);
-                met = in_list(ids, n, x) && b->cash >= l.price;
+                met = in_list(ids, n, x) && b->cash >= SM_LN_PRICE(&l);
             }
             w->pl[x].fa_since = 0;
             if (met) {
-                b->cash -= l.price;
-                par->cash += l.price;
-                e = moves_add_s(o, w, s->cs, SM_K_LOAN_BUY, kd == SM_LOAN_RIGHT ? SM_R_RIGHT : SM_R_STAY_UP + l.cond - 1u,
-                                x, l.parent, l.borrower, l.price);
+                b->cash -= SM_LN_PRICE(&l);
+                par->cash += SM_LN_PRICE(&l);
+                e = moves_add_s(o, w, s->cs, SM_K_LOAN_BUY, kd == SM_LOAN_RIGHT ? SM_R_RIGHT : SM_R_STAY_UP + SM_LN_COND(&l) - 1u,
+                                x, l.parent, l.borrower, SM_LN_PRICE(&l));
             } else {
                 if (par->n >= SM_SQUAD_CAP) { e = SM_E_STATE; goto out; }
                 rem(w, b, x);
