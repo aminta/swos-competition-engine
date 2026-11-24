@@ -807,6 +807,38 @@ static void held(void)
     cases++;
 }
 
+/* 5.0 N4 F_LEG2 (MC 24/11, the between-legs reload): a two-leg F_NT whose first leg is PLAYED, re-queued after a load
+   with unit1 = unit2 = the second leg's unit - rule 3 accepts it only with F_NT + two legs; poll / hold / held_due as any */
+static void leg2(void)
+{
+    const sr_port_host N = { plays, sim, done, 0, 0, 0, ntw };
+    sr_port P;
+    int32_t bad = -1;
+    sr_port_fixture f = fx(0x80000301u, 73, 73, ITN, ESN, 2, SR_PORT_LV_ET_PENS, 0), g;
+    nlg = nsim = ndone = 0;
+    EQ(SR_PORT_F_LEG2, 16, "F_LEG2 = 16");
+    f.flags = SR_PORT_F_NT;
+    EQ(sr_port_check(&f, 1, 0, SR_PORT_NONE, &N, &bad), SR_PORT_E_R3, "two legs at one unit without F_LEG2: R3");
+    f.flags = SR_PORT_F_NT | SR_PORT_F_LEG2;
+    EQ(sr_port_check(&f, 1, 0, SR_PORT_NONE, &N, &bad), 0, "F_NT + F_LEG2: two legs, unit1 = unit2 = leg 2's");
+    f.unit1 = 74;
+    EQ(sr_port_check(&f, 1, 0, SR_PORT_NONE, &N, &bad), SR_PORT_E_R3, "F_LEG2: unit2 < unit1 still R3");
+    f.unit1 = 73; f.flags = SR_PORT_F_LEG2;
+    EQ(sr_port_check(&f, 1, 0, SR_PORT_NONE, &N, &bad), SR_PORT_E_R3, "F_LEG2 without F_NT: R3");
+    f.flags = SR_PORT_F_NT | SR_PORT_F_LEG2; f.legs = 1;
+    EQ(sr_port_check(&f, 1, 0, SR_PORT_NONE, &N, &bad), SR_PORT_E_R3, "F_LEG2 on one leg: R3");
+    f.legs = 2;
+    sr_port_init(&P, JUV, 70, SR_PORT_NONE, 9);
+    EQ(sr_port_add_nt(&P, &N, &f), 0, "re-queued at 70 (leg 1 played at 70)");
+    EQ(sr_port_poll(&P, &N, 70, 72, &g), 0, "nothing due at 70 / 72");
+    EQ(sr_port_poll(&P, &N, 72, 73, &g), 1, "due at 73: installed"); EQ(g.match_id, 0x80000301u, "it");
+    EQ(sr_port_hold(&P), 0, "the host refuses (a fresh install of a half-played tie): held");
+    EQ(sr_port_held_due(&P, &N, 72), 0, "before 73: nothing"); EQ(nsim, 0, "not simulated");
+    EQ(sr_port_held_due(&P, &N, 73), 1, "at 73: simulated"); EQ(P.state[0], SR_PORT_PLAYED, "PLAYED");
+    nlg = nsim = ndone = 0;
+    cases++;
+}
+
 int main(void)
 {
     SUP = fx(0x101, 2, 2, INT, NAP, 1, SR_PORT_LV_PENS, 1);
@@ -816,9 +848,9 @@ int main(void)
     EQ(JUV, 102 | 3 << 8, "SR_PORT_TEAM(102, 3)"); EQ(PRO & 0xFF, 144, "the file byte"); EQ(PRO >> 8, 50, "the ordinal");
     EQ(sizeof(sr_port_fixture), 32, "SwcFixture 32 B"); EQ(sizeof(sr_port_result), 16, "SwcPortResult 16 B");
     cases++;
-    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played(); ntwindows(); ntfixtures(); r5_played(); held();
+    q_b(); rules(); winners(); run(); club_change(); gaps(); windows(); revalidate_played(); ntwindows(); ntfixtures(); r5_played(); held(); leg2();
     printf("%s: the fixture port (sr_port.c), %d case(s): Q-b (Supercoppa one leg neutral + two-leg Recopa, Coppa D "
-           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, rule 7 NT windows, R5 vs played (consecutive units), HELD (a refused F_NT at its date), "
+           "inside its span refused R5), every rule, winners, poll / result / MISSED, club change between legs, calendar gaps, rule 6 windows, rule 7 NT windows, R5 vs played (consecutive units), HELD (a refused F_NT at its date), F_LEG2 (the between-legs reload), "
            "FP save x3; %d failure(s)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }

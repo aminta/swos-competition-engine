@@ -1061,9 +1061,13 @@ enum { SR_PORT_LV_DRAW = 0,         /* (5.0 N4, MC 22/11) 90 minutes, a draw sta
        SR_PORT_LV_ET_PENS = 1, SR_PORT_LV_ET_BETTER = 2, SR_PORT_LV_PENS = 3, SR_PORT_LV_AWAY_PENS = 4,
        SR_PORT_LV_AWAY_BETTER = 5 };
 enum { SR_PORT_F_CAREER_HOME = 1, SR_PORT_F_REPLAY = 2, SR_PORT_F_FRIENDLY = 4,
-       SR_PORT_F_NT = 8 };          /* (5.0 N4) a match of the managed nation: sides = NT team words; queued only by
+       SR_PORT_F_NT = 8,            /* (5.0 N4) a match of the managed nation: sides = NT team words; queued only by
                                        sr_port_add_nt; rule 7 -> inside one of its nation's windows; rules 6 off (the
                                        adapter picks the slot at install); always the career's; never saved */
+       SR_PORT_F_LEG2 = 16 };       /* (5.0 N4, MC 24/11) an F_NT two-leg fixture whose FIRST leg is already PLAYED in
+                                       NTSTAGE, re-queued after a load (F_NT rows are never saved): unit1 = unit2 = the
+                                       second leg's unit, the only leg still to play - rule 3 accepts unit1 == unit2 for
+                                       it (F_NT, two legs only) */
 typedef struct {                    /* 32 B, the doc's SwcFixture */
     uint32_t match_id;
     uint16_t unit1, unit2, comp_id, label_id, home, away;
