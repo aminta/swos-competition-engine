@@ -1107,7 +1107,7 @@ static void game_test(SmWorld *w, SwcArena *a)
     mkt_host(&h, 0);
     if (w->c6) memcpy(h.c6_season, w->c6, w->nco);
     check(sm_mkt_save(w, &win, &se, &lg, &mv, &h, mput, &m), "game test: save");
-    GT(m.b[4] == 4 && m.b[116] == 3 && !m.b[117], "the header's format / ngame");
+    GT(m.b[4] == 5 && m.b[116] == 3 && !m.b[117], "the header's format / ngame");
     check(mkt_read(&x, m.b, m.n, 7, a->size, mv.max), "game test: load");
     {
         uint32_t hp, hc, hp2, hc2;
@@ -1155,7 +1155,7 @@ static void game_test(SmWorld *w, SwcArena *a)
         for (k = 0; k < w->np; k++) w->pl[k].flags &= (uint8_t)~SM_F_GAME;
         w->ngame = 0;
         check(sm_mkt_save(w, &win, &se, &lg, &mv, &h, mput, &m2), "game test: save (no store)");
-        GT(m2.b[4] == 4 && !m2.b[116], "ngame 0");
+        GT(m2.b[4] == 5 && !m2.b[116], "ngame 0");
         {   /* (ABI 8's format 3 first, then its format 2) */
             MBuf m3 = { 0, 0, 0, -1 };
             GT(mkt_to3(&m2, &m3), "a format-3 twin");
@@ -1198,7 +1198,7 @@ static void game_test(SmWorld *w, SwcArena *a)
     GT(!memcmp(sm_game_rec(w, pid[0]), rec[0], 38), "the store after the window");
 #undef GT
     fprintf(stderr, "sm_run: game test (sm_note_game / sm_note_gone / sm_game_rec, the store full and reused, a window, "
-            "NAME.MKT format 4 round trip + format 3 / 2 read + 5 refusals): %u checks ok\n", nb);
+            "NAME.MKT format 5 round trip + format 3 / 2 read + 5 refusals): %u checks ok\n", nb);
     exit(0);
 }
 

@@ -15,7 +15,9 @@ if [ -z "$MOD" ] || [ ! -f "$MOD/tools/dplay.c" ]; then
 fi
 T=tests/rules
 OUT=$(mktemp -d)
-trap 'rm -rf "$OUT"' EXIT
+# (macOS /bin/sh = bash 3.2: after an unbound variable under set -u the EXIT trap sees $? = 0 and the script exits 0 -
+#  a silent PASS of every section never reached; CHECK_DONE is set only at the end; Convergence 2f70b5c)
+trap 'rc=$?; rm -rf "$OUT"; [ $rc -ne 0 ] || [ "${CHECK_DONE:-}" = 1 ] || { echo "FAIL: tests/rules/check.sh stopped before its end (a shell error)"; rc=1; }; exit $rc' EXIT
 C="$CC -O1 -w"
 # The Mod's own C, built as it is -- with its automatic variables given a value where the compiler
 # can: the Mod 4.0.5's per-play-off seed (gplay.c gp_season, rc19) reads club[i] of an entrant that
@@ -181,3 +183,4 @@ else
     diff "$OUT/d_mod.txt" "$OUT/d_ours.txt" | head -4 | cut -c1-200
     exit 1
 fi
+CHECK_DONE=1
