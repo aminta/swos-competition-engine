@@ -1548,6 +1548,40 @@ static void loanrec_test(SmWorld *w, SwcArena *a)
                 n0 + SM_LOAN_LEND_WIN);
         exit(1);
     }
+    {   /* (3b) MC 24/11 (deviation 3): the tombstones go at the instance's CLOSE, not at the roll - the instance spans a
+           season end, NAME.MKT saved and read back after the roll: still there, the lender still closed; the close drops
+           them all. Red twin SM_RUN_LNROLL_RED=1: the roll's compaction (the VOIDs dropped after the season end) FAILs */
+        uint32_t s0 = w->season, mark = a->used;
+        check(sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, a), "loanrec test: the roll's begin");
+        while ((r = sm_season_end_step(w, &se, 0, &mv, a)) == SM_MORE) {}
+        check(r, "loanrec test: the roll");
+        if (w->season != s0 + 1u || w->open != 1 || w->nwin != 1) {
+            fprintf(stderr, "sm_run: loanrec test: after the roll: season %u (%u wanted), open %u, nwin %u (1, 1 wanted)\n",
+                    w->season, s0 + 1u, w->open, w->nwin);
+            exit(1);
+        }
+        if (getenv("SM_RUN_LNROLL_RED") && *getenv("SM_RUN_LNROLL_RED") == '1') {
+            uint32_t k = 0;                      /* (red twin: compacted at the roll) */
+            for (i = 0; i < w->nln; i++) if (!(w->ln[i].kind & SM_LK_VOID)) w->ln[k++] = w->ln[i];
+            w->nln = k;
+        }
+        mkt_rt(w, a, &mv, 1);                    /* (save + reload across the roll: the same bytes) */
+        if ((r = sm_loan_lend_open(w, &wt[0], sc, a)) != 0 || w->nln != n0 + SM_LOAN_LEND_WIN) {
+            fprintf(stderr, "sm_run: loanrec test: after the roll + reload: lend_open %d (0 wanted), nln %u (%u wanted: "
+                    "the tombstones kept till the close)\n", r, w->nln, n0 + SM_LOAN_LEND_WIN);
+            exit(1);
+        }
+        check(sm_window_step(w, &wt[0], 0, &mv, a), "loanrec test: the instance's close");
+        for (i = 0; i < w->nln; i++)
+            if (w->ln[i].kind & SM_LK_VOID) die("loanrec test: a tombstone left after the instance's close");
+        if (w->open || w->nwin) {                /* (the close ran the instance's other buyers: their new loans are
+                                                    real records, armed; only the VOIDs must be gone) */
+            fprintf(stderr, "sm_run: loanrec test: after the close: open %u, nwin %u\n", w->open, w->nwin);
+            exit(1);
+        }
+        wt_n = 0;
+        swc_reset(a, mark);
+    }
     {   /* deviations 1 + 2 at the season end: cs past SM_SEASON_MAX - 1, a table of more than nc rows: refused, the world
            untouched; the same table of 1 row (control) begins */
         SmSeasonEnd s2;
@@ -1583,7 +1617,7 @@ static void loanrec_test(SmWorld *w, SwcArena *a)
     fprintf(stderr, "sm_run: loanrec test (the 12-B record: the limit values pack and read back, one past each refused "
             "untouched; a full table of 2: no third loan, ln_full %u, the canary intact; a table full of tombstones: no "
             "loan, empty after the instance's close; %u VOID tombstones of the open instance close the lender - %u keep "
-            "it open - and stay through NAME.MKT; season ends past SM_SEASON_MAX / tables of nc + 1 rows refused): ok\n",
+            "it open - and stay through NAME.MKT, through a season end + NAME.MKT, gone at the close; season ends past SM_SEASON_MAX / tables of nc + 1 rows refused): ok\n",
             nfull, SM_LOAN_LEND_WIN, SM_LOAN_LEND_WIN - 1u);
     exit(0);
 }
