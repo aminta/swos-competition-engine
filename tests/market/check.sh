@@ -20,7 +20,8 @@
 # tables-wr-<tag>: Q5 = B (Davide 22/11): the same in a career frame from week S (career-wr-<tag>.txt 'CO:S'), windows
 # by their real dates open across the roll (native end, season += 1), golden-wr-.
 # ln-<any of these>: the same run with the 4.3 loans on (SM_RUN_LOANS=1; the oracle's CPUM_LOANS=1), golden-ln-<g>;
-# its test humans' files are ln-human*-.
+# its test humans' files are ln-human*-. LN-HUMAN (loans 2b, MC 24/11 deviation 7): the ln- runs whose test humans move
+# a player on loan (his loan ends: PROVISIONAL until step 3, which regenerates only them) - checked both ways.
 # SM_RUN_BUDGET (sm_run) applies to every run.
 # sh tests/market/check.sh SM_RUN SAMPLE_DIR OUT_DIR
 set -eu
@@ -93,6 +94,16 @@ for t in "$dir"/tables-${SM_CHECK_ONLY:-}*.smt; do   # (SM_CHECK_ONLY=PREFIX: th
             fail=1
         fi
     done
+    if [ -n "$ln" ] && [ -f "$dir/LN-HUMAN" ]; then   # (loans 2b deviation 7: the runs whose test humans move a player
+        hit=0; listed=0                              #   on loan - PROVISIONAL until step 3 - are exactly LN-HUMAN's)
+        grep -q ', ln-human [1-9]' "$out/log-$tag.txt" && hit=1
+        grep -qx "$tag" "$dir/LN-HUMAN" && listed=1
+        if [ "$hit" != "$listed" ]; then
+            echo "market $tag: ln-human $hit (a human move of a player on loan) but LN-HUMAN lists it $listed"
+            ok=0
+            fail=1
+        fi
+    fi
     if [ "$ok" = 1 ]; then
         n=$((n + 1))
         echo "market $tag: $(wc -l < "$out/moves-$tag.tsv" | tr -d ' ') moves, $(wc -l < "$out/trace-$tag.tsv" | tr -d ' ') hashes${lg:+, tables}: exact ($(sed 's/^sm_run: //' "$out/log-$tag.txt" | paste -sd ';' - | sed 's/;/; /'))"

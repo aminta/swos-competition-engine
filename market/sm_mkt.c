@@ -358,6 +358,11 @@ int sm_mkt_end(SmMkt *s)
             ng++;
         }
     }
+    if (!w->season || w->season > SM_SEASON_MAX) goto bad;     /* (loans 2b, deviation 1: a fa_since stays below the
+                                                                   loan marks) */
+    for (i = 0; i < w->np; i++)                                 /* (the raw marks: SM_FA_LOAN only at a club, nothing
+                                                                   past SM_SEASON_MAX else - the pass below marks) */
+        if (w->pl[i].fa_since > SM_SEASON_MAX && (w->pl[i].fa_since != SM_FA_LOAN || w->pl[i].club < 0)) goto bad;
     for (i = 0; i < w->nln; i++) {                              /* 4.3: the loans - clubs in range, two of them, the
                                                                    kind; a live one's player at the borrower, on loan,
                                                                    once (marked 0xFFFE till the players' pass) */
@@ -392,6 +397,8 @@ int sm_mkt_end(SmMkt *s)
             c->rc[p->role]++;
         }
         sq += c->n;
+        if (c->nplace > w->nc || ((c->place & SM_PLACE_MASK) && (c->place & SM_PLACE_MASK) >= c->nplace))
+            goto bad;                                           /* (deviation 2: a place of its table) */
         if (c->lcountry != SM_NONE16 && c->div >= 0) {
             if (c->lcountry >= w->nco || (uint32_t)c->div >= w->co[c->lcountry].nd) goto bad;
             w->dv[w->co[c->lcountry].d0 + c->div].count++;

@@ -57,10 +57,14 @@ typedef struct {
     uint8_t  role, flags;
 } SmPlayer;
 
+#define SM_SEASON_MAX 0xFFF0u        /* the last career season sm_init / sm_season_end take, and NAME.MKT's (loans 2b,
+                                         MC 24/11 deviation 1): a real fa_since (a season, or cs + 1 <= it) never
+                                         reaches SM_FA_LOAN or the reader's mark SM_FA_LOAN - 1; NAME.MKT refuses one */
 #define SM_FA_LOAN  0xFFFFu          /* SmPlayer.fa_since of a player on loan (4.3, engine step 2): in the borrower's
                                          squad (club), the parent in his SmLoan. The flags have no free bit left (64
                                          SM_F_GAME, 128 SM_F_HOST), and fa_since means nothing while he is at a club
                                          (it is set again when he becomes a free agent); ids, moves, hashes unchanged */
+typedef char sm_assert_season[SM_SEASON_MAX < SM_FA_LOAN - 1u ? 1 : -1];   /* (deviation 1: below the reader's mark) */
 typedef struct {
     int32_t  cash, income;            /* money units (rules v3i: v3's value x 4) */
     int16_t  brand;                   /* q8.8 log ratio */
@@ -453,9 +457,9 @@ typedef char sm_assert_move[sizeof(SmMove) == 16 ? 1 : -1];
    mercato-pid.md). pid -> loc = file u8 (0..117: team file 101..218, 128 + (f - 101): the pool RS<world><f>.DAT) |
    ordinal u11 | slot u5 (0..15 the TEAM record, 16..29 the XTRA block); SM_PID_NONE: no record in this data (a
    retired pid: sm_pidmap_retired has his last record). Pids >= the career's gen0 are generated (no loc). */
-#define SM_PIDMAP_HEADER 32u
-#define SM_PIDMAP_FMT    1u
-#define SM_PID_NONE      0xFFFFFFu
+#include "sm_pidmap_fmt.h"                 /* (the format's constants: one home, MC 24/11) */
+#define SM_PID_NONE      SM_PIDMAP_LOC_NONE
+typedef char sm_assert_pidmap[SM_PIDMAP_RET == SM_PIDMAP_LOC + SM_PIDMAP_REC && SM_PIDMAP_LOC == 3u ? 1 : -1];
 typedef struct {
     const uint8_t *loc, *ret;          /* (into the caller's buffer, which must outlive it) */
     uint32_t npid, nret, lineage;
@@ -640,6 +644,9 @@ extern const SmAbi sm_abi;             /* (sm_abi.c, i486 blob builds only) */
                                                9 for SmWin.need, ABI 7, MC 15/11: np max 69,533 over 20 seasons) */
 #define SM_NP_INIT_MAX  (SM_CAP_MAX - 8192u) /* sm_init: shipped records at most (the rest: youth / fillers) */
 #define SM_NC_MAX       2304u               /* clubs (160 B) */
+typedef char sm_assert_place[SM_NC_MAX <= SM_PLACE_MASK + 1u ? 1 : -1];   /* (loans 2b, MC 24/11 deviation 2: a place
+                                               is a row of a final table of <= nc rows - sm_season_end refuses more -,
+                                               so the largest real place, SM_NC_MAX - 1, sits below SM_PLACE_DOWN) */
 #define SM_NKEYS_MAX    256u                /* level keys (World 2026-27: 121) */
 #define SM_ARENA_MAX    (296u * 1024u)      /* the arena: the worst case measured 288,320 B (World 2026-27, 20 seasons,
                                                either profile, one-call windows: season 1; in slices 283,384; the

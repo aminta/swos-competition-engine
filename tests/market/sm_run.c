@@ -713,6 +713,8 @@ static const unsigned char *smw_buf;
 static size_t smw_len, smw_msize;
 static uint32_t smw_cap, mkt_n, mkt_chunk1, mkt_bad;
 static size_t mkt_max;
+static double mkt_tsave, mkt_tload;              /* (the slowest save / load, ms of CPU: loans 2b, MC 24/11 (b)) */
+static uint32_t mkt_nln;                          /* (the loan records in the largest file) */
 typedef struct { unsigned char *b; size_t n, max; long fail_at; } MBuf;
 
 static int mput(void *ctx, const void *p, uint32_t n)
@@ -780,6 +782,7 @@ static void mkt_host(SmMktHost *h, uint32_t k)
 }
 
 static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uint32_t arena, uint32_t mvmax);
+static uint32_t mkt_fa_ref;
 static void mkt_fix_fnv(unsigned char *b, size_t n);
 
 static uint32_t rd32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -810,7 +813,7 @@ static int mkt_to3(const MBuf *m, MBuf *o)
     return 1;
 }
 
-static uint32_t mkt_every = 1, mkt_calls, mkt_f3;
+static uint32_t mkt_every = 1, mkt_calls, mkt_f3, mkt_f4;
 
 static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
 {
@@ -826,14 +829,31 @@ static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
     chunk = chunks[k % 4];
     mkt_host(&h, k);
     if (w->c6) memcpy(h.c6_season, w->c6, w->nco);   /* (C6: the exe's c6 is this block's) */
-    check(sm_mkt_save(w, wt_n ? wt : &win, &se, &lg, mv, &h, mput, &m1), "sm_mkt_save");
-    if (m1.n > mkt_max) mkt_max = m1.n;
+    {
+        clock_t t0 = clock();
+        double ms;
+        check(sm_mkt_save(w, wt_n ? wt : &win, &se, &lg, mv, &h, mput, &m1), "sm_mkt_save");
+        ms = (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC;
+        if (ms > mkt_tsave) mkt_tsave = ms;
+    }
+    if (m1.n > mkt_max) mkt_max = m1.n, mkt_nln = w->nln;
     if (chunk == 1 && (mkt_chunk1++ % 16)) chunk = 0;          /* (1-byte chunks: one boundary in 16 of theirs) */
     if (!mkt_bad || (mkt_bad == 1 && w->nln)) { mkt_bad += w->nln ? 2 : 1; mkt_refusals(w, mv, &m1, a->size, mv->max); }
+    else if (!mkt_fa_ref) {                      /* (again at the first save with a free agent: deviation 1's checks) */
+        uint32_t i;
+        for (i = 0; i < w->np && w->pl[i].club != SM_FA; i++) {}
+        if (i < w->np) mkt_refusals(w, mv, &m1, a->size, mv->max);
+    }
                                                  /* (again at the first save with loans: their checks, 4.3) */
-    if ((e = mkt_read(&x, m1.b, m1.n, chunk ? chunk : m1.n, a->size, mv->max))) {
-        fprintf(stderr, "sm_run: mkt test %u: the save refused (%d)\n", k, e);
-        exit(1);
+    {
+        clock_t t0 = clock();
+        double ms;
+        if ((e = mkt_read(&x, m1.b, m1.n, chunk ? chunk : m1.n, a->size, mv->max))) {
+            fprintf(stderr, "sm_run: mkt test %u: the save refused (%d)\n", k, e);
+            exit(1);
+        }
+        ms = (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC;   /* (the exe's load: the snapshot + the .MKT) */
+        if (chunk != 1 && ms > mkt_tload) mkt_tload = ms;        /* (1-byte chunks: not the exe's reads) */
     }
     sm_hash(w, &hp, &hc); sm_hash(&x.w, &hp2, &hc2);
     if (hp != hp2 || hc != hc2 || memcmp(&x.h, &h, sizeof h) || x.mv.n != mv->n
@@ -856,6 +876,28 @@ static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
             mkt_f3++;
             mw_free(&y); free(m3.b); free(m4.b);
         }
+    }
+    if (!w->nln) {   /* loans 2b, MC 24/11 deviation 4: the same file as format 4 (ABI 9 / 10, the loans' bytes +120 / +124
+                        0 and no section) loads with zero loans and the switch off; the loans-off world saves the same
+                        format-5 bytes again */
+        MBuf m4 = { 0, 0, 0, -1 }, m5 = { 0, 0, 0, -1 };
+        MWorld y;
+        if (!(m4.b = malloc(m1.n))) die("memory");
+        memcpy(m4.b, m1.b, m1.n), m4.n = m1.n;
+        m4.b[4] = 4, m4.b[124] = 0;
+        mkt_fix_fnv(m4.b, m4.n);
+        if ((e = mkt_read(&y, m4.b, m4.n, chunk ? chunk : m4.n, a->size, mv->max)) || y.w.nln || y.w.loans) {
+            fprintf(stderr, "sm_run: mkt test %u: the format-4 twin: %d, nln %u, loans %u\n", k, e, y.w.nln, y.w.loans);
+            exit(1);
+        }
+        if (!m1.b[124]) {
+            y.lg.played = lg.played;
+            check(sm_mkt_save(&y.w, y.win, &y.se, &y.lg, &y.mv, &y.h, mput, &m5), "sm_mkt_save (format 4 loaded)");
+            if (m5.n != m1.n || memcmp(m1.b, m5.b, m1.n)) die("mkt test: the format-4 twin saves other bytes");
+            free(m5.b);
+        }
+        mkt_f4++;
+        mw_free(&y); free(m4.b);
     }
     x.w.lst = w->lst;                            /* (host-owned kept lists: lst_np = 0, the next step rebuilds them) */
     if (w->c6) { memcpy(c6buf, x.h.c6_season, x.w.nco); x.w.c6 = c6buf; }
@@ -934,6 +976,28 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
     }
     BAD("a player's role", n, b[128 + 4 * SM_MKT_HPID + 3 * SM_MKT_NCO + 8 * (b[26] | b[27] << 8) + 14] = 9, 1);
     BAD("players not ascending", n, memcpy(b + cl0 - 16, b + cl0 - 32, 4), 1);
+    {   /* loans 2b, MC 24/11 deviation 1: the season and the fa_since marks; 2: a club's place (SmPlayer: club +10,
+           fa_since +12; SmClub head: place +18, nplace +20) */
+        uint32_t p0 = cl0 - 16u * np, i, fa = np, cp = np;
+        BAD("a season past SM_SEASON_MAX", n, wr32(b + 36, SM_SEASON_MAX + 1u), 1);
+        for (i = 0; i < np && (fa == np || cp == np); i++) {
+            int16_t club = (int16_t)(m->b[p0 + 16 * i + 10] | m->b[p0 + 16 * i + 11] << 8);
+            uint16_t fs = (uint16_t)(m->b[p0 + 16 * i + 12] | m->b[p0 + 16 * i + 13] << 8);
+            if (club == SM_FA && fa == np) fa = i;
+            if (club >= 0 && fs != SM_FA_LOAN && cp == np) cp = i;
+        }
+        if (cp == np) die("mkt test: no club player for the fa_since refusals");
+        if (fa < np) {                           /* (the first save with a free agent: once, mkt_rt) */
+            BAD("a free agent's fa_since SM_FA_LOAN", n, (b[p0 + 16 * fa + 12] = 0xFF, b[p0 + 16 * fa + 13] = 0xFF), 1);
+            BAD("a fa_since past SM_SEASON_MAX", n, (b[p0 + 16 * fa + 12] = (uint8_t)(SM_SEASON_MAX + 1u),
+                                                     b[p0 + 16 * fa + 13] = (uint8_t)((SM_SEASON_MAX + 1u) >> 8)), 1);
+            mkt_fa_ref = 1;
+        }
+        BAD("a club player's fa_since = the reader's mark", n, (b[p0 + 16 * cp + 12] = 0xFE, b[p0 + 16 * cp + 13] = 0xFF), 1);
+        BAD("a club player on loan with no record", n, (b[p0 + 16 * cp + 12] = 0xFF, b[p0 + 16 * cp + 13] = 0xFF), 1);
+        BAD("a club's place past its nplace", n, (b[cl0 + 18] = 3, b[cl0 + 19] = 0, b[cl0 + 20] = 3, b[cl0 + 21] = 0), 1);
+        BAD("a club's nplace past nc", n, (b[cl0 + 20] = 0xFF, b[cl0 + 21] = 0xFF), 1);
+    }
     BAD("a club's n past 32", n, b[cl0 + 27] = 33, 1);
     if (!m->b[cl0 + 27] || !m->b[cl0 + 32 + 4u * m->b[cl0 + 27] + 27]) die("mkt test: clubs 0 / 1 empty");
     BAD("a club list past np", n, memset(b + cl0 + 32, 0xFF, 4), 1);
@@ -1393,7 +1457,8 @@ static void loanrec_test(SmWorld *w, SwcArena *a)
     }
     /* (2) a full table */
     mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
-    if (!mv.m || !(tab = malloc(sizeof(SmLoan) * 3u))) die("memory");
+    tab = malloc(sizeof(SmLoan) * 3u);
+    if (!mv.m || !tab) die("memory");
     w2 = *w;
     if (!(w2.pl = malloc(sizeof(SmPlayer) * w->cap)) || !(w2.cl = malloc(sizeof(SmClub) * w->nc))) die("memory");
     memcpy(w2.pl, w->pl, sizeof(SmPlayer) * w->cap);
@@ -1412,6 +1477,33 @@ static void loanrec_test(SmWorld *w, SwcArena *a)
         exit(1);
     }
     nfull = w2.ln_full;
+    /* (2b) deviation 3 (MC 24/11): the window's VOID tombstones count toward the cap until compacted - the instance's
+       close drops them: a table full of them (cap 2) makes no loan in that window, and is empty after its close */
+    free(w2.pl); free(w2.cl);
+    w2 = *w;
+    if (!(w2.pl = malloc(sizeof(SmPlayer) * w->cap)) || !(w2.cl = malloc(sizeof(SmClub) * w->nc))) die("memory");
+    memcpy(w2.pl, w->pl, sizeof(SmPlayer) * w->cap);
+    memcpy(w2.cl, w->cl, sizeof(SmClub) * w->nc);
+    w2.lst = 0, w2.lst_np = 0;
+    w2.loans = 1, w2.ln = tab, w2.nln = 2, w2.ln_cap = 2, w2.ln_full = 0;
+    ws = ((2u * w2.season) >> 1) & 3u;
+    if (sm_loan_pack(&tab[0], 1, 0, 1, SM_LOAN_STRAIGHT | ws << 2 | SM_LK_VOID, 0, 0, 0, 0)
+        || sm_loan_pack(&tab[1], 2, 1, 0, SM_LOAN_STRAIGHT | ws << 2 | SM_LK_VOID, 0, 0, 0, 0))
+        die("loanrec test: the tombstones");
+    memset(&tab[2], 0xA5, sizeof tab[2]);
+    mv.n = 0;
+    {
+        uint32_t mark = a->used;
+        check(sm_window(&w2, SM_K_SUMMER, 2u * w2.season, &mv, a), "loanrec test: the tombstones' window");
+        swc_reset(a, mark);
+    }
+    for (i = 0; i < sizeof tab[2]; i++) if (((uint8_t *)&tab[2])[i] != 0xA5) die("loanrec test: tombstones: past ln_cap");
+    for (i = 0; i < mv.n; i++) if (mv.m[i].kind == SM_K_LOAN) die("loanrec test: a loan made into a table full of tombstones");
+    if (w2.nln != 0 || !w2.ln_full) {
+        fprintf(stderr, "sm_run: loanrec test: a full table of tombstones: nln %u after the close (0 wanted), ln_full %u\n",
+                w2.nln, w2.ln_full);
+        exit(1);
+    }
     free(w2.pl); free(w2.cl); free(tab);
     mv.n = 0;
     /* (3) the open instance's tombstones through NAME.MKT */
@@ -1456,16 +1548,50 @@ static void loanrec_test(SmWorld *w, SwcArena *a)
                 n0 + SM_LOAN_LEND_WIN);
         exit(1);
     }
+    {   /* deviations 1 + 2 at the season end: cs past SM_SEASON_MAX - 1, a table of more than nc rows: refused, the world
+           untouched; the same table of 1 row (control) begins */
+        SmSeasonEnd s2;
+        SmTable t1;
+        uint16_t *rows = calloc(3u * (w->nc + 1u), 2);
+        uint32_t hp, hc, hp2, hc2, mark = a->used;
+        int e1, e2, e3;
+        memset(&s2, 0, sizeof s2);
+        if (!rows || !(s2.smed = malloc(4u * (w->nkeys ? w->nkeys : 1u)))) die("memory");
+        for (i = 0; i <= w->nc; i++) rows[3 * i] = (uint16_t)(i % w->nc);
+        t1.country = 0, t1.local = 0, t1.n = (uint16_t)(w->nc + 1u), t1.rows = rows;
+        sm_hash(w, &hp, &hc);
+        e1 = sm_season_end_begin(w, &s2, &t1, 1, 0, w->season, 1, a);
+        {   /* (the world at SM_SEASON_MAX: cs = its season, refused for the season after it only) */
+            uint32_t s0 = w->season;
+            w->season = SM_SEASON_MAX;
+            e2 = sm_season_end_begin(w, &s2, 0, 0, 0, SM_SEASON_MAX, 1, a);
+            if (w->season != SM_SEASON_MAX) die("loanrec test: cs SM_SEASON_MAX changed the season");
+            w->season = s0;
+        }
+        sm_hash(w, &hp2, &hc2);
+        if (e1 != SM_E_ARG || e2 != SM_E_ARG || hp != hp2 || hc != hc2 || a->used != mark) {
+            fprintf(stderr, "sm_run: loanrec test: a table of nc + 1 rows %d, cs SM_SEASON_MAX %d (SM_E_ARG wanted), or the "
+                    "world changed\n", e1, e2);
+            exit(1);
+        }
+        t1.n = 1;
+        if ((e3 = sm_season_end_begin(w, &s2, &t1, 1, 0, w->season, 1, a)) != SM_OK) {
+            fprintf(stderr, "sm_run: loanrec test: the control (a table of 1 row): %d\n", e3);
+            exit(1);
+        }
+    }
     fprintf(stderr, "sm_run: loanrec test (the 12-B record: the limit values pack and read back, one past each refused "
-            "untouched; a full table of 2: no third loan, ln_full %u, the canary intact; %u VOID tombstones of the "
-            "open instance close the lender - %u keep it open - and stay through NAME.MKT): ok\n", nfull,
-            SM_LOAN_LEND_WIN, SM_LOAN_LEND_WIN - 1u);
+            "untouched; a full table of 2: no third loan, ln_full %u, the canary intact; a table full of tombstones: no "
+            "loan, empty after the instance's close; %u VOID tombstones of the open instance close the lender - %u keep "
+            "it open - and stay through NAME.MKT; season ends past SM_SEASON_MAX / tables of nc + 1 rows refused): ok\n",
+            nfull, SM_LOAN_LEND_WIN, SM_LOAN_LEND_WIN - 1u);
     exit(0);
 }
 
 /* item 3b (MC 15/11 (b)): a human move (or new player) while the buyer before its boundary is half done is refused
    with SM_E_OPEN and changes nothing; the runner then finishes the buyer (budget nn - kn) and notes it at the
    boundary, so the moves are the buyer-unit run's (the goldens) */
+static uint32_t nlnhum;                          /* (human moves of players on loan: deviation 7) */
 static uint32_t nhalf, nnmax, nhalftest, nevery10, fuzz, fuzz_rng, nfuzz, refused_at = 0xFFFFFFFFu, nfinish, nrefnoted;
 static void half_test(SmWorld *w, const Human *h)
 {
@@ -1539,6 +1665,12 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
                 }
                 ihum++; nhuman++; nnew++;
                 continue;
+            }
+            {   /* (loans 2b deviation 7: a human move of a player on loan ends his loan - PROVISIONAL until step 3;
+                   the runs that hit it are the ln-human goldens, tests/market/sample/LN-HUMAN) */
+                uint32_t k;
+                for (k = 0; k < w->np && w->pl[k].pid != hum[ihum].pid; k++) {}
+                if (k < w->np && w->pl[k].club >= 0 && w->pl[k].fa_since == SM_FA_LOAN) nlnhum++;
             }
             if ((e = sm_note_move(w, hum[ihum].pid, hum[ihum].to, hum[ihum].price, fs, mv))) {
                 uint32_t k;
@@ -1945,6 +2077,8 @@ int main(int argc, char **argv)
         if (sm_init(&t, seed, (uint8_t)profile, start, &a) != SM_E_NOMEM) die("sm_init: np past SM_NP_INIT_MAX accepted");
         t = w;
         if (sm_init(&t, seed, (uint8_t)profile, 0, &a) != SM_E_ARG) die("sm_init: season 0 accepted");
+        t = w;
+        if (sm_init(&t, seed, (uint8_t)profile, SM_SEASON_MAX + 1u, &a) != SM_E_ARG) die("sm_init: season past SM_SEASON_MAX accepted");
         if (a.used != used) die("sm_init: a refusal took arena");
     }
     w.c6 = c6buf;                               /* (C6: per league country its last season end) */
@@ -2058,7 +2192,10 @@ int main(int argc, char **argv)
         if (!f || fwrite(m.b, 1, m.n, f) != m.n || fclose(f)) die("SM_RUN_MKT_OUT");
         free(m.b);
     }
-    if (mkt_test) fprintf(stderr, "sm_run: mkt round trips %u (save = load = save again; the largest %zu B; format-3 twins %u)\n", mkt_n, mkt_max, mkt_f3);
+    if (mkt_test && mkt_n > 1 && seasons > 1 && !mkt_fa_ref) die("mkt test: no save with a free agent (deviation 1's refusals)");
+    if (mkt_test) fprintf(stderr, "sm_run: mkt round trips %u (save = load = save again; the largest %zu B, %u loan records; "
+                          "slowest save %.2f ms, load %.2f ms; format-3 twins %u, format-4 twins %u)\n", mkt_n, mkt_max,
+                          mkt_nln, mkt_tsave, mkt_tload, mkt_f3, mkt_f4);
     if (mkt_test && nevery10) fprintf(stderr, "sm_run: needs: %u buyers of >= 10 needs saved and loaded at every need cursor\n",
                                       nevery10);
     if (nhalf) fprintf(stderr, "sm_run: needs: %u slices ended with a buyer half done (needs up to %u), %u host moves then "
@@ -2072,6 +2209,7 @@ int main(int argc, char **argv)
     if (se_budget) fprintf(stderr, ", season ends in %u slices (budget %u)", se_slices, se_budget);
     if (nopen) fprintf(stderr, ", %u SM_E_OPEN checks", nopen);
     if (w.loans) fprintf(stderr, ", loans peak %u p99 %u (table full %u)", ln_peak, ln_p99(), w.ln_full);
+    if (w.loans && nlnhum) fprintf(stderr, ", ln-human %u (human moves of players on loan: PROVISIONAL)", nlnhum);
     if (hum && nhuman != nhum) { fprintf(stderr, "\nsm_run: %u of %u human moves applied\n", nhuman, nhum); return 1; }
     if (full_test) fprintf(stderr, ", %u SM_E_FULL calls kept the state (room max: window %u, season end %u)", nfull,
                            roommax[0], roommax[1]);

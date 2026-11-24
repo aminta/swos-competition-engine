@@ -257,7 +257,7 @@ int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, uint32_t season, SwcAren
     uint32_t i, j, mark, n = 0, sum = 0;           /* (q16 sums: <= 784 per player, no 64-bit division) */
     uint16_t *key;
     int32_t *v, *med;
-    if (!w || !a || profile > 1 || !w->nkeys || !season || season > 0xFFFFu || (w->c6 && w->nco > SM_MKT_NCO)
+    if (!w || !a || profile > 1 || !w->nkeys || !season || season > SM_SEASON_MAX || (w->c6 && w->nco > SM_MKT_NCO)
         || (w->ageing != SM_AGEING_NO && w->ageing != SM_AGEING_SI))
         return SM_E_ARG;
     if (w->np > SM_NP_INIT_MAX || w->nc > SM_NC_MAX || w->nkeys > SM_NKEYS_MAX) return SM_E_NOMEM;   /* past the market alloc's budget */
@@ -1922,7 +1922,7 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
     if (!w || !s || !a || !s->smed || (nt && !t) || (w->ageing != SM_AGEING_NO && w->ageing != SM_AGEING_SI))
         return SM_E_ARG;
     if (w->open >= 2 || w->lg_open) return SM_E_OPEN;   /* (row 13: window instances between two buyers may stay open) */
-    if (w->nco > SM_MKT_NCO || cs > 0xFFFFu || (native ? cs != w->season : cs != w->season && cs + 1u != w->season)
+    if (w->nco > SM_MKT_NCO || cs >= SM_SEASON_MAX || (native ? cs != w->season : cs != w->season && cs + 1u != w->season)
         || (!w->c6 && (cset || !native)))
         return SM_E_ARG;
     for (i = 0; i < SM_MKT_NCO / 8; i++) bits[i] = 0;
@@ -1932,8 +1932,8 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
         if (i >= w->nco || (w->c6 && w->c6[i] != (uint8_t)(cs - 1u))) return SM_E_ARG;
         bits[i >> 3] |= (uint8_t)(1u << (i & 7u));
     }
-    for (i = 0; i < nt; i++)
-        if (t[i].country >= w->nco || t[i].local >= w->co[t[i].country].nd || !(bits[t[i].country >> 3] >> (t[i].country & 7u) & 1u))
+    for (i = 0; i < nt; i++)                     /* (a table of <= nc rows: its places below SM_PLACE_DOWN, deviation 2) */
+        if (t[i].n > w->nc || t[i].country >= w->nco || t[i].local >= w->co[t[i].country].nd || !(bits[t[i].country >> 3] >> (t[i].country & 7u) & 1u))
             return SM_E_ARG;
     if (w->cap - w->np < sm_room(w, 2)) return SM_E_FULL;       /* (before any change: the state is kept) */
     mark = a->used;

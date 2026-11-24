@@ -2,7 +2,7 @@
 # freestanding C. `make market-check`: the host runner against the synthetic world's goldens (tests/market/sample)
 # and the i486 objects with nothing from outside but the format reference. Not in `test` yet (milestone 2 review).
 MARKET      = market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c market/sm_mkt.c
-MARKET_H    = market/swosmarket.h market/sm_rules.h format/swc_format.h
+MARKET_H    = market/swosmarket.h market/sm_pidmap_fmt.h market/sm_rules.h format/swc_format.h
 MARKET_I486 = $(OUT)/market_i486/sm_market.o $(OUT)/market_i486/sm_rules.o $(OUT)/market_i486/sm_pidmap.o \
               $(OUT)/market_i486/sm_smw.o $(OUT)/market_i486/sm_skills.o $(OUT)/market_i486/sm_mkt.o
 
