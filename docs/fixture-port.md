@@ -37,7 +37,7 @@ fixture starting in this unit?*
 | 12 | u16 | `home` | team word of the first leg's host. In slot 4 the game always hosts `team[0]` (probe Q10), so on neutral ground this is the first named side |
 | 14 | u16 | `away` | team word |
 | 16 | u8 | `legs` | 1 or 2 |
-| 17 | u8 | `level` | what settles a tie still level after the play. Only what the slot-4 contest byte can express (gplay.c:37; `ko_one`'s byte at gplay.c:1394 / 1544: legs 0x80 / 0x01, ET 0x10, PENS 0x04): `ET_PENS`, `PENS`, `ET_BETTER`, `AWAY_PENS`, `AWAY_BETTER`. swcc refuses the table rules (`BETTER`, `BETTER_PTS`, `SECOND`) for a port stage. A replay is never a level: it is a new fixture the engine emits (flag bit 1) |
+| 17 | u8 | `level` | what settles a tie still level after the play. Only what the slot-4 contest byte can express (gplay.c:37; `ko_one`'s byte at gplay.c:1394 / 1544: legs 0x80 / 0x01, ET 0x10, PENS 0x04): `ET_PENS`, `PENS`, `ET_BETTER`, `AWAY_PENS`, `AWAY_BETTER`; and `NONE` (0, one leg only): nothing after 90', a level score is a draw (a friendly). swcc refuses the table rules (`BETTER`, `BETTER_PTS`, `SECOND`) for a port stage. A replay is never a level: it is a new fixture the engine emits (flag bit 1) |
 | 18 | u8 | `neutral` | 1 = neutral ground (one leg only). For display and the engine's sim only: the slot-4 contest has no neutral venue, the game hosts `team[0]` (probe Q10) |
 | 19 | u8 | `kind` | the exe's contest kind for screens and trophies (`K_SC`, `K_CUPD`, `K_GF`, new `K_PORT`) |
 | 20 | u8 | `lfile` | the team file whose names the contest header lists (`ko_one`'s `lfile`) |
@@ -112,7 +112,7 @@ fixture starting in this unit?*
 | 10 | u8[2] | `pens` | the shoot-out, 0xFF = none |
 | 12 | u8[2] | `cards` | fair-play points per side (yellow 1, red 3), for rules that need them |
 | 14 | u8 | `status` | 0 played, 1 forfeit home, 2 forfeit away, 3 abandoned (replay) |
-| 15 | u8 | `winner` | 0 home, 1 away, as the game decided it. The engine checks it against its own reading of the goals and `level`. A mismatch is refused at run time with a message, never silently overridden |
+| 15 | u8 | `winner` | 0 home, 1 away, 2 a draw (`NONE` only), as the game decided it. The engine checks it against its own reading of the goals and `level`. A mismatch is refused at run time with a message, never silently overridden |
 
 ## 4. Mapping onto the driver loop (§5)
 
@@ -164,7 +164,7 @@ an obj4 data block or a page of its own. The FP section is at most 20 + 48 x 49 
 
 There is one SWC1 block, the existing grow-able `'EN'` item (swe.c). Its 20-B header already has the version, world,
 spec hash, season, flags and seed. The port adds:
-- **Section `FP`** (the port's state): u16 version; u32 pack hash; u32 `pending` (the installed, not yet submitted
+- **Section `FP`** (the port's state): u16 version (1; a version 0 section is still read, and refused if it holds a `NONE` fixture, a level v0 did not have); u32 pack hash; u32 `pending` (the installed, not yet submitted
   `match_id`, or 0); then each port competition's state as the engine serialises it (named fields; no pointers, no
   addresses). The slot-4 contest buffer itself is saved by the game, as today: after a load, `pending` and that
   buffer must agree, and a mismatch is a refusal (a message), never a guess. A career club change sets `pending`

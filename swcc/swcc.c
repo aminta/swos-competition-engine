@@ -82,7 +82,7 @@ typedef struct {
     Buf gdrw, prot, kent;       /* v1.5 */
     Buf splt, spsc, spby, week, avrg, avhi; /* v1.9 */
     uint32_t arena;
-    int engine_min;             /* 2 when a v1.5 draw construct is compiled (GDRW, KENT, a round's avoid), 3 for v1.6 max_per_group 2, 4 for v1.7 unavoidable, else 1 */
+    int engine_min;             /* 2 when a v1.5 draw construct is compiled (GDRW, KENT, a round's avoid), 3 for v1.6 max_per_group 2, 4 for v1.7 unavoidable, 5 for v1.9 S4, 6 for v1.10 schedule winner_rests, else 1 */
 } C;
 
 static void diag(C *c, JNode *at, int error, const char *path, const char *fmt, ...)
@@ -98,10 +98,11 @@ static void diag(C *c, JNode *at, int error, const char *path, const char *fmt, 
     bput(&c->diag, line, (size_t)(k < (int)sizeof line ? k : (int)sizeof line - 1));
     if (error) c->errors++; else c->warnings++;
 }
-#define SWC_MINOR 9         /* the schema's minor version: swc/1.8 (1.5 = 1.4 + draws, compiled entrants, round avoid;
+#define SWC_MINOR 10        /* the schema's minor version: swc/1.8 (1.5 = 1.4 + draws, compiled entrants, round avoid;
                                1.6 = 1.5 + a draw's max_per_group; 1.7 = 1.6 + a draw's unavoidable: fewest;
                                1.8 = 1.7 + a league's slot4, milestone C: swcc slot4;
-                               1.9 = 1.8 + S4: split stages, fixed round robins, aggregate / average tables, weeks) */
+                               1.9 = 1.8 + S4: split stages, fixed round robins, aggregate / average tables, weeks;
+                               1.10 = 1.9 + a round robin's schedule) */
 #define ERR(at, path, ...)  diag(c, at, 1, path, __VA_ARGS__)
 #define WARN(at, path, ...) diag(c, at, 0, path, __VA_ARGS__)
 
@@ -1881,7 +1882,8 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 int fixed = sched && !strcmp(sched->str, "fixed");
                 if (sched) {
                     need_minor(c, sched, sp, 9, "'schedule'");
-                    if (!fixed && strcmp(sched->str, "generated")) ERR(sched, sp, "schedule \"%s\": \"generated\" or \"fixed\"", sched->str);
+                    if (!fixed && strcmp(sched->str, "generated") && strcmp(sched->str, "winner_rests"))
+                        ERR(sched, sp, "schedule \"%s\": \"generated\", \"fixed\" or \"winner_rests\"", sched->str);
                 }
                 if (fixed) {
                     if (legs) ERR(legs, sp, "a fixed round robin has its 'fixtures', no 'legs'");
@@ -2229,6 +2231,20 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             if (t == SWC_ST_SPLIT) s4_split(c, st, sp, all_st, first_stage, *nall, teams, &s4q, *nall);
             else if (t == SWC_ST_AGGREGATE) s4_aggregate(c, st, sp, all_st, first_stage, *nall, &s4q);
             else if (t == SWC_ST_AVERAGE) s4_average(c, cp, st, sp, ci, teams, all_st, first_stage, *nall, &s4q);
+            {
+                JNode *sch;
+                if ((sch = opt(c, st, "schedule", J_STR, sp))) {      /* v1.10: "winner_rests", a generated round robin
+                                                                         played a matchday at a time (Supercoppa Serie C);
+                                                                         "generated" / "fixed": v1.9's, above */
+                    if (t != SWC_ST_ROUND_ROBIN) ERR(sch, sp, "'schedule' goes on a round_robin stage");
+                    else if (!strcmp(sch->str, "winner_rests")) {
+                        need_minor(c, sch, sp, 10, "schedule \"winner_rests\"");
+                        if (s.teams != 3) ERR(sch, sp, "schedule \"winner_rests\" is a triangular: 3 clubs, the stage has %u", s.teams);
+                        else if (s.legs != 1) ERR(sch, sp, "schedule \"winner_rests\" plays one leg, the stage says legs %u", s.legs);
+                        else { s.flags |= SWC_STF_WINNER_RESTS; if (c->engine_min < 6) c->engine_min = 6; }
+                    }
+                }
+            }
             json_get(st, "long_table");
             json_get(st, "per_group");
             if (t != SWC_ST_GROUPS && json_get(st, "draw")) ERR(json_get(st, "draw"), sp, "'draw' goes on a groups stage");
@@ -3373,8 +3389,9 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
                 else if (!strcmp(v->str, "swc/1.7")) c->minor = 7;
                 else if (!strcmp(v->str, "swc/1.8")) c->minor = 8;
                 else if (!strcmp(v->str, "swc/1.9")) c->minor = 9;
+                else if (!strcmp(v->str, "swc/1.10")) c->minor = 10;
                 else
-                    ERR(v, "", "schema \"%s\": this compiler reads \"swc/1\" (= 1.1, the M1 schema), \"swc/1.1\", \"swc/1.2\", \"swc/1.3\", \"swc/1.4\", \"swc/1.5\", \"swc/1.6\", \"swc/1.7\", \"swc/1.8\" and \"swc/1.9\"", v->str);
+                    ERR(v, "", "schema \"%s\": this compiler reads \"swc/1\" (= 1.1, the M1 schema), \"swc/1.1\", \"swc/1.2\", \"swc/1.3\", \"swc/1.4\", \"swc/1.5\", \"swc/1.6\", \"swc/1.7\", \"swc/1.8\", \"swc/1.9\" and \"swc/1.10\"", v->str);
             }
             if ((v = need(c, c->root, "id", J_STR, "")) && !id_ok(v->str, NULL)) ERR(v, "", "world id \"%s\": lower-case words joined by '.', '-' or '_'", v->str);
             int_in(c, opt(c, c->root, "host_world", J_NUM, ""), "host_world", "", 0, 65535, &world);
