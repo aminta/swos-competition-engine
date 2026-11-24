@@ -19,6 +19,8 @@
 # as instances by home group (SMT2 'G' / 'S' / 'X'), C6 ends at each country's E, golden-wk-.
 # tables-wr-<tag>: Q5 = B (Davide 22/11): the same in a career frame from week S (career-wr-<tag>.txt 'CO:S'), windows
 # by their real dates open across the roll (native end, season += 1), golden-wr-.
+# ln-<any of these>: the same run with the 4.3 loans on (SM_RUN_LOANS=1; the oracle's CPUM_LOANS=1), golden-ln-<g>;
+# its test humans' files are ln-human*-.
 # SM_RUN_BUDGET (sm_run) applies to every run.
 # sh tests/market/check.sh SM_RUN SAMPLE_DIR OUT_DIR
 set -eu
@@ -37,27 +39,31 @@ for t in "$dir"/tables-${SM_CHECK_ONLY:-}*.smt; do   # (SM_CHECK_ONLY=PREFIX: th
     frz=""
     start=""
     smw=$dir/world.smw
-    base=$tag
-    case "$tag" in
-        h-*) g=h-; base=${tag#h-}; hum=$dir/human-$base.tsv ;;
-        h2-*) g=h2-; base=${tag#h2-}; hum=$dir/human2-$base.tsv ;;
-        hb-*) g=hb-; base=${tag#hb-}; hum=$dir/humanb-$base.tsv ;;
-        hj-*) g=hj-; base=${tag#hj-}; hum=$dir/humanj-$base.tsv ;;
-        l-*) g=l-; base=${tag#l-}; lg=$(cat "$dir/league-$base.txt") ;;
-        f-*) g=f-; base=${tag#f-}; frz=1 ;;
-        fh2-*) g=fh2-; base=${tag#fh2-}; hum=$dir/humanf2-$base.tsv; frz=1 ;;
-        st[0-9]*-*) g=${tag%%-*}-; start=${g#st}; start=${start%-}; base=${tag#$g} ;;
-        c6-*) g=c6-; base=${tag#c6-} ;;
-        lc6-*) g=lc6-; base=${tag#lc6-}; lg=$(cat "$dir/league-lc6-$base.txt") ;;
-        rv-*) g=rv-; base=${tag#rv-}; smw=$dir/world-rv.smw ;;
-        wk-*) g=wk-; base=${tag#wk-} ;;          # row 13: run_weeks (career-wk-<tag>.txt), G / S / X instances
-        wr-*) g=wr-; base=${tag#wr-} ;;          # Q5 = B: run_weeks in a frame from week S (career-wr-<tag>.txt
+    ln=""                                        # 4.3: ln-<tag> = <tag> with the loans on (SM_RUN_LOANS=1, the oracle's
+    t0=$tag                                      #   CPUM_LOANS=1): golden-ln-<g>, its test humans' files ln-human*-
+    case "$tag" in ln-*) ln=ln-; t0=${tag#ln-} ;; esac
+    base=$t0
+    case "$t0" in
+        h-*) g=h-; base=${t0#h-}; hum=$dir/${ln}human-$base.tsv ;;
+        h2-*) g=h2-; base=${t0#h2-}; hum=$dir/${ln}human2-$base.tsv ;;
+        hb-*) g=hb-; base=${t0#hb-}; hum=$dir/${ln}humanb-$base.tsv ;;
+        hj-*) g=hj-; base=${t0#hj-}; hum=$dir/${ln}humanj-$base.tsv ;;
+        l-*) g=l-; base=${t0#l-}; lg=$(cat "$dir/league-$base.txt") ;;
+        f-*) g=f-; base=${t0#f-}; frz=1 ;;
+        fh2-*) g=fh2-; base=${t0#fh2-}; hum=$dir/${ln}humanf2-$base.tsv; frz=1 ;;
+        st[0-9]*-*) g=${t0%%-*}-; start=${g#st}; start=${start%-}; base=${t0#$g} ;;
+        c6-*) g=c6-; base=${t0#c6-} ;;
+        lc6-*) g=lc6-; base=${t0#lc6-}; lg=$(cat "$dir/league-lc6-$base.txt") ;;
+        rv-*) g=rv-; base=${t0#rv-}; smw=$dir/world-rv.smw ;;
+        wk-*) g=wk-; base=${t0#wk-} ;;          # row 13: run_weeks (career-wk-<tag>.txt), G / S / X instances
+        wr-*) g=wr-; base=${t0#wr-} ;;          # Q5 = B: run_weeks in a frame from week S (career-wr-<tag>.txt
                                                  #   'CO:S'): instances open across the roll
     esac
+    g=$ln$g
     prof=${base%-s*}
     seed=${base##*-s}
     rm -f "$out/tables-$tag.smt"
-    if ! SM_RUN_START=$start SM_RUN_FROZEN=$frz SM_RUN_HUMAN=$hum SM_RUN_LEAGUE=$lg SM_RUN_TABLES_OUT=$out/tables-$tag.smt "$run" "$smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
+    if ! SM_RUN_LOANS=${ln:+1} SM_RUN_START=$start SM_RUN_FROZEN=$frz SM_RUN_HUMAN=$hum SM_RUN_LEAGUE=$lg SM_RUN_TABLES_OUT=$out/tables-$tag.smt "$run" "$smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
         echo "market $tag: sm_run failed"
         cat "$out/log-$tag.txt"
         fail=1

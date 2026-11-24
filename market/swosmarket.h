@@ -57,6 +57,10 @@ typedef struct {
     uint8_t  role, flags;
 } SmPlayer;
 
+#define SM_FA_LOAN  0xFFFFu          /* SmPlayer.fa_since of a player on loan (4.3, engine step 2): in the borrower's
+                                         squad (club), the parent in his SmLoan. The flags have no free bit left (64
+                                         SM_F_GAME, 128 SM_F_HOST), and fa_since means nothing while he is at a club
+                                         (it is set again when he becomes a free agent); ids, moves, hashes unchanged */
 typedef struct {
     int32_t  cash, income;            /* money units (rules v3i: v3's value x 4) */
     int16_t  brand;                   /* q8.8 log ratio */
@@ -64,13 +68,48 @@ typedef struct {
     uint16_t home;                    /* the club's country (an interned id: home-market tests) */
     uint16_t lcountry;                /* its league country, SM_NONE16: none */
     uint16_t level;                   /* its level key */
-    uint16_t place, nplace;           /* last season's place (0 = first) of nplace */
+    uint16_t place, nplace;           /* last season's place (0 = first) of nplace; place's top bits (4.3 loans, the
+                                         oracle's plevel / _down): SM_PLACE_UP / _DOWN - promoted / relegated at that
+                                         season end (the place is of the old level); read place & SM_PLACE_MASK */
     uint16_t nat;                     /* its youngsters' nationality */
     uint8_t  streak, arrivals, sold_starters, n;
     uint8_t  rc[SM_ROLES];            /* players per role */
     uint32_t players[SM_SQUAD_CAP];   /* in arrival order (the rules depend on it) */
 } SmClub;
 
+#define SM_PLACE_UP    0x8000u
+#define SM_PLACE_DOWN  0x4000u
+#define SM_PLACE_MASK  0x3FFFu
+/* 4.3 loans (engine step 2; design mercato-loans-design.md sections 2, 10, 11): one loan, in the host's table
+   (SmWorld.ln, nln used of ln_cap), in deal order - the season end settles them in that order. The caps are counted
+   from these records (MC 22/11 Q-L5: no counters): the over-21s (not SM_LK_YOUNG) live ones, 6 out a parent, 6 in a
+   borrower, 3 a pair of career season ws. A lender's limit a window instance (SM_LOAN_LEND_WIN) counts its unarmed
+   records of the instance (the borrower in its group), SM_LK_VOID ones too. */
+typedef struct {
+    uint32_t pid;
+    uint16_t parent, borrower;         /* clubs */
+    uint8_t  kind;                     /* bits 0-1: SM_LOAN_STRAIGHT / _OBLIG_COND / _RIGHT; 2-3: ws, the deal's career
+                                          season (wno >> 1) & 3; SM_LK_YOUNG, SM_LK_VOID, SM_LK_HUMAN, SM_LK_ARMED */
+    uint8_t  cond;                     /* SM_LC_NONE / _STAY_UP / _PLACE / _EUROPE (never a CPU deal's, MC 22/11 Q-L3) */
+    uint8_t  arg;                      /* SM_LC_PLACE: the place to reach (1-based: met when place < arg) */
+    uint8_t  apps;                     /* (step 3: the human deals' appearances) */
+    int32_t  price;                    /* the buy price fixed at the deal (OBLIG_COND / RIGHT; 0 STRAIGHT), a multiple
+                                          of 4 (rules_i.loan_price4) */
+} SmLoan;
+enum { SM_LOAN_STRAIGHT, SM_LOAN_OBLIG_COND, SM_LOAN_RIGHT };
+enum { SM_LC_NONE, SM_LC_STAY_UP, SM_LC_PLACE, SM_LC_EUROPE };
+#define SM_LK_KIND   3u
+#define SM_LK_WS     12u               /* (>> 2) */
+#define SM_LK_YOUNG  16u               /* <= SM_LOAN_AGE_FREE at the deal: outside the caps for the whole loan */
+#define SM_LK_VOID   32u               /* undone (sm_note_move) or ended (retired, gone) while its instance is open: kept
+                                          till the close only for the lender's instance limit (the oracle's win.lent) */
+#define SM_LK_HUMAN  64u               /* (step 3: a human deal) */
+#define SM_LK_ARMED  128u              /* its window instance closed: it settles at the borrower's next season end
+                                          (MC 22/11 Q-L1) */
+#define SM_LOAN_MAX  16384u            /* the exe's table: the next power of two >= 2 x the measured peak (L5: 5,202 over
+                                          the 24 giants-gate runs; MC 22/11 rule). Not in SM_MEM_SUM yet: the post-rc4
+                                          budget commit (16 B each) */
+typedef char sm_assert_loan[sizeof(SmLoan) == 16 ? 1 : -1];
 typedef struct { uint16_t d0, nd, key; } SmLevel;                  /* a level: local divisions d0..d0+nd-1 */
 typedef struct { uint16_t d0, nd, l0, nl; } SmCountry;             /* global divisions d0.., levels l0.. */
 typedef struct { uint16_t country, local; uint8_t promoted, relegated; uint16_t size, count; } SmDiv;
@@ -145,12 +184,21 @@ typedef struct {
     uint16_t   ngame, game_cap;        /* (sm_init sets ngame 0; the NAME.MKT reader sets it from the file) */
     uint8_t    nwin;                   /* row 13 (ABI 9): the open window instances (<= SM_WIN_OPEN_MAX); open is 1 or 3
                                           iff nwin > 0 (3: one of them has a buyer half done) */
+    uint8_t    loans;                  /* the host fills it (4.3): 1 the CPU clubs lend (the window's loans, their
+                                          season-end settle), 0 off - the market of before exactly. Saved (NAME.MKT) */
+    uint16_t   ln_full;                /* (a counter: the loans a full table refused - the host may log it) */
+    SmLoan    *ln;                     /* host: ln_cap records (SM_LOAN_MAX in the exe), nln used, in deal order; NULL /
+                                          cap 0: no loans made (as a full table) */
+    uint32_t   nln, ln_cap;
 } SmWorld;
 
 enum { SM_K_SUMMER, SM_K_WINTER, SM_K_SUMMER_FREE, SM_K_WINTER_FREE, SM_K_FREE, SM_K_YOUTH, SM_K_FILLER,
-       SM_K_RETIRE, SM_K_RELEASE, SM_K_CONTRACT_END, SM_K_VOID, SM_K_N };   /* VOID: a CPU move sm_note_move undid */
+       SM_K_RETIRE, SM_K_RELEASE, SM_K_CONTRACT_END, SM_K_VOID, SM_K_LOAN, SM_K_LOAN_END, SM_K_LOAN_BUY, SM_K_N };
+    /* VOID: a CPU move sm_note_move undid. 4.3: LOAN parent -> borrower (price: the fee; reason the kind: straight,
+       oblig-cond, right, dev), LOAN_END borrower -> parent (return), LOAN_BUY parent -> borrower at the season end
+       (the price paid; stay-up, place, right: he was already there) */
 enum { SM_R_NEED, SM_R_UPGRADE, SM_R_ROLE_MIN, SM_R_SQUAD_MIN, SM_R_YOUTH, SM_R_AGE, SM_R_SQUAD_MAX, SM_R_CONTRACT,
-       SM_R_N };
+       SM_R_STRAIGHT, SM_R_OBLIG_COND, SM_R_RIGHT, SM_R_DEV, SM_R_STAY_UP, SM_R_PLACE, SM_R_RETURN, SM_R_N };
 
 typedef struct {
     uint16_t season;
@@ -165,6 +213,7 @@ typedef struct {
 
 typedef struct { SmMove *m; uint32_t n, max; } SmMoves;
 
+#define SM_NEED_FAILED 0x80u          /* SmNeed.why (4.3 loans): a NEED no buy filled - the loans after his buys */
 typedef struct { uint8_t role, why; int16_t lo; } SmNeed;   /* a buyer's need: the role, SM_R_NEED / UPGRADE, the
                                                                lowest q16 (all fit in i16: q16 <= SM_Q_MAX16) */
 #define SM_NEED_MAX  (SM_SQUAD_CAP + 11u)  /* a buyer's needs at most: the role targets' gaps + an XI's upgrades */
@@ -478,14 +527,17 @@ int sm_mkt_end(SmMkt *s);
    exe calls the market ONLY through this table (sm_abi, the image's first bytes), and the blob calls nothing in the
    exe: its data comes in as pointer arguments. SM_ABI_VERSION goes up with any change to the table or to a record
    the host shares (the sz_* fields let the loader check its own header against the blob's). */
-#define SM_ABI_VERSION 9u                 /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
+#define SM_ABI_VERSION 10u                /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
                                              5: sm_init's season; 6: C6, the per-country season ends;
                                              7: item 3b's need slices (SmWin kn / nn / need, open 3), nnew, the
                                              ageing tri-state; NAME.MKT format 2;
                                              8: game-origin players (MC 20/11): note_game, note_gone, game_rec,
                                              SmWorld game / ngame / game_cap, SM_F_GAME; NAME.MKT format 3;
                                              9: row 13's window instances (MC 22/11): window_begin's country set,
-                                             SmWin g / grp / cset, SmWorld nwin; NAME.MKT format 4) */
+                                             SmWin g / grp / cset, SmWorld nwin; NAME.MKT format 4;
+                                             10: 4.3 loans (engine step 2): SmLoan, SmWorld loans / ln / nln / ln_cap /
+                                             ln_full, the LOAN kinds and reasons, SM_NEED_FAILED, SE_LOANS (phase 6);
+                                             NAME.MKT format 5) */
 typedef struct {
     uint32_t abi, size;                /* SM_ABI_VERSION, sizeof(SmAbi) */
     uint16_t sz[14];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,

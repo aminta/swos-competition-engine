@@ -492,7 +492,33 @@ size, into a world that holds the shipped snapshot (sm_smw), a fresh arena and t
   (its +116 is 0: no store); refused: format 2 with +116 set, ngame past the host's `game_cap`, an entry twice / past
   next_pid / with no name, a SM_F_GAME player in the world without his entry (SM_RUN_GAME_TEST).
 
+- Format 5 (ABI 10, 4.3 loans): header +120 u32 `nln`, +124 u8 `loans` (the switch), and after the game section the
+  loans table (nln x 16 B SmLoan, deal order). Formats 3 / 4 read with no loans and the switch off. Refused: format 4
+  with +120..124 set, `loans` > 1, nln past the host's `ln_cap`, a record with the switch off, a bad club / kind /
+  cond, VOID and ARMED together, a live record whose player is not at the borrower on loan (SmPlayer.fa_since
+  SM_FA_LOAN), two live records of one player, a player on loan with no live record (SM_RUN_MKT_TEST's refusals,
+  again at the first save with loans).
+
+## 5c. Loans (4.3, engine step 2: oracle_i's loans, CPU-CPU)
+
+- The host's switch `SmWorld.loans` (saved); off = the market of before, every golden byte-identical. The table is the
+  host's (`ln`, `ln_cap`; the exe's SM_LOAN_MAX 16,384); full = no new loan (`ln_full` counts the refusals).
+- A player on loan: club = the borrower, `fa_since` = SM_FA_LOAN (the flags have no free bit). He is never listed,
+  sold, released, sent on a contract end or lent on. Retired / gone / taken by the human: the loan ends, no money.
+- In a window: a buyer's NEED that no buy filled asks for a loan after his buys (and before a buy he can hardly
+  afford: lever b, cash x 16 < price x SM_LOAN_CASH_K16); then his own development loan out. Lenders: CPU clubs
+  world-wide (the XI + best 16 kept, >= 2 of the role left, at most 3 a window instance, the borrower weaker, not
+  the same top flight's top half); caps from the records (6 out / 6 in / 3 a pair a season, over-21s). It all
+  runs in the unit of the buyer's last need: a buyer still costs nn.
+- The instance's close arms its loans (SM_LK_ARMED; its VOID ones go). The season end settles the armed loans of
+  the borrowers that end (phase SE_LOANS = 6, first, after the promotions): LOAN_BUY when the obligation's
+  condition is met (STAY_UP: SmClub.place has no SM_PLACE_DOWN; PLACE: place < arg) or the right is taken (in the
+  borrower's XI and the cash), else LOAN_END back to the parent.
+- Tests: the ln- goldens (every mode of check.sh with CPUM_LOANS=1 in the oracle, SM_RUN_LOANS=1 here), exact in
+  every slice mode, NAME.MKT at every step (ln-wr: 6/6 caps refusals and loans unarmed at a mid-window end
+  across save / load); sm_run checks the records' invariants and the caps at every trace point.
+
 ## 6. What it does not do (yet)
 
-- National teams, loans, transfer fees spread over time, and wages as a separate account are
+- National teams, the human's loans (step 3), transfer fees spread over time, and wages as a separate account are
   later rule versions; `SM_RULES_VERSION` names the one implemented.

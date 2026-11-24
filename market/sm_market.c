@@ -9,9 +9,11 @@ static const uint8_t TARGETS[SM_ROLES] = SM_TARGETS_INIT;
 static const uint8_t ROLE_RANK[SM_ROLES] = SM_ROLE_RANK_INIT;
 
 const char *const sm_kind_names[SM_K_N] = { "summer", "winter", "summer-free", "winter-free", "free", "youth",
-                                            "filler", "retire", "release", "contract-end", "void" };
+                                            "filler", "retire", "release", "contract-end", "void", "loan",
+                                            "loan-end", "loan-buy" };
 const char *const sm_reason_names[SM_R_N] = { "need", "upgrade", "role-min", "squad-min", "youth", "age",
-                                              "squad-max", "contract" };
+                                              "squad-max", "contract", "straight", "oblig-cond", "right", "dev",
+                                              "stay-up", "place", "return" };
 
 /* ---- primitives ------------------------------------------------------------------------------------------------ */
 /* SM_CF_HUMAN: the human's club (w->human = its index + 1) and its B team (w->human2), skipped as actors */
@@ -128,13 +130,15 @@ static int32_t squad_value_s(const SmWorld *w, const SmClub *c, uint32_t season)
 }
 static int32_t squad_value(const SmWorld *w, const SmClub *c) { return squad_value_s(w, c, w->season); }
 
-static void add(SmWorld *w, SmClub *c, uint32_t pid)
+static int on_loan(const SmPlayer *p) { return p->club >= 0 && p->fa_since == SM_FA_LOAN; }   /* (4.3) */
+
+__attribute__((noinline)) static void add(SmWorld *w, SmClub *c, uint32_t pid)
 {
     c->players[c->n++] = pid;
     c->rc[w->pl[pid].role]++;
 }
 
-static void rem(SmWorld *w, SmClub *c, uint32_t pid)
+__attribute__((noinline)) static void rem(SmWorld *w, SmClub *c, uint32_t pid)
 {
     uint32_t i, j;
     for (i = 0; i < c->n; i++) if (c->players[i] == pid) break;
@@ -215,7 +219,7 @@ static int32_t income(const SmWorld *w, const SmClub *c)
     int32_t base = w->level_base[c->level] >= 0 ? w->level_base[c->level] : w->base_min, f = 256, b;
     if (c->nplace > 1) {
         int32_t d = c->nplace - 1;
-        f = (SM_PLACE_HI256 * d - (SM_PLACE_HI256 - SM_PLACE_LO256) * (int32_t)c->place) / d;
+        f = (SM_PLACE_HI256 * d - (SM_PLACE_HI256 - SM_PLACE_LO256) * (int32_t)(c->place & SM_PLACE_MASK)) / d;
     }
     b = c->brand < -SM_EXPB_MAX ? -SM_EXPB_MAX : c->brand > SM_EXPB_MAX ? SM_EXPB_MAX : c->brand;
     return (int32_t)((uint64_t)base * (uint64_t)f * sm_expb4096[b + SM_EXPB_MAX] >> 20);
@@ -261,6 +265,7 @@ int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, uint32_t season, SwcAren
     w->open = 0;
     w->nwin = 0;
     w->nnew = 0;
+    w->nln = 0, w->ln_full = 0;                  /* (4.3: no loans; the host's table and switch kept) */
     w->ngame = 0;                                /* (ABI 8: a fresh market has no game-origin players) */
     w->lg_open = 0;
     for (i = 0; i < w->np; i++)                  /* ascending ids, below next_pid */
@@ -382,7 +387,7 @@ static int release(SmWorld *w, SmClub *c, SmMoves *o)
     }
     for (i = 0; i < n; i++) {
         SmPlayer *p = &w->pl[ids[i]];
-        if (c->rc[p->role] > ROLE_MIN[p->role]) {
+        if (c->rc[p->role] > ROLE_MIN[p->role] && !on_loan(p)) {   /* (4.3: the borrower never releases him) */
             rem(w, c, ids[i]);
             p->club = SM_FA;
             p->fa_since = (uint16_t)w->season;
@@ -811,6 +816,30 @@ static uint32_t bisect(const uint32_t *lst, uint32_t n, const SmWorld *w, int32_
 /* Floyd's set, kept by the window: a slot is in use when its generation is the call's (no clearing per call) */
 typedef struct { uint32_t val[SM_FLOYD_SLOTS], gen[SM_FLOYD_SLOTS], g; } Floyd;
 
+/* the candidates of a role list's band [i0, i0 + n): all of it, or Floyd's CANDIDATES distinct of n (v3i: then
+   ascending - here in draw order: the callers sort only their ties) */
+static uint32_t sample(SwcRng *rng, Floyd *fl, uint32_t i0, uint32_t n, uint32_t *idx)
+{
+    uint32_t i, j, ni = 0;
+    if (n <= SM_CANDIDATES) {
+        for (i = 0; i < n; i++) idx[ni++] = i0 + i;
+        return ni;
+    }
+    if (++fl->g == 0) { for (i = 0; i < SM_FLOYD_SLOTS; i++) fl->gen[i] = 0; fl->g = 1; }
+    for (j = n - SM_CANDIDATES; j < n; j++) {
+        uint32_t t = swc_rng_below(rng, j + 1), h = (t * 2654435761u) >> (32 - SM_FLOYD_BITS), x;
+        while (fl->gen[h] == fl->g && fl->val[h] != t) h = (h + 1) & (SM_FLOYD_SLOTS - 1);
+        x = fl->gen[h] == fl->g ? j : t;         /* (t taken: j, which is new - every value so far is < j) */
+        if (x == j) {
+            h = (j * 2654435761u) >> (32 - SM_FLOYD_BITS);
+            while (fl->gen[h] == fl->g) h = (h + 1) & (SM_FLOYD_SLOTS - 1);
+        }
+        fl->gen[h] = fl->g; fl->val[h] = x;
+        idx[ni++] = i0 + x;
+    }
+    return ni;
+}
+
 /* v3i's find: CANDIDATES of the role list's [lo, hi] band (all of it, or Floyd's sample), then the best level among
    those a club can buy (the home market first, with HOME_BIAS), ties by a draw in list order. One scan keeps both
    bests (the home set is a part of the whole), the same sets and draws as v3i's two passes. */
@@ -819,29 +848,14 @@ static int find(SmWorld *w, SwcRng *rng, SmClub *c, int role, int32_t lo, int32_
 {
     enum { A = 0, H = 1 };                       /* the best of all, the best of the home market */
     const SmProfile *pf = &sm_profiles[w->profile];
-    uint32_t i0 = bisect(lst, nl, w, -hi, 0), i1 = bisect(lst, nl, w, -lo, 1), n, idx[SM_CANDIDATES], ni = 0, i, j;
+    uint32_t i0 = bisect(lst, nl, w, -hi, 0), i1 = bisect(lst, nl, w, -lo, 1), n, idx[SM_CANDIDATES], ni, i;
     uint32_t bi[2][SM_CANDIDATES], bp[2][SM_CANDIDATES], nb[2] = {0, 0}, k, m;
     int32_t bpr[2][SM_CANDIDATES], bq[2] = {-1, -1};
     int16_t me = (int16_t)(c - w->cl);
     int home_first, g;
     if (i1 <= i0) return 0;
     n = i1 - i0;
-    if (n <= SM_CANDIDATES) {
-        for (i = 0; i < n; i++) idx[ni++] = i0 + i;
-    } else {                                     /* Floyd: CANDIDATES distinct of n (v3i: then ascending) */
-        if (++fl->g == 0) { for (i = 0; i < SM_FLOYD_SLOTS; i++) fl->gen[i] = 0; fl->g = 1; }
-        for (j = n - SM_CANDIDATES; j < n; j++) {
-            uint32_t t = swc_rng_below(rng, j + 1), h = (t * 2654435761u) >> (32 - SM_FLOYD_BITS), x;
-            while (fl->gen[h] == fl->g && fl->val[h] != t) h = (h + 1) & (SM_FLOYD_SLOTS - 1);
-            x = fl->gen[h] == fl->g ? j : t;     /* (t taken: j, which is new - every value so far is < j) */
-            if (x == j) {
-                h = (j * 2654435761u) >> (32 - SM_FLOYD_BITS);
-                while (fl->gen[h] == fl->g) h = (h + 1) & (SM_FLOYD_SLOTS - 1);
-            }
-            fl->gen[h] = fl->g; fl->val[h] = x;
-            idx[ni++] = i0 + x;                  /* (in draw order: only the ties are sorted, below) */
-        }
-    }
+    ni = sample(rng, fl, i0, n, idx);
     home_first = chance(rng, SM_HOME_BIAS16);
     for (i = 0; i < ni; i++) {
         uint32_t pid = lst[idx[i]];
@@ -849,7 +863,8 @@ static int find(SmWorld *w, SwcRng *rng, SmClub *c, int role, int32_t lo, int32_
         int32_t q = p->q, price;
         int home;
         if (q < bq[home_first ? H : A]) continue;   /* (below every best that counts: enters none) */
-        if (p->club == SM_RETIRED || p->club == me || (p->flags & SM_F_MOVED) || (p->club >= 0 && is_human(w, (uint32_t)p->club))) continue;
+        if (p->club == SM_RETIRED || p->club == me || (p->flags & SM_F_MOVED) || (p->club >= 0 && is_human(w, (uint32_t)p->club))
+            || on_loan(p)) continue;             /* (4.3: a loaned player is never sold - no loan of a loan) */
         if (p->club == SM_FA) {
             price = val(w, p) * SM_PRICE_FREE256 >> 8;
             home = 1;                            /* (a free agent is in the home pass too) */
@@ -916,6 +931,251 @@ static int transfer(SmWorld *w, uint32_t pid, SmClub *c, int32_t price, int kind
     if (e) return e;
     if (c->n > SM_SQUAD_MAX) return release(w, c, o);
     return SM_OK;
+}
+
+/* ---- 4.3 loans (engine step 2: oracle_i loan_try / loan_ok / loan_keep / loan_dev / loan_new / loan_settle) ------ */
+static int in_list(const uint32_t *v, uint32_t n, uint32_t x);
+
+/* the per-step counts the loans read, from the records (MC 22/11 Q-L5): the over-21 live loans out of / into each
+   club, and each lender's records of this instance (unarmed, the borrower in its group, SM_LK_VOID ones too: the
+   oracle's win.lent). Built at the step's first loan question, then kept up to date by loan_new. */
+typedef struct { uint8_t *out, *in, *lent; } LnCtx;
+
+static int ln_ctx(const SmWorld *w, const SmWin *s, LnCtx *x, SwcArena *a)
+{
+    uint32_t i;
+    if (x->out) return SM_OK;
+    if (!(x->out = swc_alloc(a, 3u * w->nc))) return SM_E_NOMEM;
+    x->in = x->out + w->nc, x->lent = x->in + w->nc;
+    for (i = 0; i < 3u * w->nc; i++) x->out[i] = 0;
+    for (i = 0; i < w->nln; i++) {
+        const SmLoan *l = &w->ln[i];
+        if (!(l->kind & (SM_LK_VOID | SM_LK_YOUNG))) x->out[l->parent]++, x->in[l->borrower]++;   /* (<= the caps: u8) */
+        if (!(l->kind & SM_LK_ARMED) && in_grp(s, &w->cl[l->borrower])) x->lent[l->parent]++;   /* (<= LEND_WIN + the
+                                                    VOID ones of the instance: u8) */
+    }
+    return SM_OK;
+}
+
+static int32_t xi_sum(const SmWorld *w, const SmClub *c)
+{
+    int32_t x[11], t = 0;
+    uint32_t i;
+    xi(w, c, x);
+    for (i = 0; i < 11; i++) t += x[i];
+    return t;
+}
+
+static int lv_depth(const SmWorld *w, const SmClub *c)   /* the level key's depth in its league country, -1: none */
+{
+    const SmCountry *co;
+    uint32_t L;
+    if (c->lcountry >= w->nco) return -1;
+    co = &w->co[c->lcountry];
+    for (L = 0; L < co->nl; L++) if (w->lv[co->l0 + L].key == c->level) return (int)L;
+    return -1;
+}
+
+/* L5 (MC 23/11): club c never lends player x - its XI, or its best SM_LOAN_KEEP_BEST by (q, id) */
+static int loan_keep(const SmWorld *w, const SmClub *c, uint32_t x)
+{
+    uint32_t ids[11], n = xi_ids(w, c, ids), i, k = 0;
+    if (in_list(ids, n, x)) return 1;
+    for (i = 0; i < c->n; i++) {
+        uint32_t y = c->players[i];
+        if (w->pl[y].q > w->pl[x].q || (w->pl[y].q == w->pl[x].q && y > x)) k++;
+    }
+    return k < SM_LOAN_KEEP_BEST;
+}
+
+/* L1' + L4: lender s may lend to borrower c (xc: c's XI sum) - s has lent fewer than SM_LOAN_LEND_WIN in this
+   instance; c's XI weaker than s's; not both in one top flight with c in its top half last season (that level's) */
+static int loan_ok(const SmWorld *w, const LnCtx *x, const SmClub *s, const SmClub *c, int32_t xc)
+{
+    uint32_t pl = c->place & SM_PLACE_MASK;
+    if (x->lent[s - w->cl] >= SM_LOAN_LEND_WIN || xc >= xi_sum(w, s)) return 0;
+    return !(s->level == c->level && lv_depth(w, c) == 0 && !(c->place & (SM_PLACE_UP | SM_PLACE_DOWN)) && c->nplace
+             && 2u * pl < c->nplace);
+}
+
+static int ln_room(SmWorld *w)
+{
+    if (w->ln && w->nln < w->ln_cap) return 1;
+    if (w->ln_full < 0xFFFFu) w->ln_full++;
+    return 0;
+}
+
+/* a loan of player x from parent s to borrower c: the record, the move, the squads */
+static int loan_new(SmWorld *w, const SmWin *win, LnCtx *x, uint32_t pi, SmClub *s, SmClub *c, uint32_t kind,
+                    uint32_t cond, uint32_t arg, int32_t price, int young, int32_t fee, int why, SmMoves *o)
+{
+    SmPlayer *p = &w->pl[pi];
+    SmLoan *l = &w->ln[w->nln];
+    uint32_t si = (uint32_t)(s - w->cl), ci = (uint32_t)(c - w->cl);
+    int e;
+    if (c->n >= SM_SQUAD_CAP) return SM_E_STATE;
+    rem(w, s, pi);
+    add(w, c, pi);
+    s->cash += fee;
+    c->cash -= fee;
+    c->arrivals++;
+    p->club = (int16_t)ci;
+    p->flags = (uint8_t)((p->flags & ~SM_F_LISTED) | SM_F_MOVED);
+    p->fa_since = SM_FA_LOAN;
+    l->pid = p->pid, l->parent = (uint16_t)si, l->borrower = (uint16_t)ci;
+    l->kind = (uint8_t)(kind | ((win->wno >> 1) & 3u) << 2 | (young ? SM_LK_YOUNG : 0u));
+    l->cond = (uint8_t)cond, l->arg = (uint8_t)arg, l->apps = 0, l->price = price;
+    w->nln++;
+    x->lent[si]++;
+    if (!young) x->out[si]++, x->in[ci]++;
+    if ((e = moves_add(o, w, SM_K_LOAN, why, pi, (int32_t)si, (int32_t)ci, fee))) return e;
+    return c->n > SM_SQUAD_MAX ? release(w, c, o) : SM_OK;
+}
+
+static int32_t loan_price4(int64_t v) { v = (v + 2) >> 2; return (int32_t)(v < 65535 ? v : 65535) << 2; }
+
+/* buyer c's role need no buy filled (or a cash-poor one, lever b) asks for a loan: players of the role in [lo, hi]
+   at other CPU clubs (CANDIDATES of the band, as find), not moved in this window, not on loan, the lender keeping
+   its minima, >= SM_LOAN_ROLE_KEEP of the role and its XI + best 16, loan_ok, the caps for the over-21s; the young
+   first, then the best q, ties by the window's stream; kind and condition by the same stream. 1: a loan made */
+static int loan_try(SmWorld *w, SmWin *win, LnCtx *x, SmClub *c, int role, int32_t lo, int32_t hi, const uint32_t *lst,
+                    uint32_t nl, Floyd *fl, SmMoves *o, SwcArena *a)
+{
+    uint32_t i0, i1, idx[SM_CANDIDATES], ni, i, k, m, bi[SM_CANDIDATES], nb = 0, ws = (win->wno >> 1) & 3u;
+    uint32_t par[SM_LOAN_IN_MAX], npar = 0, pdone = 0, kind = SM_LOAN_STRAIGHT, cond = SM_LC_NONE, arg = 0;
+    int32_t bfee[SM_CANDIDATES], bq = -1, xc, fee;
+    int by = -1, young, e;
+    int16_t me = (int16_t)(c - w->cl);
+    if (!ln_room(w)) return 0;
+    i0 = bisect(lst, nl, w, -hi, 0), i1 = bisect(lst, nl, w, -lo, 1);
+    if (i1 <= i0) return 0;
+    ni = sample(&win->rng, fl, i0, i1 - i0, idx);
+    if ((e = ln_ctx(w, win, x, a))) return e;
+    xc = xi_sum(w, c);
+    for (i = 0; i < ni; i++) {
+        uint32_t pi = lst[idx[i]];
+        const SmPlayer *p = &w->pl[pi];
+        const SmClub *s;
+        if (p->club < 0 || p->club == me || (p->flags & SM_F_MOVED) || is_human(w, (uint32_t)p->club) || on_loan(p))
+            continue;
+        s = &w->cl[p->club];
+        if (s->n <= SM_SQUAD_MIN || s->rc[role] <= (ROLE_MIN[role] > SM_LOAN_ROLE_KEEP ? ROLE_MIN[role] : SM_LOAN_ROLE_KEEP)
+            || (role != SM_G && s->n - s->rc[SM_G] <= SM_SQUAD_MIN - ROLE_MIN[SM_G]) || loan_keep(w, s, pi)
+            || !loan_ok(w, x, s, c, xc))
+            continue;
+        young = age_of(w, p) <= SM_LOAN_AGE_FREE;
+        if (!young) {
+            if (x->out[p->club] >= SM_LOAN_OUT_MAX || x->in[me] >= SM_LOAN_IN_MAX) continue;
+            if (!pdone) {                        /* (c's over-21 loans in of season ws: their parents, < IN_MAX) */
+                for (k = 0; k < w->nln; k++) {
+                    const SmLoan *l = &w->ln[k];
+                    if (l->borrower == (uint16_t)me && !(l->kind & (SM_LK_VOID | SM_LK_YOUNG))
+                        && ((l->kind & SM_LK_WS) >> 2) == ws && npar < SM_LOAN_IN_MAX)
+                        par[npar++] = l->parent;
+                }
+                pdone = 1;
+            }
+            for (k = m = 0; k < npar; k++) m += par[k] == (uint32_t)p->club;
+            if (m >= SM_LOAN_PAIR_MAX) continue;
+        }
+        fee = young ? 0 : (int32_t)((int64_t)val(w, p) * SM_LOAN_FEE256 >> 8);
+        if (fee > c->cash) continue;
+        if (young > by || (young == by && (int32_t)p->q > bq)) { nb = 0; by = young; bq = p->q; }
+        if (young == by && (int32_t)p->q == bq) { bi[nb] = idx[i]; bfee[nb] = fee; nb++; }
+    }
+    if (!nb) return 0;
+    for (k = 1; k < nb; k++) {                   /* (the ties in list order) */
+        uint32_t t = bi[k];
+        int32_t tf = bfee[k];
+        for (m = k; m > 0 && bi[m - 1] > t; m--) { bi[m] = bi[m - 1]; bfee[m] = bfee[m - 1]; }
+        bi[m] = t; bfee[m] = tf;
+    }
+    k = nb > 1 ? swc_rng_below(&win->rng, nb) : 0;
+    {
+        uint32_t pi = lst[bi[k]], r = by ? 65535u : swc_rng_below(&win->rng, 65536u);   /* (L2: a young one STRAIGHT) */
+        int32_t price = 0;
+        if (r < SM_LOAN_OC16) {
+            kind = SM_LOAN_OBLIG_COND;
+            cond = swc_rng_below(&win->rng, 2u) && c->nplace ? SM_LC_PLACE : SM_LC_STAY_UP;
+            if (cond == SM_LC_PLACE) arg = c->nplace / 2u > 1u ? c->nplace / 2u : 1u;
+        } else if (r < SM_LOAN_OC16 + SM_LOAN_RIGHT16) kind = SM_LOAN_RIGHT;
+        if (kind) price = loan_price4((int64_t)val(w, &w->pl[pi]) * SM_LOAN_BUY256 >> 8);
+        e = loan_new(w, win, x, pi, &w->cl[w->pl[pi].club], c, kind, cond, arg, price, by, bfee[k],
+                     SM_R_STRAIGHT + (int)kind, o);
+    }
+    return e ? e : 1;
+}
+
+/* MC 22/11 development loan: buyer c with more than SM_LOAN_DEV_YOUNG players <= SM_LOAN_AGE_FREE outside its XI
+   and best 16 (not on loan, not moved) lends its best one (q, then the lowest id) to a CPU club of a lower level of
+   its own league country in the instance's group, with a squad slot and that role under its target, loan_ok; the
+   borrower drawn from the instance's stream among them in index order. STRAIGHT, no fee, young. */
+static int loan_dev(SmWorld *w, SmWin *win, LnCtx *x, SmClub *c, SmMoves *o, SwcArena *a)
+{
+    uint32_t i, ny = 0, best = 0xFFFFFFFFu, nb = 0, k = 0, role;
+    int d, e;
+    int32_t xc;
+    if (is_human(w, (uint32_t)(c - w->cl)) || c->lcountry >= w->nco || !ln_room(w)) return 0;
+    for (i = 0; i < c->n; i++) {
+        uint32_t y = c->players[i];
+        const SmPlayer *p = &w->pl[y];
+        if (on_loan(p) || (p->flags & SM_F_MOVED) || age_of(w, p) > SM_LOAN_AGE_FREE || loan_keep(w, c, y)) continue;
+        ny++;
+        if (best == 0xFFFFFFFFu || p->q > w->pl[best].q || (p->q == w->pl[best].q && y < best)) best = y;
+    }
+    if (ny <= SM_LOAN_DEV_YOUNG) return 0;
+    if ((e = ln_ctx(w, win, x, a))) return e;
+    role = w->pl[best].role;
+    if (c->n <= SM_SQUAD_MIN || c->rc[role] <= (ROLE_MIN[role] > SM_LOAN_ROLE_KEEP ? ROLE_MIN[role] : SM_LOAN_ROLE_KEEP)
+        || x->lent[c - w->cl] >= SM_LOAN_LEND_WIN)
+        return 0;
+    d = lv_depth(w, c);
+    xc = xi_sum(w, c);
+    for (k = 0; k < 2; k++) {                    /* (count them, then the drawn one) */
+        uint32_t want = 0, n = 0;
+        if (k) { if (!nb) return 0; want = nb > 1 ? swc_rng_below(&win->rng, nb) : 0; }
+        for (i = 0; i < w->nc; i++) {
+            SmClub *b = &w->cl[i];
+            if (b->home != c->home || is_human(w, i) || !in_grp(win, b) || b->lcountry != c->lcountry || lv_depth(w, b) <= d
+                || b->n >= SM_SQUAD_MAX || b->rc[role] >= TARGETS[role] || xi_sum(w, b) >= xc)
+                continue;                        /* (loan_ok(c, b): the lent limit checked above; b never c's level) */
+            if (!k) nb++;
+            else if (n++ == want) return (e = loan_new(w, win, x, best, c, b, SM_LOAN_STRAIGHT, SM_LC_NONE, 0, 0, 1, 0,
+                                                       SM_R_DEV, o)) ? e : 1;
+        }
+    }
+    return 0;
+}
+
+/* a buyer's turn ends (4.3): his NEEDs no buy filled ask for loans (while under the arrivals cap), then his own
+   development loan out */
+static int loan_turn(SmWorld *w, SmWin *win, LnCtx *x, SmClub *c, int32_t hi, uint32_t *const *lst, const uint32_t *nl,
+                     Floyd *fl, SmMoves *o, SwcArena *a)
+{
+    uint32_t k;
+    int e;
+    for (k = 0; k < win->nn; k++) {
+        const SmNeed *nd = &win->need[k];
+        if (!(nd->why & SM_NEED_FAILED)) continue;
+        if (c->arrivals >= sm_profiles[w->profile].arrivals[win->kind]) break;
+        if ((e = loan_try(w, win, x, c, nd->role, nd->lo, hi, lst[nd->role], nl[nd->role], fl, o, a)) < 0) return e;
+    }
+    return (e = loan_dev(w, win, x, c, o, a)) < 0 ? e : SM_OK;
+}
+
+/* a loan ends outside its settle (the player retired, gone, or a human move): its record goes - kept as SM_LK_VOID
+   while its instance is open (unarmed: the lender's instance limit still counts it) */
+static void loan_end(SmWorld *w, SmPlayer *p)
+{
+    uint32_t i;
+    p->fa_since = 0;
+    for (i = 0; i < w->nln; i++)
+        if (w->ln[i].pid == p->pid && !(w->ln[i].kind & SM_LK_VOID)) {
+            if (!(w->ln[i].kind & SM_LK_ARMED)) { w->ln[i].kind |= SM_LK_VOID; return; }
+            for (; i + 1 < w->nln; i++) w->ln[i] = w->ln[i + 1];
+            w->nln--;
+            return;
+        }
 }
 
 static int cmp_buyer(const void *ctx, uint32_t a, uint32_t b)     /* (-key, idx) */
@@ -1006,7 +1266,8 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, const uint8_t 
             uint32_t ids[SM_SQUAD_CAP], m = 0, k;
             for (j = 0; j < c->n; j++) if (w->pl[c->players[j]].role == r) ids[m++] = c->players[j];
             hsort(ids, m, cmp_listing, &sc);
-            for (k = 0; k + TARGETS[r] < m; k++) w->pl[ids[k]].flags |= SM_F_LISTED;
+            for (k = 0; k + TARGETS[r] < m; k++)
+                if (!on_loan(&w->pl[ids[k]])) w->pl[ids[k]].flags |= SM_F_LISTED;   /* (4.3: never a loaned one) */
         }
     }
     for (i = 0; i < w->nc; i++)
@@ -1040,6 +1301,7 @@ int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *
     const SmProfile *pf;
     uint32_t mark, r, *lst[SM_ROLES], nl[SM_ROLES] = {0, 0, 0, 0}, fills = 0, np0, done = 0;
     Floyd *fl;
+    LnCtx lx = { 0, 0, 0 };
     int e = SM_OK, kind;
     if (!w || !s || !o || !a || !s->order || !s->cap || !s->need) return SM_E_ARG;
     if (w->open == 2 || (w->open == 3 && !s->nn)) return SM_E_OPEN;   /* (row 13: another instance's buyer half done) */
@@ -1073,17 +1335,27 @@ int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *
             else done++;                         /* (no needs: 1 all the same) */
         }
         while (w->open == 3) {
-            const SmNeed *nd = &s->need[s->kn];
+            SmNeed *nd = &s->need[s->kn];
             uint32_t pid;
             int32_t price;
             if (budget && done >= budget) { e = SM_MORE; goto out; }
             if (c->arrivals >= pf->arrivals[kind]) { done += (uint32_t)(s->nn - s->kn); break; }   /* (the rest:
                                                     skipped, counted - a buyer costs nn exactly) */
             done++;
-            if (find(w, &s->rng, c, nd->role, nd->lo, hi, lst[nd->role], nl[nd->role], fl, &pid, &price)
-                && (e = transfer(w, pid, c, price, kind, nd->why, o))) goto out;
+            if (find(w, &s->rng, c, nd->role, nd->lo, hi, lst[nd->role], nl[nd->role], fl, &pid, &price)) {
+                if (w->loans && nd->why == SM_R_NEED && SM_LOAN_CASH_K16 != 0
+                    && (int64_t)c->cash * 16 < (int64_t)price * SM_LOAN_CASH_K16) {   /* (4.3 lever b, MC 23/11: cash-poor
+                                                    - a loan first, the buy only if none came; draws after find's) */
+                    if ((e = loan_try(w, s, &lx, c, nd->role, nd->lo, hi, lst[nd->role], nl[nd->role], fl, o, a)) < 0)
+                        goto out;
+                    if (e) { e = SM_OK; goto next_need; }
+                }
+                if ((e = transfer(w, pid, c, price, kind, nd->why, o))) goto out;
+            } else if (nd->why == SM_R_NEED) nd->why |= SM_NEED_FAILED;   /* (4.3: a loan after his buys) */
+        next_need:
             if (++s->kn == s->nn) break;
         }
+        if (w->loans && (e = loan_turn(w, s, &lx, c, hi, lst, nl, fl, o, a))) goto out;   /* (4.3: his turn's end) */
         s->kn = s->nn = 0;                       /* (the buyer is done) */
         w->open = 1;
         s->next++;
@@ -1093,6 +1365,19 @@ int sm_window_step(SmWorld *w, SmWin *s, uint32_t budget, SmMoves *o, SwcArena *
                                                     moved players first stops here, the next one refuses) */
         e = done ? SM_MORE : SM_E_FULL;
         goto out;
+    }
+    if (w->nln) {                                /* 4.3 loans: the instance's loans armed (they settle at the borrower's next
+                                                    season end, MC 22/11 Q-L1), its VOID ones gone */
+        uint32_t i, k = 0;
+        for (i = 0; i < w->nln; i++) {
+            SmLoan l = w->ln[i];
+            if (!(l.kind & SM_LK_ARMED) && in_grp(s, &w->cl[l.borrower])) {
+                if (l.kind & SM_LK_VOID) continue;
+                l.kind |= SM_LK_ARMED;
+            }
+            w->ln[k++] = l;
+        }
+        w->nln = k;
     }
     np0 = w->np;
     {
@@ -1148,7 +1433,8 @@ int sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *o, SwcArena *a)
    as they are when their turn comes */
 static int cpu_kind(int k)
 {
-    return k == SM_K_SUMMER || k == SM_K_WINTER || k == SM_K_SUMMER_FREE || k == SM_K_WINTER_FREE || k == SM_K_RELEASE;
+    return k == SM_K_SUMMER || k == SM_K_WINTER || k == SM_K_SUMMER_FREE || k == SM_K_WINTER_FREE || k == SM_K_RELEASE
+           || k == SM_K_LOAN;
 }
 
 int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t from_seen, SmMoves *block)
@@ -1181,6 +1467,17 @@ int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t fr
                 if (y->n >= SM_SQUAD_CAP) return SM_E_STATE;
                 add(w, y, x);
                 p->club = m->from;
+            } else if (m->kind == SM_K_LOAN) {   /* (4.3: a CPU loan undone as a buy - the record gone, the fee back; no
+                                                    sold_starters: a loan never counted one) */
+                SmClub *y = &w->cl[m->to], *s = &w->cl[m->from];
+                if (s->n >= SM_SQUAD_CAP) return SM_E_STATE;
+                loan_end(w, p);
+                rem(w, y, x);
+                y->cash += m->price;
+                y->arrivals--;
+                add(w, s, x);
+                s->cash -= m->price;
+                p->club = m->from;
             } else {                             /* a purchase or a free signing: back to the seller / the free agents */
                 SmClub *y = &w->cl[m->to];
                 rem(w, y, x);
@@ -1200,6 +1497,7 @@ int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t fr
         }
     }
     if (to >= 0 && w->cl[to].n >= SM_SQUAD_CAP) return SM_E_STATE;
+    if (on_loan(p)) loan_end(w, p);              /* (4.3: the human took a player on loan - the loan ends) */
     if (p->club >= 0) {
         SmClub *s = &w->cl[p->club];
         if (to >= 0 && !(p->flags & SM_F_LISTED)) s->sold_starters++;
@@ -1344,6 +1642,7 @@ int sm_note_gone(SmWorld *w, uint32_t pid, int32_t from_seen)
         || is_human(w, (uint32_t)from_seen) || w->pl[x].club == SM_RETIRED) return SM_E_ARG;
     p = &w->pl[x];
     if (p->club != from_seen) return SM_E_STATE;
+    if (on_loan(p)) loan_end(w, p);              /* (4.3: gone on loan - the loan ends, no money) */
     rem(w, &w->cl[from_seen], x);
     p->club = SM_RETIRED;
     p->flags &= (uint8_t)~SM_F_LISTED;
@@ -1472,8 +1771,14 @@ static int promote(SmWorld *w, const SmTable *t, const uint32_t *tabi, const uin
                     w->cl[mv[i]].div = (int16_t)bd;
                 }
             }
-            for (i = 0; i < plan[p].nd; i++) relevel(w, &w->cl[pd[plan[p].d0 + i]]);
-            for (i = 0; i < plan[p].nu; i++) relevel(w, &w->cl[pu[plan[p].u0 + i]]);
+            for (i = 0; i < plan[p].nd; i++) {   /* (4.3 loans: the place's level changed - plevel, _down) */
+                relevel(w, &w->cl[pd[plan[p].d0 + i]]);
+                w->cl[pd[plan[p].d0 + i]].place |= SM_PLACE_DOWN;
+            }
+            for (i = 0; i < plan[p].nu; i++) {
+                relevel(w, &w->cl[pu[plan[p].u0 + i]]);
+                w->cl[pu[plan[p].u0 + i]].place |= SM_PLACE_UP;
+            }
         }
     }
     swc_reset(a, mark);
@@ -1498,7 +1803,7 @@ static int32_t transfer_share(const SmWorld *w, const SmClub *c, const int32_t *
    purpose consumed in club index / arrival order (SmSeasonEnd.rng keeps it between slices): any slices give the moves
    and hashes of the one call, and a country's results never depend on the other countries' ends (only the pids of
    the new players do). */
-enum { SE_AGE = 1, SE_CONTRACT, SE_MEDIANS, SE_MONEY, SE_LISTS };
+enum { SE_AGE = 1, SE_CONTRACT, SE_MEDIANS, SE_MONEY, SE_LISTS, SE_LOANS };   /* (SE_LOANS: first, 4.3) */
 
 static int cset_has(const SmSeasonEnd *s, uint32_t co) { return co < SM_MKT_NCO && (s->cset[co >> 3] >> (co & 7u) & 1u); }
 
@@ -1533,13 +1838,14 @@ static void se_enter(const SmWorld *w, SmSeasonEnd *s, uint32_t from)
 static uint32_t se_need(const SmWorld *w, const SmSeasonEnd *s)
 {
     uint32_t i, n = 0, co, g;
-    int all = s->native && !se_round2(w, s);     /* (a native end's round 1: every group's money is still to do) */
+    int all = (s->native && !se_round2(w, s)) || s->phase == SE_LOANS;   /* (a native end's round 1, or the loans'
+                                                    settle before every group: every group's money is still to do) */
     if (!s->phase) return 0;
     for (i = 0; i < w->nc; i++) {
         co = w->cl[i].lcountry;
         if (co < w->nco) { if (!cset_has(s, co)) continue; g = co; }
         else { if (!s->native) continue; g = SM_SE_NATIVE; }
-        if (s->phase <= SE_MONEY && (all || g > s->grp || (g == s->grp && (s->phase < SE_MONEY || i >= s->next))))
+        if ((s->phase <= SE_MONEY || s->phase == SE_LOANS) && (all || g > s->grp || (g == s->grp && (s->phase < SE_MONEY || i >= s->next))))
             n += SM_YOUTH_MIN + SM_YOUTH_N - 1;
     }
     return n + SM_SE_FILL_LIMIT;                 /* (the last pass's fills, entering SE_LISTS: at most the reserve) */
@@ -1578,6 +1884,7 @@ static int age_one(SmWorld *w, SmSeasonEnd *s, uint32_t i, SmMoves *o)
     }
     if (ret || (p->club == SM_FA && (ag >= SM_FA_RETIRE_AGE || (int32_t)s->cs - (int32_t)p->fa_since >= 1))) {
         if ((e = moves_add_s(o, w, s->cs, SM_K_RETIRE, SM_R_AGE, i, p->club, SM_RETIRED, 0))) return e;
+        if (on_loan(p)) loan_end(w, p);          /* (4.3: retired on loan - the loan ends, no money) */
         if (p->club >= 0) rem(w, &w->cl[p->club], i);
         p->club = SM_RETIRED;
     }
@@ -1634,6 +1941,8 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
     for (i = 0; i < SM_MKT_NCO / 8; i++) s->cset[i] = bits[i];
     s->native = native ? 1u : 0u; s->cs = (uint16_t)cs; s->pad = 0;
     se_enter(w, s, 0);
+    if (w->nln) s->phase = SE_LOANS, s->next = 0;   /* (4.3: the armed loans settle first - after the promotions,
+                                                    before the ageing; then the first group again, se_enter) */
     w->open = 2;
 out:
     swc_reset(a, mark);
@@ -1646,10 +1955,51 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
     uint32_t mark, i, j, k, done = 0, cost;
     int e = SM_OK;
     if (!w || !s || !o || !a || !s->smed) return SM_E_ARG;
-    if (s->phase < SE_AGE || s->phase > SE_LISTS || w->open != 2) return SM_E_STATE;
+    if (s->phase < SE_AGE || s->phase > SE_LOANS || w->open != 2) return SM_E_STATE;
     pf = &sm_profiles[w->profile];
     if (w->cap - w->np < se_need(w, s)) return SM_E_FULL;   /* (the youngsters still to come, before any change) */
     mark = a->used;
+    if (s->phase == SE_LOANS) {                  /* 4.3 (C6 settle, oracle_i loan_settle): the ARMED loans whose borrower
+                                                    ends now (its league country in cset; at a native end the clubs with
+                                                    no league too), in deal order - OBLIG_COND met (STAY_UP: not relegated
+                                                    at this end; PLACE: final place < arg) or RIGHT taken (the player in
+                                                    the borrower's XI and the cash): LOAN_BUY, the price paid, he stays;
+                                                    else LOAN_END, back to the parent (over SM_SQUAD_MAX: its release).
+                                                    One item (MC: about nln units) */
+        uint32_t k = 0;
+        done += w->nln ? w->nln : 1u;
+        for (i = 0; i < w->nln; i++) {
+            SmLoan l = w->ln[i];
+            SmClub *b = &w->cl[l.borrower], *par = &w->cl[l.parent];
+            uint32_t x = find_pid(w, l.pid), co = b->lcountry, kd = l.kind & SM_LK_KIND;
+            int met = 0;
+            if (!(l.kind & SM_LK_ARMED) || !(co < w->nco ? cset_has(s, co) : s->native)) { w->ln[k++] = l; continue; }
+            if (kd == SM_LOAN_OBLIG_COND)
+                met = l.cond == SM_LC_STAY_UP ? !(b->place & SM_PLACE_DOWN)
+                    : l.cond == SM_LC_PLACE ? co < w->nco && b->nplace && (b->place & SM_PLACE_MASK) < l.arg : 0;
+            else if (kd == SM_LOAN_RIGHT) {
+                uint32_t ids[11], n = xi_ids(w, b, ids);
+                met = in_list(ids, n, x) && b->cash >= l.price;
+            }
+            w->pl[x].fa_since = 0;
+            if (met) {
+                b->cash -= l.price;
+                par->cash += l.price;
+                e = moves_add_s(o, w, s->cs, SM_K_LOAN_BUY, kd == SM_LOAN_RIGHT ? SM_R_RIGHT : SM_R_STAY_UP + l.cond - 1u,
+                                x, l.parent, l.borrower, l.price);
+            } else {
+                if (par->n >= SM_SQUAD_CAP) { e = SM_E_STATE; goto out; }
+                rem(w, b, x);
+                add(w, par, x);
+                w->pl[x].club = (int16_t)l.parent;
+                e = moves_add_s(o, w, s->cs, SM_K_LOAN_END, SM_R_RETURN, x, l.borrower, l.parent, 0);
+                if (!e && par->n > SM_SQUAD_MAX) e = release(w, par, o);
+            }
+            if (e) { for (i++; i < w->nln; i++) w->ln[k++] = w->ln[i]; w->nln = k; goto out; }
+        }
+        w->nln = k;
+        se_enter(w, s, 0);
+    }
     for (;;) {
         if (s->phase == SE_AGE && s->next >= w->nc + (s->grp == SM_SE_NATIVE ? 1u : 0u)) {
             s->phase = SE_CONTRACT; s->next = 0;
@@ -1798,7 +2148,8 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             for (j = 0; j < m; j++) ids[j] = c->players[j];
             for (j = 0; j < m; j++) {
                 SmPlayer *p = &w->pl[ids[j]];
-                if (in_list(x, nx, ids[j]) || c->n <= SM_SQUAD_MIN || c->rc[p->role] <= ROLE_MIN[p->role]) continue;
+                if (in_list(x, nx, ids[j]) || c->n <= SM_SQUAD_MIN || c->rc[p->role] <= ROLE_MIN[p->role] || on_loan(p))
+                    continue;
                 if (!chance(&s->rng[0], pf->contract16)) continue;
                 rem(w, c, ids[j]);
                 p->club = SM_FA;
