@@ -72,6 +72,8 @@ typedef struct {
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot, ngdr;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
     int nslots, nt_used, ko_used, v4_used;
+    int cur_conf, cur_from_confed, nexcl;   /* the competition being compiled: its confederation (CONFS index), participants.from "confed", the excluded nations' slots */
+    uint16_t excl[24];
     int nwm;                    /* window_mds ranges seen (GAP-3): one per (confederation, window, stage), checked for overlap at the end */
     struct { char conf[16], win[24], stage[96]; int a, b; } wm[128];
     const char *pending_stage;   /* the first schedule:"pending" stage (a real build refuses it) */
@@ -589,6 +591,7 @@ static int comp_nations(C *c, int ci, int depth)
     JNode *p = json_get(c->comps[ci], "participants"), *src;
     if (!p || p->type != J_OBJ || depth > 4) return 0;
     if (json_get(p, "nations")) return 1;
+    if (json_get(p, "from") && json_get(p, "from")->type == J_STR && !strcmp(json_get(p, "from")->str, "confed")) return 1;   /* GAP-1: the confederation's nations */
     src = json_get(p, "source");
     if (src && src->type == J_ARR && src->child && src->child->type == J_STR) {
         int k = find_comp(c, src->child->str);
@@ -980,6 +983,15 @@ static void nt_paths(C *c, JNode *r, const char *rp, long ties, int round, JNode
     c->ko_used = c->v4_used = 1;
 }
 
+/* GAP-1: one KOEN WIN row (+ one SKIP row per excluded slot) = the window lo..hi of confederation `conf`'s ranking */
+static void put_window(C *c, int stage, int conf, int lo, int hi, int sel, const uint16_t *ex, int nex)
+{
+    int k;
+    put_koen(c, stage, SWC_KOEN_WIN, 0, conf, 0xFFFF, lo, hi, hi - lo + 1, sel);
+    for (k = 0; k < nex; k++) put_koen(c, stage, SWC_KOEN_SKIP, 0, ex[k], 0xFFFF, 1, 0, 1, sel);
+    c->v4_used = 1;
+}
+
 /* the array form of a stage's `entrants`: selectors over group positions / the interim overall ranking; encodes KOEN rows */
 static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur_stage)
 {
@@ -1005,6 +1017,18 @@ static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur
             }
             if (json_get(s, "count")) { JNode *cc = json_get(s, "count"); if (cc->type != J_NUM || (int)cc->num != ns->n) ERR(cc, p2, "selector %d: count says %d, nations lists %d", si, cc->type == J_NUM ? (int)cc->num : -1, ns->n); }
             total += ns->n;
+            ref_check(c, json_get(s, "ref"), p2, "entrants selector");
+            unknown_keys(c, s, p2);
+            continue;
+        }
+        if (json_get(s, "nations_rank")) {                   /* GAP-1: "A-B" of the competition's own confederation's ranking at the draw week, participants.exclude removed first */
+            JNode *nr = json_get(s, "nations_rank"), *cc = json_get(s, "count");
+            int a2 = 0, b2 = 0;
+            if (nr->type != J_STR || !positions(nr->str, &a2, &b2) || a2 < 1 || b2 < a2 || b2 > 255) { ERR(nr, p2, "selector %d: nations_rank is \"A-B\" (places of the ranking, 1 <= A <= B <= 255)", si); bad = 1; continue; }
+            if (c->cur_conf < 0 || !c->cur_from_confed) { ERR(nr, p2, "selector %d: nations_rank needs a competition with participants from \"confed\" (its confederation's ranking)", si); bad = 1; continue; }
+            if (!cc || cc->type != J_NUM || (int)cc->num != b2 - a2 + 1) { ERR(s, p2, "selector %d: count says %d, the window %d-%d holds %d", si, cc && cc->type == J_NUM ? (int)cc->num : -1, a2, b2, b2 - a2 + 1); bad = 1; }
+            put_window(c, cur_stage, c->cur_conf, a2, b2, si, c->excl, c->nexcl);
+            total += b2 - a2 + 1;
             ref_check(c, json_get(s, "ref"), p2, "entrants selector");
             unknown_keys(c, s, p2);
             continue;
@@ -1835,11 +1859,11 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
 
     if ((parts = need(c, cp, "participants", J_OBJ, path))) {
         JNode *cnt = need(c, parts, "count", J_NUM, path), *list = opt(c, parts, "clubs", J_ARR, path),
-              *from = opt(c, parts, "from", J_STR, path), *nlist = opt(c, parts, "nations", J_ARR, path);
+              *from = opt(c, parts, "from", J_STR, path), *nlist = opt(c, parts, "nations", J_ARR, path), *rw;
         pathf(p2, sizeof p2, "%s.participants", path);
         if (int_in(c, cnt, "count", p2, 2, c->max_teams, &x)) teams = (int)x;
         if (nlist && list) ERR(parts, p2, "'nations' and 'clubs' are exclusive in one competition");
-        else if (!list == !from && !nlist) ERR(parts, p2, "give either 'clubs' (a fixed list), 'nations' or 'from': \"link\"");
+        else if (!list == !from && !nlist) ERR(parts, p2, "give either 'clubs' (a fixed list), 'nations' or 'from': \"link\" / \"confed\"");
         if (nlist) {
             JNode *m;
             int i = 0;
@@ -1856,7 +1880,24 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 if (sl >= 0) { uint16_t u = (uint16_t)sl; bput(&c->natn, &u, 2); rec.nentr++; }
             }
         }
-        if (from && strcmp(from->str, "link")) ERR(from, p2, "'from' must be \"link\" (entrants come from other competitions' outcomes)");
+        c->cur_from_confed = 0; c->nexcl = 0; c->cur_conf = country ? enum_of(country->str, CONFS, 6) : -1;
+        if (from && !strcmp(from->str, "confed")) {                          /* GAP-1: the confederation's nations in the registry, `exclude` removed, narrowed by the stages' rank windows */
+            JNode *cf = opt(c, parts, "confed", J_STR, p2), *ex = opt(c, parts, "exclude", J_ARR, p2), *m;
+            if (!(rec.flags & SWC_CF_NATIONS)) ERR(from, p2, "'from': \"confed\" belongs to a nations competition");
+            if (!cf || !country || strcmp(cf->str, country->str)) ERR(parts, p2, "from \"confed\": 'confed' must be the competition's own confederation (country)");
+            else c->cur_from_confed = 1;
+            for (m = ex ? ex->child : NULL; m; m = m->next) {
+                int sl = m->type == J_STR && c->ntreg ? nt_slot(c, m->str) : -1;
+                if (sl < 0) { ERR(m, p2, "exclude: \"%s\" is not in the NT registry", m->type == J_STR ? m->str : "?"); continue; }
+                if (c->nexcl < 24) c->excl[c->nexcl++] = (uint16_t)sl;
+            }
+            if (nlist) ERR(nlist, p2, "'nations' and from \"confed\" are exclusive");
+            c->v4_used = 1;
+        } else if (from && strcmp(from->str, "link")) ERR(from, p2, "'from' must be \"link\" or \"confed\" (entrants come from other competitions' outcomes / the confederation's ranking)");
+        if (from && (rw = opt(c, parts, "rank_window", J_STR, p2))) {          /* informational: the stage's `nations_rank` selector carries the rows */
+            int a2, b2;
+            if (!positions(rw->str, &a2, &b2)) ERR(rw, p2, "rank_window \"%s\": write 'A-B' (places of the ranking at the draw week)", rw->str);
+        }
         {
             JNode *src = opt(c, parts, "source", J_ARR, p2), *q;
             if (src && !from) ERR(src, p2, "'source' goes with \"from\": \"link\"");
@@ -1951,6 +1992,8 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 if (*nall == first_stage) nt_entrants(c, entrants, sp, s.teams, (int)(c->stag.n / sizeof(SwcStage)));
                 else s.teams = (uint16_t)nt_entrants(c, entrants, sp, 0, (int)(c->stag.n / sizeof(SwcStage)));   /* a later stage: its selectors say who plays */
                 entrants = NULL;
+            } else if (!entrants && c->cur_from_confed && *nall == first_stage && (rec.flags & SWC_CF_NATIONS) && s.teams) {
+                put_window(c, (int)(c->stag.n / sizeof(SwcStage)), c->cur_conf, 1, s.teams, 0, c->excl, c->nexcl);   /* the whole confederation (count nations) */
             } else entrants = opt(c, st, "entrants", J_STR, sp);
             if (entrants) {           /* "table#3-6" inside this competition */
                 char *hash = strchr(entrants->str, '#');

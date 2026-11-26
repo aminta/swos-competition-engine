@@ -253,6 +253,8 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         int linked = 0;
         if (!(cc->flags & SWC_CF_NATIONS) || cc->nentr) continue;
         for (k = 0; k < s->nsrce; k++) linked |= s->srce[k].comp == i;
+        for (k = 0; k < s->nkoen; k++)                                 /* GAP-1: a confederation's own nations: a KOEN WIN window on one of its stages */
+            linked |= s->koen[k].kind == SWC_KOEN_WIN && s->koen[k].stage >= cc->first_stage && s->koen[k].stage < (uint32_t)cc->first_stage + cc->nstages;
         if (!linked) return SWC_E_TRUNC;
     }
     for (i = 0; i < s->nntcp; i++) {
