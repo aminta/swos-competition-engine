@@ -275,7 +275,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         }
         for (i = 0; i < s->nkoen; i++) {
             const SwcKoen *k = &s->koen[i];
-            if (k->stage >= nstg || k->kind > SWC_KOEN_RESULT) return SWC_E_RANGE;
+            if (k->stage >= nstg || k->kind > SWC_KOEN_SKIP) return SWC_E_RANGE;
             if (k->sel > 7) {                                          /* EXCL / FILL (engine_min 4): RANK, `from` = a GROUPS stage */
                 if (!v4 || k->kind != SWC_KOEN_RANK || !SWC_KOEN_EXCL(k->sel)) return SWC_E_RESERVED;
                 if (k->from >= nstg || s->stages[k->from].type != SWC_ST_GROUPS || k->league >= s->ncomps || k->rank_lo < 1 ||
@@ -288,6 +288,17 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             } else if (k->kind == SWC_KOEN_BEST) {
                 if (k->from >= nstg || k->league >= nrk || k->rank_lo < 1 || k->rank_lo > 2 || !k->pos_mask || k->count < 1) return SWC_E_RANGE;
                 if (k->rank_hi) return SWC_E_RESERVED;
+            } else if (k->kind == SWC_KOEN_WIN) {                      /* GAP-1 (engine_min 4) */
+                if (!v4) return SWC_E_RESERVED;
+                if (k->from > 5 || k->rank_lo < 1 || k->rank_hi < k->rank_lo || k->count != k->rank_hi - k->rank_lo + 1) return SWC_E_RANGE;
+                if (k->league != 0xFFFF || k->pos_mask) return SWC_E_RESERVED;
+            } else if (k->kind == SWC_KOEN_SKIP) {
+                uint32_t w = 0, j;
+                if (!v4) return SWC_E_RESERVED;
+                if (k->rank_lo != 1 || k->count != 1) return SWC_E_RANGE;
+                if (k->league != 0xFFFF || k->pos_mask || k->rank_hi) return SWC_E_RESERVED;
+                for (j = 0; j < s->nkoen; j++) w += s->koen[j].stage == k->stage && s->koen[j].kind == SWC_KOEN_WIN && s->koen[j].sel == k->sel;
+                if (w != 1) return SWC_E_RANGE;                       /* a SKIP names exactly one WIN selector of its stage */
             } else if (k->kind == SWC_KOEN_FIXED) {
                 if (k->rank_lo < 1 || k->count != 1) return SWC_E_RANGE;
                 if (k->league != 0xFFFF || k->pos_mask || k->rank_hi) return SWC_E_RESERVED;
@@ -411,7 +422,7 @@ SwcStatus swc_spec_check_nations(const SwcSpec *s, uint32_t nslots)
     for (i = 0; i < s->nnatn; i++) if (s->natn[i] >= nslots) return SWC_E_NTREG;
     for (i = 0; i < s->nkodr; i++)
         if (s->kodr[i].kind == SWC_KODR_PAIR && (s->kodr[i].a >= nslots || s->kodr[i].b >= nslots)) return SWC_E_NTREG;
-    for (i = 0; i < s->nkoen; i++) if (s->koen[i].kind == SWC_KOEN_FIXED && s->koen[i].from >= nslots) return SWC_E_NTREG;
+    for (i = 0; i < s->nkoen; i++) if ((s->koen[i].kind == SWC_KOEN_FIXED || s->koen[i].kind == SWC_KOEN_SKIP) && s->koen[i].from >= nslots) return SWC_E_NTREG;
     for (i = 0; i < s->nnpot; i++) if ((s->npot[i].flags & SWC_POT_PIN) && s->npot[i].ref >= nslots) return SWC_E_NTREG;
     return SWC_OK;
 }

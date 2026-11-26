@@ -230,6 +230,21 @@ static void po(const char *path)
     TPAIR_ROW(0x0300, 0x0201, 3, SWC_E_RANGE, 0);                     /* a third slot with b's group set */
     TPAIR_ROW(0x0300, 0x0C01, 0x00FF, SWC_E_RANGE, 0);                /* b group 12 */
     TPAIR_ROW(0x0300, 0x0001, 3, SWC_E_RESERVED, 1);                  /* engine_min 3 */
+#define KROW(KIND, POS, FROM, LEAGUE, LO, HI, CNT, SEL, V3) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_KOEN, &off, &len, &at)); \
+        kotmp[off + 4 * 12 + 2] = KIND; kotmp[off + 4 * 12 + 3] = POS; SWC_BE_WRITE_U16(kotmp + off + 4 * 12 + 4, FROM); SWC_BE_WRITE_U16(kotmp + off + 4 * 12 + 6, LEAGUE); \
+        kotmp[off + 4 * 12 + 8] = LO; kotmp[off + 4 * 12 + 9] = HI; kotmp[off + 4 * 12 + 10] = CNT; kotmp[off + 4 * 12 + 11] = SEL; \
+        if (V3) SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT3); rehash(kotmp, n); } while (0)
+    /* KOEN WIN (GAP-1, engine_min 4): the window lo..hi of a confederation's ranking, count = hi - lo + 1 (row 4 rewritten; SKIP needs a WIN row of its selector in its stage, so alone it is refused) */
+    KROW(SWC_KOEN_WIN, 0, 3, 0xFFFF, 14, 35, 22, 0, 0); CHECK(open_ko(kotmp, n) == SWC_OK);
+    KROW(SWC_KOEN_WIN, 0, 6, 0xFFFF, 14, 35, 22, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);          /* confederation 6 */
+    KROW(SWC_KOEN_WIN, 0, 3, 0xFFFF, 0, 35, 36, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);           /* window from 0 */
+    KROW(SWC_KOEN_WIN, 0, 3, 0xFFFF, 35, 14, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);           /* hi < lo */
+    KROW(SWC_KOEN_WIN, 0, 3, 0xFFFF, 14, 35, 21, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);          /* count off by one */
+    KROW(SWC_KOEN_WIN, 1, 3, 0xFFFF, 14, 35, 22, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);       /* pos_mask */
+    KROW(SWC_KOEN_WIN, 0, 3, 0, 14, 35, 22, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);            /* league */
+    KROW(SWC_KOEN_WIN, 0, 3, 0xFFFF, 14, 35, 22, 0, 1); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);       /* engine_min 3 */
+    KROW(SWC_KOEN_SKIP, 0, 5, 0xFFFF, 1, 0, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);            /* a SKIP with no WIN selector */
+    KROW(7, 0, 5, 0xFFFF, 1, 0, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);                         /* KOEN kind 7 */
     TWIN(SWC_S_ROUN, 8, 4, 2, 0x0201, SWC_E_RANGE);                 /* PATHS legs 2 */
     TWIN(SWC_S_ROUN, 8, 4, 0, 3, SWC_E_RANGE);                      /* PATHS round 0 odd ties */
     TWIN(SWC_S_ROUN, 8, 5, 0, 2, SWC_E_RANGE);                      /* PATHS round 1 != half of round 0 */

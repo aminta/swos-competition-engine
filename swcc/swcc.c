@@ -1007,6 +1007,34 @@ static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur
             unknown_keys(c, s, p2);
             continue;
         }
+        if (json_get(s, "window")) {                         /* GAP-1: a window of the FIFA ranking at the draw week, one confederation, some nations removed first */
+            JNode *w = json_get(s, "window"), *cf = w->type == J_OBJ ? json_get(w, "confed") : NULL, *lo = w->type == J_OBJ ? json_get(w, "lo") : NULL,
+                  *hi = w->type == J_OBJ ? json_get(w, "hi") : NULL, *ex = w->type == J_OBJ ? json_get(w, "exclude") : NULL, *m;
+            static const char *const CONFS[6] = { "uefa", "caf", "conmebol", "concacaf", "afc", "ofc" };
+            int ci = -1, k, a, b;
+            if (w->type != J_OBJ || !cf || cf->type != J_STR || !lo || lo->type != J_NUM || !hi || hi->type != J_NUM) {
+                ERR(w, p2, "selector %d: window is {confed, lo, hi[, exclude]}", si); bad = 1; continue; }
+            for (k = 0; k < 6; k++) if (!strcmp(cf->str, CONFS[k])) ci = k;
+            a = (int)lo->num; b = (int)hi->num;
+            if (ci < 0) { ERR(cf, p2, "selector %d: confed is one of uefa caf conmebol concacaf afc ofc", si); bad = 1; continue; }
+            if (a < 1 || b < a || b > 255) { ERR(w, p2, "selector %d: window lo..hi is 1 <= lo <= hi <= 255", si); bad = 1; continue; }
+            if (json_get(s, "count")) { JNode *cc = json_get(s, "count"); if (cc->type != J_NUM || (int)cc->num != b - a + 1) { ERR(cc, p2, "selector %d: count says %d, the window holds %d", si, cc->type == J_NUM ? (int)cc->num : -1, b - a + 1); bad = 1; } }
+            put_koen(c, cur_stage, SWC_KOEN_WIN, 0, ci, 0xFFFF, a, b, b - a + 1, si);
+            c->v4_used = 1;
+            if (ex) {
+                if (ex->type != J_ARR) { ERR(ex, p2, "selector %d: exclude is a list of FIFA codes", si); bad = 1; }
+                else for (m = ex->child; m; m = m->next) {
+                    int sl = 0;
+                    if (m->type != J_STR) { ERR(m, p2, "selector %d: a FIFA code is a string", si); continue; }
+                    if (c->ntreg) { sl = nt_slot(c, m->str); if (sl < 0) { ERR(m, p2, "selector %d: \"%s\" is not in the NT registry", si, m->str); sl = 0; } }
+                    put_koen(c, cur_stage, SWC_KOEN_SKIP, 0, sl, 0xFFFF, 1, 0, 1, si);
+                }
+            }
+            total += b - a + 1;
+            ref_check(c, json_get(s, "ref"), p2, "entrants selector");
+            unknown_keys(c, s, p2);
+            continue;
+        }
         from = need(c, s, "from", J_STR, p2);
         cnt = need(c, s, "count", J_NUM, p2);
         if (!int_in(c, cnt, "count", p2, 1, 64, &n)) bad = 1;

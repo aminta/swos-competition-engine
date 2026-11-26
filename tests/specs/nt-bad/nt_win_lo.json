@@ -1,0 +1,284 @@
+{
+ "schema": "swc/1",
+ "id": "test.ntwin",
+ "host_world": 9,
+ "languages": [
+  "it",
+  "en",
+  "fr",
+  "de"
+ ],
+ "countries": {
+  "TST": {
+   "names": {
+    "it": "TESTLANDIA",
+    "en": "TESTLAND",
+    "fr": "TESTLANDE",
+    "de": "TESTLAND"
+   }
+  }
+ },
+ "clubs": [],
+ "nt_registry": {
+  "file": "swnt_slots.json",
+  "hash": "0badf00d"
+ },
+ "competitions": [
+  {
+   "id": "nt.l.a",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "en": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "fr": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "de": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ]
+   },
+   "participants": {
+    "count": 16,
+    "nations": [
+     "ALB",
+     "ARM",
+     "AUT",
+     "BEL",
+     "CRO",
+     "DEN",
+     "ESP",
+     "FRA",
+     "CZE",
+     "FIN",
+     "GRE",
+     "HUN",
+     "ISL",
+     "ISR",
+     "NOR",
+     "POL"
+    ]
+   },
+   "stages": [
+    {
+     "id": "league",
+     "type": "groups",
+     "groups": 4,
+     "legs": 2,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for"
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2026-09",
+       "w2026-11"
+      ],
+      "days_per_md": 3
+     },
+     "group_nations": [
+      [
+       "ALB",
+       "ARM",
+       "AUT",
+       "BEL"
+      ],
+      [
+       "CRO",
+       "DEN",
+       "ESP",
+       "FRA"
+      ],
+      [
+       "CZE",
+       "FIN",
+       "GRE",
+       "HUN"
+      ],
+      [
+       "ISL",
+       "ISR",
+       "NOR",
+       "POL"
+      ]
+     ]
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "league",
+     "positions": "1",
+     "tag": "qualified"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ],
+   "deductions": [
+    {
+     "nation": "ALB",
+     "points": 3,
+     "ref": {
+      "doc": "Disciplinary decision",
+      "article": "CEDB decision",
+      "url": "https://example.org/d.pdf"
+     }
+    }
+   ]
+  },
+  {
+   "id": "nt.win",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "KO",
+     "KO"
+    ],
+    "en": [
+     "KO",
+     "KO"
+    ],
+    "fr": [
+     "KO",
+     "KO"
+    ],
+    "de": [
+     "KO",
+     "KO"
+    ]
+   },
+   "participants": {
+    "count": 8,
+    "from": "link",
+    "source": [
+     "nt.l.a"
+    ]
+   },
+   "stages": [
+    {
+     "id": "r1",
+     "type": "knockout",
+     "entrants": [
+      {
+       "window": {
+        "confed": "uefa",
+        "lo": 0,
+        "hi": 8,
+        "exclude": [
+         "ESP",
+         "FRA"
+        ]
+       },
+       "count": 4,
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      },
+      {
+       "window": {
+        "confed": "uefa",
+        "lo": 20,
+        "hi": 23
+       },
+       "count": 4,
+       "ref": {
+        "doc": "Test regulations",
+        "article": "Art. 1",
+        "url": "https://example.org/reg.pdf"
+       }
+      }
+     ],
+     "rounds": [
+      {
+       "ties": 4,
+       "legs": 2,
+       "home": "lower_league_first_leg",
+       "pairing": "seeded",
+       "decider": [
+        "aggregate",
+        "extra_time",
+        "penalties"
+       ],
+       "draw": {
+        "pots": [
+         {
+          "id": "higher",
+          "selectors": [
+           0
+          ]
+         },
+         {
+          "id": "lower",
+          "selectors": [
+           1
+          ]
+         }
+        ],
+        "leg1_host": "lower_league",
+        "ref": {
+         "doc": "Test regulations",
+         "article": "Art. 1",
+         "url": "https://example.org/reg.pdf"
+        }
+       }
+      },
+      {
+       "ties": 2,
+       "legs": 1,
+       "home": "neutral",
+       "pairing": "draw",
+       "decider": [
+        "extra_time",
+        "penalties"
+       ]
+      },
+      {
+       "ties": 1,
+       "legs": 1,
+       "home": "neutral",
+       "pairing": "draw",
+       "decider": [
+        "penalties"
+       ]
+      }
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2027-03"
+      ],
+      "days_per_md": 3
+     }
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "r1",
+     "positions": "1",
+     "tag": "champion"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
+  }
+ ],
+ "_expect": "window lo..hi"
+}
