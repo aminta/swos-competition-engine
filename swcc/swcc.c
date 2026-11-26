@@ -72,6 +72,7 @@ typedef struct {
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot, ngdr;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
     int nslots, nt_used, ko_used, v4_used;
+    int cur_ci;                 /* the competition being compiled (index) */
     int cur_rw_lo, cur_rw_hi, cur_link;     /* participants from "link" + rank_window "A-B" (GAP-1b): the window, the first source competition (index, -1 none) */
     int cur_conf, cur_from_confed, nexcl;   /* the competition being compiled: its confederation (CONFS index), participants.from "confed", the excluded nations' slots */
     uint16_t excl[24];
@@ -1136,7 +1137,7 @@ static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur
                 if (rix2 < 0) ERR(s, p2, "selector %d: order_by names a ranking of the world's 'rankings'", si);
                 if (src_stage < 0) { ERR(from, p2, "selector %d: no stage \"%s\" in %s", si, colon + 1, cid); bad = 1; }
                 else if (n != ((const StageInfo *)c->stinfo)[src_stage].last_ties) { ERR(cnt, p2, "selector %d: the stage's last round has %d ties, count says %ld", si, ((const StageInfo *)c->stinfo)[src_stage].last_ties, n); bad = 1; }
-                if (src_stage >= 0 && rix2 >= 0 && take2) put_koen(c, cur_stage, SWC_KOEN_RESULT, 0, src_stage, rix2, take2, 0, (int)n, si);
+                if (src_stage >= 0 && rix2 >= 0 && take2) { put_koen(c, cur_stage, SWC_KOEN_RESULT, k != c->cur_ci ? k + 1 : 0, src_stage, rix2, take2, 0, (int)n, si); if (k != c->cur_ci) c->v4_used = 1; }   /* (pos_mask = the source's comp + 1 when it is another competition: engine_min 4) */
                 json_get(s, "group_pos");
             } else if (json_get(s, "take")) {                  /* the n best / worst at a group position across the groups, ordered by a ranking */
                 JNode *tk = json_get(s, "take"), *nn = json_get(s, "n"), *ob = json_get(s, "order_by");
@@ -1865,6 +1866,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
     SwcComp rec;
     int k, teams = 0, first_stage = *nall;
     long x;
+    c->cur_ci = ci;
     memset(&rec, 0, sizeof rec);
     rec.entr = (uint16_t)(c->entr.n / 2);
     pathf(path, sizeof path, "competitions[%d]", ci);
@@ -2061,7 +2063,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                         ((const StageInfo *)c->stinfo)[src_stage].last_ties, win + ((const StageInfo *)c->stinfo)[src_stage].last_ties, (int)s.teams);
                 else {
                     put_window(c, here, c->cur_conf, c->cur_rw_lo, c->cur_rw_hi, 0, c->excl, c->nexcl);
-                    put_koen(c, here, SWC_KOEN_RESULT, 0, src_stage, rix, 1, 0, ((const StageInfo *)c->stinfo)[src_stage].last_ties, 1);
+                    put_koen(c, here, SWC_KOEN_RESULT, c->cur_link + 1, src_stage, rix, 1, 0, ((const StageInfo *)c->stinfo)[src_stage].last_ties, 1);
                 }
             } else entrants = opt(c, st, "entrants", J_STR, sp);
             if (entrants) {           /* "table#3-6" inside this competition */
