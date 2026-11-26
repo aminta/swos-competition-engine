@@ -573,7 +573,7 @@ void swcc_set_nt_registry(const char *json, size_t len)
     if (json) { g_ntreg = (char *)malloc(len + 1); if (g_ntreg) { memcpy(g_ntreg, json, len); g_ntreg[len] = 0; g_ntreg_len = len; } }
 }
 
-static const char *const CONFS[] = { "UEFA", "CAF", "CONMEBOL", "CONCACAF", "AFC", "OFC" };
+static const char *const CONFS[] = { "UEFA", "CAF", "CONMEBOL", "CONCACAF", "AFC", "OFC", "FIFA" };   /* (FIFA: a world-level nations competition, the World Cup / the intercontinental play-off; index 6, never a confederation window)
 
 /* the registry slot of a FIFA code, -1 when unknown */
 static int nt_slot(C *c, const char *code)
@@ -1549,6 +1549,7 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
     if ((v = opt(c, st, "pots", J_OBJ, sp))) {
         JNode *fr, *sn;
         pathf(p2, sizeof p2, "%s.pots", sp);
+        if (json_get(v, "ref")) ref_check(c, json_get(v, "ref"), p2, "pots");                 /* (validation only, 0 B) */
         if (!is_nt) ERR(v, p2, "pots.from \"fifa_ranking\" belongs to a nations competition");
         if (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) ERR(v, p2, "pots go on a groups or league_phase stage");
         JNode *rows = opt(c, v, "rows", J_ARR, p2), *pins = opt(c, v, "pins", J_ARR, p2);
@@ -1859,6 +1860,25 @@ static void nt_members(C *c, JNode *cp, int ci, SwcComp *rec, const char *path, 
     }
 }
 
+/* the edition template of a nations competition / of the spec (Difficolta nt-editions-roll-50.md; MC 27/11: validated here, passed through to the sidecar / the roll, NOT read by the exe, 0 B):
+   {period 1..8 (years between editions), edition >= 0, hosts [FIFA codes], centenary [FIFA codes]}; every code in the NT registry */
+static void template_check(C *c, JNode *t, const char *path)
+{
+    static const char *const LISTS[2] = { "hosts", "centenary" };
+    long x;
+    int k;
+    if (t->type != J_OBJ) { ERR(t, path, "template is an object {period, edition[, hosts, centenary]}"); return; }
+    if (!c->ntreg) ERR(t, path, "template needs the NT registry (swcc --nt-registry FILE)");
+    int_in(c, need(c, t, "period", J_NUM, path), "period", path, 1, 8, &x);
+    int_in(c, need(c, t, "edition", J_NUM, path), "edition", path, 0, 1000, &x);
+    for (k = 0; k < 2; k++) {
+        JNode *l = opt(c, t, LISTS[k], J_ARR, path), *m;
+        for (m = l ? l->child : NULL; m; m = m->next)
+            if (m->type != J_STR || (c->ntreg && nt_slot(c, m->str) < 0)) ERR(m, path, "template.%s: \"%s\" is not in the NT registry", LISTS[k], m->type == J_STR ? m->str : "?");
+    }
+    unknown_keys(c, t, path);
+}
+
 static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
 {
     JNode *cp = c->comps[ci], *id, *names, *kind, *country, *parts, *points, *stages, *outcomes, *modes, *level, *v;
@@ -1887,7 +1907,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
         c->nt_used = 1;
         if (!c->ntreg) ERR(cp, path, "a nations competition needs the NT registry (swcc --nt-registry FILE)");
         if (country) {
-            if (enum_of(country->str, CONFS, 6) < 0) ERR(country, path, "country \"%s\": a nations competition names its confederation (UEFA, CAF, CONMEBOL, CONCACAF, AFC, OFC)", country->str);
+            if (enum_of(country->str, CONFS, 7) < 0) ERR(country, path, "country \"%s\": a nations competition names its confederation (UEFA, CAF, CONMEBOL, CONCACAF, AFC, OFC) or FIFA (a world-level competition)", country->str);
             rec.country = str_add(c, country->str);
         }
     } else if (country) {
@@ -1926,7 +1946,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 if (sl >= 0) { uint16_t u = (uint16_t)sl; bput(&c->natn, &u, 2); rec.nentr++; }
             }
         }
-        c->cur_from_confed = 0; c->nexcl = 0; c->cur_conf = country ? enum_of(country->str, CONFS, 6) : -1;
+        c->cur_from_confed = 0; c->nexcl = 0; c->cur_conf = country ? enum_of(country->str, CONFS, 6) : -1;      /* (FIFA: none: no confederation window) */
         if (from && !strcmp(from->str, "confed")) {                          /* GAP-1: the confederation's nations in the registry, `exclude` removed, narrowed by the stages' rank windows */
             JNode *cf = opt(c, parts, "confed", J_STR, p2), *ex = opt(c, parts, "exclude", J_ARR, p2), *m;
             if (!(rec.flags & SWC_CF_NATIONS)) ERR(from, p2, "'from': \"confed\" belongs to a nations competition");
@@ -1975,6 +1995,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 { uint16_t u = (uint16_t)ix; bput(&c->entr, &u, 2); rec.nentr++; }
             }
         }
+        if (json_get(parts, "ref")) ref_check(c, json_get(parts, "ref"), p2, "participants");     /* (validation only: the citation of the membership rule; 0 B in the pack, MC 27/11) */
         unknown_keys(c, parts, p2);
     }
     if ((points = opt(c, cp, "points", J_OBJ, path))) {
@@ -2251,6 +2272,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                             }
                         }
                     }
+                    if (json_get(r, "ref")) ref_check(c, json_get(r, "ref"), rp, "round");          /* (validation only, 0 B: the citation of the round's rule) */
                     unknown_keys(c, r, rp);
                     bput(&c->roun, &rr, sizeof rr);
                     s.nrounds++;
@@ -2382,6 +2404,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
         bput(&c->reg, &rg, sizeof rg);
     } else WARN(cp, path, "no 'modes': the competition is offered in no game mode (every world should be playable in all modes)");
     if ((v = json_get(cp, "_note"))) (void)v;
+    if ((v = json_get(cp, "template"))) template_check(c, v, path);
     nt_members(c, cp, ci, &rec, path, all_st + first_stage, *nall - first_stage);
     unknown_keys(c, cp, path);
     bput(&c->comp, &rec, sizeof rec);
@@ -2615,6 +2638,7 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
                 if (f && hh && c->nt_used && c->errors == 0) { str_add(c, f->str); str_add(c, hh->str); }
                 unknown_keys(c, v, "nt_registry");
             } else if (c->nt_used) ERR(c->root, "", "a spec with nations competitions needs 'nt_registry' {file, hash}");
+            if ((v = json_get(c->root, "template"))) template_check(c, v, "template");
             unknown_keys(c, c->root, "");
         }
     }
