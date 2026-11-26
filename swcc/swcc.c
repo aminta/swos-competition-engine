@@ -591,7 +591,7 @@ static int nt_slot(C *c, const char *code)
 static int comp_nations(C *c, int ci, int depth)
 {
     JNode *p = json_get(c->comps[ci], "participants"), *src;
-    if (!p || p->type != J_OBJ || depth > 4) return 0;
+    if (!p || p->type != J_OBJ || depth > 12) return 0;       /* (a source chain: the intercontinental play-off reaches the AFC first round through 5 competitions) */
     if (json_get(p, "nations")) return 1;
     if (json_get(p, "from") && json_get(p, "from")->type == J_STR && !strcmp(json_get(p, "from")->str, "confed")) return 1;   /* GAP-1: the confederation's nations */
     src = json_get(p, "source");
