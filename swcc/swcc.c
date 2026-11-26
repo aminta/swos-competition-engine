@@ -1581,6 +1581,31 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
         else if (!strcmp(v->str, "recursive")) s->flags |= 2;
         else if (strcmp(v->str, "once")) ERR(v, sp, "h2h must be \"once\" or \"recursive\"");
     }
+    if ((v = opt(c, st, "venue", J_STR, sp))) {             /* GAP-5 (26/11): a groups stage played at one neutral venue (AFC r4) */
+        if (!is_nt || type != SWC_ST_GROUPS) ERR(v, sp, "venue goes on a groups stage of a nations competition");
+        else if (!strcmp(v->str, "neutral")) s->flags |= SWC_SF_NEUTRAL;
+        else if (strcmp(v->str, "home")) ERR(v, sp, "venue must be \"home\" or \"neutral\"");
+    }
+    if ((v = opt(c, st, "home_nations", J_ARR, sp))) {      /* GAP-8 (26/11): these nations at home, every other match neutral (WC finals) */
+        int me = (int)(c->stag.n / sizeof(SwcStage)), nh = 0, k;
+        uint16_t hx[16];
+        JNode *q;
+        if (!is_nt || type != SWC_ST_GROUPS) ERR(v, sp, "home_nations goes on a groups stage of a nations competition");
+        else if (s->flags & SWC_SF_NEUTRAL) ERR(v, sp, "home_nations on a neutral venue: every match there is neutral, no nation is at home");
+        else if (!v->n) ERR(v, sp, "home_nations lists at least one nation");
+        else for (q = v->child; q; q = q->next) {
+            int x = q->type == J_STR ? nt_slot(c, q->str) : -1;
+            SwcGdr g;
+            if (x < 0) { ERR(q, sp, "home_nations: %s is not in the NT registry", q->type == J_STR ? q->str : "?"); continue; }
+            for (k = 0; k < nh && hx[k] != x; k++) {}
+            if (k < nh) { ERR(q, sp, "home_nations: %s twice", q->str); continue; }
+            if (nh == 16) { ERR(q, sp, "home_nations: at most 16"); break; }
+            hx[nh++] = (uint16_t)x;
+            memset(&g, 0, sizeof g); g.stage = (uint16_t)me; g.kind = SWC_GDR_HOME; g.x = (uint16_t)x;
+            bput(&c->ngdr, &g, sizeof g);
+        }
+        c->ko_used = 1;
+    }
     if ((v = json_get(st, "tiebreakers_ref"))) ref_check(c, v, sp, "tiebreakers_ref");
 }
 

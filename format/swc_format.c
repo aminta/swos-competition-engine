@@ -393,6 +393,8 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                 if (q->x == q->y || q->lo || q->hi) return SWC_E_RANGE;
             } else if (q->kind == SWC_GDR_TAG) {
                 if (q->a < 3 || q->a > 7 || q->y || q->lo || q->hi) return SWC_E_RANGE;
+            } else if (q->kind == SWC_GDR_HOME) {                   /* home_nations (bounds; never on a neutral stage: swcc / the adapter) */
+                if (q->a || q->y || q->lo || q->hi) return SWC_E_RANGE;
             } else return SWC_E_RANGE;
         }
     }
