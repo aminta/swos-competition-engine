@@ -14,7 +14,7 @@ r0["pairs_by_group"] = [{"home": {"selector": 0, "group": 1}, "away": {"selector
                         {"home": {"selector": 0, "group": 2}, "away": {"third_of": {"selector": 1, "winner_group": 1}}}]
 r0["pairs_by_group_ref"] = REF
 r0["third_alloc"] = {"table": "annex_c_2026", "ref": REF}
-json.dump(ok, open("tests/specs/nt-ok/nt-tp.json", "w"), indent=1)
+json.dump(ok, open("tests/specs/nt-tp/nt-tp.json", "w"), indent=1)
 def twin(n, exp, f):
     t = copy.deepcopy(ok); f(t); json.dump({"_expect": exp, **t}, open("tests/specs/nt-bad/%s.json" % n, "w"), indent=1)
 PG = lambda t: R0(t)["pairs_by_group"]

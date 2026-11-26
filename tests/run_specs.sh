@@ -25,6 +25,10 @@ for f in tests/specs/nt-ok/*.json; do                                 # v1.x nat
   if "$SWCC" validate "$f" >/dev/null 2>"$TMP/err" || ! grep -qF "needs the NT registry" "$TMP/err"; then
     echo "FAIL (nt, no registry must be refused): $f"; fail=1; fi
 done
+for f in tests/specs/nt-tp/*.json; do                                 # KODR TPAIR (WC 2030 R32): compiles with the registry; kept out of nt-ok (the host gates build every nt-ok spec on a toy world, a third_of side needs 8 real groups)
+  if ! "$SWCC" compile "$f" -o "$TMP/tp.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/tp.swc" >/dev/null; then
+    echo "FAIL (nt-tp, should be valid): $f"; cat "$TMP/err"; fail=1; fi
+done
 for f in tests/specs/nt-bad/*.json; do
   exp=$(sed -n 's/.*"_expect": "\(.*\)".*/\1/p' "$f" | sed 's/\\"/"/g')
   if "$SWCC" validate "$f" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err"; then echo "FAIL (nt, should be refused): $f"; fail=1
