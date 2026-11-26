@@ -275,6 +275,9 @@ typedef struct { uint16_t stage; uint8_t kind, a, lo, hi; uint16_t x, y; } SwcGd
 #define SWC_SF_NEUTRAL 4                       /* SwcStage.flags: a groups stage at a neutral venue: every match neutral (swcc "venue": "neutral"; GAP-5 26/11) */
 #define SWC_GDR_HOME  4                        /* NGDR kind: x = a nation at home in its matches of this groups stage, every other match neutral
                                                   (swcc "home_nations"; GAP-8 26/11); a, y, lo, hi 0; never on a SWC_SF_NEUTRAL stage */
+/* (NGDR kind 5 is the swos adapter's plan-only NEUTRAL row: never in a pack) */
+#define SWC_GDR_SKIP  6                        /* NGDR kind: x = a nation whose results count but whose place in this one-group stage's
+                                                  table is skipped (swcc "qualify_skip"; GAP-6 26/11: CONMEBOL 2030 hosts); a, y, lo, hi 0 */
 
 /* Tie-breaker criteria (TIEB) and deciders (DECI): dense codes shared with swcc. 0 ends a list. */
 typedef enum { SWC_TB_END = 0, SWC_TB_POINTS, SWC_TB_GOAL_DIFFERENCE, SWC_TB_GOALS_FOR, SWC_TB_GOALS_AGAINST,

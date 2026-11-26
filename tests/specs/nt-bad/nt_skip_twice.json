@@ -1,0 +1,156 @@
+{
+ "_expect": "qualify_skip: ALB twice",
+ "schema": "swc/1",
+ "id": "test.nt",
+ "host_world": 9,
+ "languages": [
+  "it",
+  "en",
+  "fr",
+  "de"
+ ],
+ "countries": {
+  "TST": {
+   "names": {
+    "it": "TESTLANDIA",
+    "en": "TESTLAND",
+    "fr": "TESTLANDE",
+    "de": "TESTLAND"
+   }
+  }
+ },
+ "clubs": [],
+ "nt_registry": {
+  "file": "swnt_slots.json",
+  "hash": "0badf00d"
+ },
+ "competitions": [
+  {
+   "id": "nt.q",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "QUALI",
+     "QUALI"
+    ],
+    "en": [
+     "QUALI",
+     "QUALI"
+    ],
+    "fr": [
+     "QUALI",
+     "QUALI"
+    ],
+    "de": [
+     "QUALI",
+     "QUALI"
+    ]
+   },
+   "participants": {
+    "count": 6,
+    "nations": [
+     "ALB",
+     "ARM",
+     "AUT",
+     "BEL",
+     "CRO",
+     "DEN"
+    ]
+   },
+   "hosts": [
+    "AUT"
+   ],
+   "guests": [
+    "DEN"
+   ],
+   "stages": [
+    {
+     "id": "groups",
+     "type": "groups",
+     "groups": 1,
+     "legs": 1,
+     "tiebreakers": [
+      "points",
+      "head_to_head_points",
+      "goal_difference",
+      "goals_for",
+      "draw_lots"
+     ],
+     "h2h": "recursive",
+     "tiebreakers_ref": {
+      "doc": "Test regulations",
+      "article": "Art. 1",
+      "url": "https://example.org/reg.pdf"
+     },
+     "calendar": {
+      "fifa_windows": [
+       "w2026-09",
+       "w2027-03",
+       "w2026-11"
+      ],
+      "days_per_md": 2
+     },
+     "pots": {
+      "from": "fifa_ranking",
+      "snapshot": "2026-06-11"
+     },
+     "qualify_skip": [
+      "ALB",
+      "ALB"
+     ]
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "groups",
+     "positions": "1",
+     "tag": "champion"
+    }
+   ],
+   "out_rules": [
+    {
+     "status": "excluded",
+     "stage": "group",
+     "results": "annulled",
+     "ref": {
+      "doc": "UNL regs 2026/27",
+      "article": "Art. 26.03",
+      "url": "https://documents.uefa.com/r/x"
+     }
+    },
+    {
+     "status": "withdrawn",
+     "stage": "knockout",
+     "results": "awarded",
+     "awarded_score": [
+      3,
+      0
+     ],
+     "played_min": 0.5,
+     "ref": {
+      "doc": "T",
+      "article": "A",
+      "url": "https://example.org/t"
+     }
+    }
+   ],
+   "discipline": {
+    "yellow_suspension": 2,
+    "yellow_reset_after": "groups",
+    "red_min_matches": 1,
+    "ref": {
+     "doc": "T",
+     "article": "A",
+     "url": "https://example.org/t"
+    }
+   },
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
+  }
+ ]
+}
