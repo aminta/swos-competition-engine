@@ -47,6 +47,7 @@ for f in tests/specs/nt-pending/*.json; do                            # a schedu
   if "$SWCC" compile "$f" -o "$TMP/p.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! grep -qF 'stage "finals" is schedule "pending"' "$TMP/err"; then
     echo "FAIL (nt pending, a real build must be refused naming the stage): $f"; fail=1; fi
 done
+python3 tests/club_pending_check.py || fail=1        # club KO specs PENDING the club plan path (MC 26/11 G0-G4): data + golden checker only
 for p in packs/*/world.json; do                     # packs: compile + the dump equals tests/golden/<pack>.dump
   n=$(basename "$(dirname "$p")")
   if ! "$SWCC" compile "$p" -o "$TMP/$n.swc" >/dev/null 2>"$TMP/err"; then echo "FAIL (pack): $p"; cat "$TMP/err"; fail=1; continue; fi

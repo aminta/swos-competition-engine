@@ -1,0 +1,51 @@
+{
+  "status": "PENDING: data + golden checker only (tests/club_pending_check.py); not compiled. Needs the club KO plan path (MC 26/11: G0 route a, G1 KOEN slot list, G2 generalised TPAIR, G3 ROUN home lowest_entry, G4 neutral + drawn nominal home).",
+  "id": "ita.coppa-italia",
+  "edition": "2026-27",
+  "source": {"doc": "Lega Serie A, Comunicato Ufficiale n. 253 (27/05/2024): Regolamento Coppa Italia Frecciarossa 2024/25-2026/27",
+             "articles": "art. 3.1 (slots), 3.2-3.8 (rounds), Allegato 1 (bracket, p. 18)",
+             "local": "internal/coppe2627/legaseriea_cu253_coppa_italia_2024-27.pdf",
+             "later_editions": "same rule, PROVISIONAL (CONVENTIONS 29)"},
+  "slots": [
+    {"slots": [1, 8], "enters": "R3", "rule": "seeds: n.1 the cup holder; n.2 the Serie A champion (A 2nd if it is also the holder); then Serie A in last season's league order, skipping the holder, until 8 (art. 3.1 + Lega practice 2025-26)"},
+    {"slots": [9, 17], "enters": "R1", "rule": "Serie A 9th..17th of last season, by table"},
+    {"slots": [18, 20], "enters": "R1", "rule": "promoted B -> A: 18 = B 1st, 19 = B 2nd, 20 = B play-off winner"},
+    {"slots": [21, 23], "enters": "R1", "rule": "relegated A -> B: 21 = A 18th, 22 = A 19th, 23 = A 20th"},
+    {"slots": [24, 24], "enters": "R1", "rule": "the losing finalist of the Serie B play-off", "pending": "Q1: no B play-off final (regulation silent) - Davide"},
+    {"slots": [25, 36], "enters": "R1", "rule": "remaining Serie B by last season's place (up to 16th; with play-out up to 15th + play-out winner)"},
+    {"slots": [37, 39], "enters": "R0", "rule": "the 3 Serie C group winners, ranked by points, wins, goals, draw"},
+    {"slots": [40, 40], "enters": "R0", "rule": "the Serie C play-off final winner"},
+    {"slots": [41, 43], "enters": "R0", "rule": "the 3 Serie C runners-up, ranked as 37-39 (substitutes art. 49 NOIF)"},
+    {"slots": [44, 44], "enters": "R0", "rule": "the Coppa Italia Serie C winner (same substitutes)"}
+  ],
+  "rounds": [
+    {"id": "R0", "name": "preliminary", "legs": 1, "home": "lowest_entry", "decider": ["penalties"],
+     "ties": [["s40", "s44"], ["s38", "s42"], ["s37", "s41"], ["s39", "s43"]]},
+    {"id": "R1", "name": "round of 32", "legs": 1, "home": "lowest_entry", "decider": ["penalties"],
+     "ties": [["s16", "R0.1"], ["s24", "s36"], ["s9", "s29"], ["s17", "s25"], ["s12", "s32"], ["s20", "s28"], ["s21", "s33"], ["s13", "R0.3"],
+              ["s14", "R0.2"], ["s22", "s34"], ["s11", "s31"], ["s19", "s27"], ["s10", "s30"], ["s18", "s26"], ["s23", "s35"], ["s15", "R0.4"]]},
+    {"id": "R2", "name": "sedicesimi", "legs": 1, "home": "lowest_entry", "decider": ["penalties"],
+     "ties": [["R1.1", "R1.2"], ["R1.3", "R1.4"], ["R1.5", "R1.6"], ["R1.7", "R1.8"], ["R1.9", "R1.10"], ["R1.11", "R1.12"], ["R1.13", "R1.14"], ["R1.15", "R1.16"]]},
+    {"id": "R3", "name": "ottavi", "legs": 1, "home": "lowest_entry", "decider": ["penalties"],
+     "ties": [["s1", "R2.1"], ["s8", "R2.2"], ["s5", "R2.3"], ["s4", "R2.4"], ["s3", "R2.5"], ["s6", "R2.6"], ["s7", "R2.7"], ["s2", "R2.8"]]},
+    {"id": "R4", "name": "quarters", "legs": 1, "home": "lowest_entry", "decider": ["penalties"],
+     "ties": [["R3.1", "R3.2"], ["R3.3", "R3.4"], ["R3.5", "R3.6"], ["R3.7", "R3.8"]]},
+    {"id": "R5", "name": "semi-finals", "legs": 2, "home": "lowest_entry_second_leg", "decider": ["aggregate", "extra_time", "penalties"],
+     "ties": [["R4.1", "R4.2"], ["R4.3", "R4.4"]]},
+    {"id": "R6", "name": "final", "legs": 1, "home": "neutral_drawn", "venue": "Stadio Olimpico, Rome (in principle; neutral in the game)", "decider": ["extra_time", "penalties"],
+     "ties": [["R5.1", "R5.2"]]}
+  ],
+  "notation": "sN = entry slot N; Rk.j = the winner of tie j (1-based) of round k. lowest_entry = the side with the lower ENTRY slot hosts (legs 2: hosts the 2nd leg). neutral_drawn = neutral venue, the nominal home side drawn (pro forma).",
+  "seeding_golden_2025_26": {
+    "source": "en.wikipedia 2025-26 Coppa Italia ('Bologna as last year's Coppa winners and the others ranked 1-7 in the 2024-25 Serie A'); calcioefinanza / sportivo24 tabellone (halves Bologna, Lazio, Juventus, Atalanta | Inter, Roma, Fiorentina, Napoli). Press sources, not a Lega CU.",
+    "holder": "BOLOGNA",
+    "serie_a_2024_25_top": ["NAPOLI", "INTER", "ATALANTA", "JUVENTUS", "ROMA", "FIORENTINA", "LAZIO", "MILAN"],
+    "seeds": ["BOLOGNA", "NAPOLI", "INTER", "ATALANTA", "JUVENTUS", "ROMA", "FIORENTINA", "LAZIO"],
+    "halves": [["BOLOGNA", "LAZIO", "JUVENTUS", "ATALANTA"], ["INTER", "ROMA", "FIORENTINA", "NAPOLI"]]
+  },
+  "pending": [
+    "Q1 slot 24 when there is no Serie B play-off final (Davide)",
+    "Q2 same-stadium same-day inversion (art. 3.2-3.7; Inter/Milan, Roma/Lazio, Genoa/Sampdoria) (Davide)",
+    "Q3 the Lega's discretionary same-ownership move (Davide)"
+  ]
+}
