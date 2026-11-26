@@ -1,0 +1,292 @@
+{
+ "schema": "swc/1",
+ "id": "test.ntwin",
+ "host_world": 9,
+ "languages": [
+  "it",
+  "en",
+  "fr",
+  "de"
+ ],
+ "countries": {
+  "TST": {
+   "names": {
+    "it": "TESTLANDIA",
+    "en": "TESTLAND",
+    "fr": "TESTLANDE",
+    "de": "TESTLAND"
+   }
+  }
+ },
+ "clubs": [],
+ "nt_registry": {
+  "file": "swnt_slots.json",
+  "hash": "0badf00d"
+ },
+ "competitions": [
+  {
+   "id": "nt.l.a",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "en": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "fr": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "de": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ]
+   },
+   "participants": {
+    "count": 16,
+    "nations": [
+     "ALB",
+     "ARM",
+     "AUT",
+     "BEL",
+     "CRO",
+     "DEN",
+     "ESP",
+     "FRA",
+     "CZE",
+     "FIN",
+     "GRE",
+     "HUN",
+     "ISL",
+     "ISR",
+     "NOR",
+     "POL"
+    ]
+   },
+   "stages": [
+    {
+     "id": "league",
+     "type": "groups",
+     "groups": 4,
+     "legs": 2,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for"
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2026-09",
+       "w2026-11"
+      ],
+      "days_per_md": 3
+     },
+     "group_nations": [
+      [
+       "ALB",
+       "ARM",
+       "AUT",
+       "BEL"
+      ],
+      [
+       "CRO",
+       "DEN",
+       "ESP",
+       "FRA"
+      ],
+      [
+       "CZE",
+       "FIN",
+       "GRE",
+       "HUN"
+      ],
+      [
+       "ISL",
+       "ISR",
+       "NOR",
+       "POL"
+      ]
+     ],
+     "group_windows": [
+      [
+       "w2026-09",
+       "w2026-11"
+      ],
+      [
+       "w2026-11"
+      ],
+      [
+       "w2026-09",
+       "w2026-11"
+      ],
+      [
+       "w2026-11"
+      ]
+     ]
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "league",
+     "positions": "1",
+     "tag": "qualified"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ],
+   "deductions": [
+    {
+     "nation": "ALB",
+     "points": 3,
+     "ref": {
+      "doc": "Disciplinary decision",
+      "article": "CEDB decision",
+      "url": "https://example.org/d.pdf"
+     }
+    }
+   ]
+  },
+  {
+   "id": "nt.r1",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "KO",
+     "KO"
+    ],
+    "en": [
+     "KO",
+     "KO"
+    ],
+    "fr": [
+     "KO",
+     "KO"
+    ],
+    "de": [
+     "KO",
+     "KO"
+    ]
+   },
+   "participants": {
+    "count": 8,
+    "from": "confed",
+    "confed": "UEFA",
+    "exclude": [
+     "ESP"
+    ],
+    "rank_window": "9-16"
+   },
+   "stages": [
+    {
+     "id": "r1",
+     "type": "groups",
+     "calendar": {
+      "fifa_windows": [
+       "w2027-03"
+      ],
+      "days_per_md": 3
+     },
+     "groups": 2
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "r1",
+     "positions": "1",
+     "tag": "qualified"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
+  },
+  {
+   "id": "nt.r2",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "en": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "fr": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ],
+    "de": [
+     "LEAGUE A",
+     "LEAGUE A"
+    ]
+   },
+   "participants": {
+    "count": 8,
+    "from": "link",
+    "source": [
+     "nt.r1"
+    ],
+    "rank_window": "1-4"
+   },
+   "stages": [
+    {
+     "id": "groups",
+     "type": "groups",
+     "groups": 2,
+     "legs": 2,
+     "tiebreakers": [
+      "points",
+      "goal_difference",
+      "goals_for"
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2027-09",
+       "w2027-11"
+      ],
+      "days_per_md": 3
+     }
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "groups",
+     "positions": "1",
+     "tag": "qualified"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ],
+   "deductions": [
+    {
+     "nation": "ALB",
+     "points": 3,
+     "ref": {
+      "doc": "Disciplinary decision",
+      "article": "CEDB decision",
+      "url": "https://example.org/d.pdf"
+     }
+    }
+   ]
+  }
+ ],
+ "_expect": "the source stage must be a knockout"
+}

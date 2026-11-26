@@ -72,6 +72,7 @@ typedef struct {
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot, ngdr;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
     int nslots, nt_used, ko_used, v4_used;
+    int cur_rw_lo, cur_rw_hi, cur_link;     /* participants from "link" + rank_window "A-B" (GAP-1b): the window, the first source competition (index, -1 none) */
     int cur_conf, cur_from_confed, nexcl;   /* the competition being compiled: its confederation (CONFS index), participants.from "confed", the excluded nations' slots */
     uint16_t excl[24];
     int nwm;                    /* window_mds ranges seen (GAP-3): one per (confederation, window, stage), checked for overlap at the end */
@@ -1937,9 +1938,15 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             if (nlist) ERR(nlist, p2, "'nations' and from \"confed\" are exclusive");
             c->v4_used = 1;
         } else if (from && strcmp(from->str, "link")) ERR(from, p2, "'from' must be \"link\" or \"confed\" (entrants come from other competitions' outcomes / the confederation's ranking)");
-        if (from && (rw = opt(c, parts, "rank_window", J_STR, p2))) {          /* informational: the stage's `nations_rank` selector carries the rows */
+        c->cur_rw_lo = c->cur_rw_hi = 0; c->cur_link = -1;
+        if (from && (rw = opt(c, parts, "rank_window", J_STR, p2))) {          /* "A-B": with a stage that has no entrants, the stage's WIN row (GAP-1b: next to the link's winners) */
             int a2, b2;
-            if (!positions(rw->str, &a2, &b2)) ERR(rw, p2, "rank_window \"%s\": write 'A-B' (places of the ranking at the draw week)", rw->str);
+            if (!positions(rw->str, &a2, &b2) || a2 < 1 || b2 < a2 || b2 > 255) ERR(rw, p2, "rank_window \"%s\": write 'A-B' (places of the ranking at the draw week)", rw->str);
+            else if (!strcmp(from->str, "link")) {
+                JNode *src0 = json_get(parts, "source");
+                c->cur_rw_lo = a2; c->cur_rw_hi = b2;
+                if (src0 && src0->type == J_ARR && src0->child && src0->child->type == J_STR) c->cur_link = find_comp(c, src0->child->str);
+            }
         }
         {
             JNode *src = opt(c, parts, "source", J_ARR, p2), *q;
@@ -2037,6 +2044,25 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 entrants = NULL;
             } else if (!entrants && c->cur_from_confed && *nall == first_stage && (rec.flags & SWC_CF_NATIONS) && s.teams) {
                 put_window(c, (int)(c->stag.n / sizeof(SwcStage)), c->cur_conf, 1, s.teams, 0, c->excl, c->nexcl);   /* the whole confederation (count nations) */
+            } else if (!entrants && c->cur_rw_lo && c->cur_link >= 0 && c->cur_conf >= 0 && *nall == first_stage && (rec.flags & SWC_CF_NATIONS) && s.teams) {
+                /* GAP-1b: a link + a ranking window: the winners of the source competition's last stage (RESULT, its tie count) + the window of
+                   this confederation's ranking at the draw week (WIN): CONCACAF R2 = 11 R1 winners + 13 ranked 1-13; AFC R2 = 10 + 26 */
+                JNode *sts = json_get(c->comps[c->cur_link], "stages"), *lastst = sts && sts->type == J_ARR ? sts->child : NULL, *lid;
+                int rix = ranking_index(c, "ntrank"), win = c->cur_rw_hi - c->cur_rw_lo + 1, src_stage, here = (int)(c->stag.n / sizeof(SwcStage));
+                while (lastst && lastst->next) lastst = lastst->next;
+                lid = lastst ? json_get(lastst, "id") : NULL;
+                src_stage = lid && lid->type == J_STR ? stage_gindex(c, c->cur_link, lid->str) : -1;
+                if (rix < 0) rix = 0xFFFF;                          /* (a world with no 'ntrank' ranking: no order named; engine_min 4) */
+                if (src_stage < 0 || src_stage >= *nall) ERR(st, sp, "rank_window with a link: the source competition's last stage is not compiled yet (sources first)");
+                else if (((const StageInfo *)c->stinfo)[src_stage].type != SWC_ST_KNOCKOUT && ((const StageInfo *)c->stinfo)[src_stage].type != SWC_ST_PLAYOFF)
+                    ERR(st, sp, "rank_window with a link: the source stage must be a knockout (its winners enter this stage)");
+                else if (win + ((const StageInfo *)c->stinfo)[src_stage].last_ties != (int)s.teams)
+                    ERR(st, sp, "rank_window %d-%d (%d teams) + %d winners of the source's last round = %d, the stage has %d teams", c->cur_rw_lo, c->cur_rw_hi, win,
+                        ((const StageInfo *)c->stinfo)[src_stage].last_ties, win + ((const StageInfo *)c->stinfo)[src_stage].last_ties, (int)s.teams);
+                else {
+                    put_window(c, here, c->cur_conf, c->cur_rw_lo, c->cur_rw_hi, 0, c->excl, c->nexcl);
+                    put_koen(c, here, SWC_KOEN_RESULT, 0, src_stage, rix, 1, 0, ((const StageInfo *)c->stinfo)[src_stage].last_ties, 1);
+                }
             } else entrants = opt(c, st, "entrants", J_STR, sp);
             if (entrants) {           /* "table#3-6" inside this competition */
                 char *hash = strchr(entrants->str, '#');

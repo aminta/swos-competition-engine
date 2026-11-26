@@ -305,7 +305,8 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                 if (k->rank_lo < 1 || k->count != 1) return SWC_E_RANGE;
                 if (k->league != 0xFFFF || k->pos_mask || k->rank_hi) return SWC_E_RESERVED;
             } else {
-                if (k->from >= nstg || k->league >= nrk || k->rank_lo < 1 || k->rank_lo > 2 || k->count < 1) return SWC_E_RANGE;
+                /* RESULT: league = the ranking that orders the winners / losers; 0xFFFF (engine_min 4, GAP-1b: the order is the draw's / the ranking's at build time, E2 reads none) */
+                if (k->from >= nstg || (k->league >= nrk && !(v4 && k->league == 0xFFFF)) || k->rank_lo < 1 || k->rank_lo > 2 || k->count < 1) return SWC_E_RANGE;
                 if (k->rank_hi || k->pos_mask) return SWC_E_RESERVED;
             }
         }
