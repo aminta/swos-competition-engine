@@ -1694,6 +1694,29 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
         }
         c->ko_used = 1;
     }
+    if ((v = opt(c, st, "home_first", J_ARR, sp))) {        /* the WC 2030 centenary matches (26/11): at home on matchday 1 only */
+        int me = (int)(c->stag.n / sizeof(SwcStage)), nk = 0, k;
+        uint16_t kx[16];
+        JNode *q, *hn = json_get(st, "home_nations");
+        if (!is_nt || type != SWC_ST_GROUPS) ERR(v, sp, "home_first goes on a groups stage of a nations competition");
+        else if (s->flags & SWC_SF_NEUTRAL) ERR(v, sp, "home_first on a neutral venue: every match there is neutral");
+        else if (!v->n) ERR(v, sp, "home_first lists at least one nation");
+        else for (q = v->child; q; q = q->next) {
+            int x = q->type == J_STR ? nt_slot(c, q->str) : -1;
+            SwcGdr g;
+            JNode *h;
+            if (x < 0) { ERR(q, sp, "home_first: %s is not in the NT registry", q->type == J_STR ? q->str : "?"); continue; }
+            for (h = hn && hn->type == J_ARR ? hn->child : NULL; h && !(h->type == J_STR && !strcmp(h->str, q->str)); h = h->next) {}
+            if (h) { ERR(q, sp, "home_first: %s is in home_nations too (home in every match already)", q->str); continue; }
+            for (k = 0; k < nk && kx[k] != x; k++) {}
+            if (k < nk) { ERR(q, sp, "home_first: %s twice", q->str); continue; }
+            if (nk == 16) { ERR(q, sp, "home_first: at most 16"); break; }
+            kx[nk++] = (uint16_t)x;
+            memset(&g, 0, sizeof g); g.stage = (uint16_t)me; g.kind = SWC_GDR_FIRST; g.x = (uint16_t)x;
+            bput(&c->ngdr, &g, sizeof g);
+        }
+        c->ko_used = 1;
+    }
     if ((v = opt(c, st, "qualify_skip", J_ARR, sp))) {      /* GAP-6 (26/11): results count, places skipped (CONMEBOL 2030 hosts) */
         int me = (int)(c->stag.n / sizeof(SwcStage)), nk = 0, k;
         uint16_t kx[16];
