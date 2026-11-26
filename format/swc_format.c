@@ -263,7 +263,12 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             (uint32_t)n->host_first + n->nhost > s->nnatn || (uint32_t)n->guest_first + n->nguest > s->nnatn)
             return SWC_E_TRUNC;
     }
-    if ((s->nkoen || s->nkodr || s->nnrnk || s->nnded || s->nornk || s->nnpot || s->nngdr) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;   /* the sections need engine_min 3 */
+    if ((s->nkoen || s->nkodr || s->nnrnk || s->nnded || s->nornk || s->nnpot || s->nngdr) && s->h.engine_min < SWC_VERSION_NT3) return SWC_E_RESERVED;
+    for (i = 0; i < s->nstages; i++)                                    /* POTPAIRS (GAP-10, engine_min 5): a nations groups stage, legs 1 */
+        if (s->stages[i].flags & SWC_SF_POTPAIRS) {
+            if (s->h.engine_min < SWC_VERSION_NT5) return SWC_E_RESERVED;
+            if (s->stages[i].type != SWC_ST_GROUPS || s->stages[i].legs != 1 || !(s->comps[s->stages[i].comp].flags & SWC_CF_NATIONS)) return SWC_E_RANGE;
+        }   /* the sections need engine_min 3 */
     {
         uint32_t nrk = 0, nstg = s->nstages, v4 = s->h.engine_min >= SWC_VERSION_NT4;
         for (i = 0; i < s->nnrnk; i++) if (s->nrnk[i].kind == SWC_NRNK_HEAD) nrk++;

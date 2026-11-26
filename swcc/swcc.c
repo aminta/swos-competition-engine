@@ -71,7 +71,7 @@ typedef struct {
     /* output */
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot, ngdr;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
-    int nslots, nt_used, ko_used, v4_used;
+    int nslots, nt_used, ko_used, v4_used, v5_used;
     int cur_ci;                 /* the competition being compiled (index) */
     int cur_rw_lo, cur_rw_hi, cur_link;     /* participants from "link" + rank_window "A-B" (GAP-1b): the window, the first source competition (index, -1 none) */
     int cur_conf, cur_from_confed, nexcl;   /* the competition being compiled: its confederation (CONFS index), participants.from "confed", the excluded nations' slots */
@@ -1545,7 +1545,28 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
             if (gn && gn->type == J_ARR) { JNode *g; for (g = gn->child; g; g = g->next) if (g->type == J_ARR && g->n - 1 < m) ERR(g, p2, "matches_per_team %ld: a group of %d has only %d opponents", m, g->n, g->n - 1); }
         }
         if (!gn) ERR(st, p2, "a league_phase stage of nations names its groups (group_nations): the draw is made");
-    } else if (json_get(st, "fixtures") || json_get(st, "matches_per_team") || json_get(st, "home_per_team")) ERR(st, sp, "fixtures / matches_per_team / home_per_team belong to a league_phase stage of a nations competition");
+    } else if (type == SWC_ST_GROUPS && is_nt && json_get(st, "fixtures") && json_get(st, "fixtures")->type == J_STR && !strcmp(json_get(st, "fixtures")->str, "pot_pairs")) {   /* GAP-10 (MC 26/11, UNL 2028-29): "pot_pairs" */
+        JNode *fx = need(c, st, "fixtures", J_STR, sp), *mp = need(c, st, "matches_per_team", J_NUM, sp), *hp = need(c, st, "home_per_team", J_NUM, sp);
+        JNode *pr = json_get(json_get(st, "pots"), "rows"), *q;
+        long m = 0, h = 0;
+        int g = s->groups ? s->groups : 1, np = 0, ok = 1;
+        if (s->legs != 1) ERR(st, sp, "fixtures \"pot_pairs\": legs 1 (the partner's two meetings are the template's)");
+        if (!pr || pr->type != J_ARR) { ERR(st, sp, "fixtures \"pot_pairs\" needs pots.rows (two teams of each pot in a group)"); ok = 0; }
+        else for (q = pr->child; q; q = q->next) {
+            JNode *sz = json_get(q, "size");
+            if (!sz || sz->type != J_NUM || (sz->num != 0 && (int)sz->num != 2 * g) || (sz->num == 0 && q->next)) {
+                ERR(q, sp, "fixtures \"pot_pairs\": every pot holds 2 x groups = %d teams (the last may be the rest, size 0)", 2 * g); ok = 0; }
+            np++;
+        }
+        if (ok && s->teams && s->teams != 2 * g * np) { ERR(st, sp, "fixtures \"pot_pairs\": %d teams, %d pots of %d", s->teams, np, 2 * g); ok = 0; }
+        if (int_in(c, mp, "matches_per_team", sp, 1, 40, &m) & int_in(c, hp, "home_per_team", sp, 0, 40, &h)) {
+            if (ok && m != 2 * np) ERR(mp, sp, "fixtures \"pot_pairs\": %d pots -> the partner twice + %d others once = %d matches, not %ld", np, 2 * np - 2, 2 * np, m);
+            if (h * 2 != m) ERR(hp, sp, "home_per_team %ld and matches_per_team %ld: half at home, half away", h, m);
+        }
+        if (json_get(st, "group_nations")) ERR(st, sp, "fixtures \"pot_pairs\" goes with a draw (pots): the template places pot p at positions 2p, 2p + 1");
+        s->flags |= SWC_SF_POTPAIRS;
+        c->v5_used = 1;
+    } else if (json_get(st, "fixtures") || json_get(st, "matches_per_team") || json_get(st, "home_per_team")) ERR(st, sp, "fixtures / matches_per_team / home_per_team belong to a league_phase stage of a nations competition (a groups stage takes only \"pot_pairs\")");
     if ((v = opt(c, st, "pots", J_OBJ, sp))) {
         JNode *fr, *sn;
         pathf(p2, sizeof p2, "%s.pots", sp);
@@ -2502,7 +2523,7 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
     h = out.p;
     SWC_BE_WRITE_U32(h, SWC_MAGIC);
     SWC_BE_WRITE_U16(h + 4, SWC_FORMAT);
-    SWC_BE_WRITE_U16(h + 6, c->v4_used ? SWC_VERSION_NT4 : c->ko_used ? SWC_VERSION_NT3 : c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
+    SWC_BE_WRITE_U16(h + 6, c->v5_used ? SWC_VERSION_NT5 : c->v4_used ? SWC_VERSION_NT4 : c->ko_used ? SWC_VERSION_NT3 : c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
     SWC_BE_WRITE_U32(h + 8, 0);
     SWC_BE_WRITE_U16(h + 12, world);
     SWC_BE_WRITE_U16(h + 14, ns);

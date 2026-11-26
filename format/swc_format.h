@@ -14,7 +14,8 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0004          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION        0x0005          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION_NT5    0x0005          /* engine_min of a spec that uses GAP-10 shapes: STAG SWC_SF_POTPAIRS, KOEN BAND, NPOT SWC_POT_STORED (UNL 2028-29) */
 #define SWC_VERSION_NT4    0x0004          /* engine_min of a spec that uses KOEN sel bits 3..7, KODR RPOT, ROUN pairing PATHS or NGDR on a knockout stage (WC26 play-offs) */
 #define SWC_VERSION_NT3    0x0003          /* engine_min of a spec that uses KOEN / KODR / NRNK (nations knockouts + rankings) */
 #define SWC_VERSION_NT     0x0002          /* engine_min of a spec with a nations competition (older specs keep 1; final value set at merge) */
@@ -272,6 +273,10 @@ typedef struct { uint16_t stage; uint8_t pot, size, flags, pad; uint16_t ref; } 
 #define SWC_GDR_TAG   3
 typedef struct { uint16_t stage; uint8_t kind, a, lo, hi; uint16_t x, y; } SwcGdr;
 #define SWC_SF_H2H_RECURSIVE 2                 /* SwcStage.flags: the stage's h2h is "recursive" (swcc key "h2h"; existing bit, named 22/11) */
+#define SWC_SF_POTPAIRS 8                      /* SwcStage.flags (GAP-10, MC 26/11, engine_min 5): a nations groups stage of "fixtures": "pot_pairs" (UNL 2028-29):
+                                                  pots of 2 x groups, two teams of each pot per group at draw positions 2p / 2p + 1; each team meets its pot partner
+                                                  home and away and every other team once (matches_per_team = 2 x pots); legs 1. The positional fixture template
+                                                  is the adapter's (matchday order PROVISIONAL: not published) */
 #define SWC_SF_NEUTRAL 4                       /* SwcStage.flags: a groups stage at a neutral venue: every match neutral (swcc "venue": "neutral"; GAP-5 26/11) */
 #define SWC_GDR_HOME  4                        /* NGDR kind: x = a nation at home in its matches of this groups stage, every other match neutral
                                                   (swcc "home_nations"; GAP-8 26/11); a, y, lo, hi 0; never on a SWC_SF_NEUTRAL stage */

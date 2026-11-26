@@ -33,6 +33,10 @@ for f in tests/specs/nt-win/*.json; do                                 # KOEN WI
   if ! "$SWCC" compile "$f" -o "$TMP/win.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/win.swc" >/dev/null; then
     echo "FAIL (nt-win, should be valid): $f"; cat "$TMP/err"; fail=1; fi
 done
+for f in tests/specs/nt-pp/*.json; do                                  # STAG POTPAIRS (GAP-10, UNL 2028-29 pot_pairs): compiles with the registry; kept out of nt-ok (the host gates need swgd's k per pot per group first)
+  if ! "$SWCC" compile "$f" -o "$TMP/pp.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/pp.swc" >/dev/null; then
+    echo "FAIL (nt-pp, should be valid): $f"; cat "$TMP/err"; fail=1; fi
+done
 for f in tests/specs/nt-bad/*.json; do
   exp=$(sed -n 's/.*"_expect": "\(.*\)".*/\1/p' "$f" | sed 's/\\"/"/g')
   if "$SWCC" validate "$f" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err"; then echo "FAIL (nt, should be refused): $f"; fail=1
