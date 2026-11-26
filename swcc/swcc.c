@@ -1999,7 +1999,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             JNode *sk = opt(c, parts, "stored", J_STR, p2), *pl = opt(c, parts, "places", J_STR, p2);
             int a2, b2, kd = sk ? stored_kind(sk->str) : 0;
             c->cur_band_kind = 0;
-            ref_check(c, json_get(parts, "ref"), p2, "rank_band");
+            if (!json_get(parts, "ref")) ref_check(c, NULL, p2, "rank_band");   /* required here (the band's rule); its shape is checked with the participants' ref below */
             if (!(rec.flags & SWC_CF_NATIONS)) ERR(from, p2, "'from': \"rank_band\" belongs to a nations competition");
             else if (!sk || !kd) ERR(sk ? sk : parts, p2, "from \"rank_band\" needs 'stored': \"prev.<kind>\" (kinds: final_overall); the previous edition only, never an absolute id");
             else if (!pl || !positions(pl->str, &a2, &b2) || a2 < 1 || b2 < a2 || b2 > SWC_STORED_FINAL_OVERALL_N)
