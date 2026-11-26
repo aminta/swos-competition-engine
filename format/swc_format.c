@@ -253,8 +253,8 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         int linked = 0;
         if (!(cc->flags & SWC_CF_NATIONS) || cc->nentr) continue;
         for (k = 0; k < s->nsrce; k++) linked |= s->srce[k].comp == i;
-        for (k = 0; k < s->nkoen; k++)                                 /* GAP-1: a confederation's own nations: a KOEN WIN window on one of its stages */
-            linked |= s->koen[k].kind == SWC_KOEN_WIN && s->koen[k].stage >= cc->first_stage && s->koen[k].stage < (uint32_t)cc->first_stage + cc->nstages;
+        for (k = 0; k < s->nkoen; k++)                                 /* GAP-1: a confederation's own nations: a KOEN WIN window on one of its stages; GAP-10: a KOEN BAND */
+            linked |= (s->koen[k].kind == SWC_KOEN_WIN || s->koen[k].kind == SWC_KOEN_BAND) && s->koen[k].stage >= cc->first_stage && s->koen[k].stage < (uint32_t)cc->first_stage + cc->nstages;
         if (!linked) return SWC_E_TRUNC;
     }
     for (i = 0; i < s->nntcp; i++) {
@@ -282,7 +282,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         }
         for (i = 0; i < s->nkoen; i++) {
             const SwcKoen *k = &s->koen[i];
-            if (k->stage >= nstg || k->kind > SWC_KOEN_SKIP) return SWC_E_RANGE;
+            if (k->stage >= nstg || k->kind > SWC_KOEN_BAND) return SWC_E_RANGE;
             if (k->sel > 7) {                                          /* EXCL / FILL (engine_min 4): RANK, `from` = a GROUPS stage */
                 if (!v4 || k->kind != SWC_KOEN_RANK || !SWC_KOEN_EXCL(k->sel)) return SWC_E_RESERVED;
                 if (k->from >= nstg || s->stages[k->from].type != SWC_ST_GROUPS || k->league >= s->ncomps || k->rank_lo < 1 ||
@@ -306,6 +306,11 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                 if (k->league != 0xFFFF || k->pos_mask || k->rank_hi) return SWC_E_RESERVED;
                 for (j = 0; j < s->nkoen; j++) w += s->koen[j].stage == k->stage && s->koen[j].kind == SWC_KOEN_WIN && s->koen[j].sel == k->sel;
                 if (w != 1) return SWC_E_RANGE;                       /* a SKIP names exactly one WIN selector of its stage */
+            } else if (k->kind == SWC_KOEN_BAND) {                     /* GAP-10 (engine_min 5): places of a stored ranking of the previous edition */
+                if (s->h.engine_min < SWC_VERSION_NT5) return SWC_E_RESERVED;
+                if (k->from < 1 || k->from > SWC_STORED_MAX || k->rank_lo < 1 || k->rank_hi < k->rank_lo || k->rank_hi > SWC_STORED_FINAL_OVERALL_N ||
+                    k->count != k->rank_hi - k->rank_lo + 1) return SWC_E_RANGE;
+                if (k->league != 0xFFFF || k->pos_mask) return SWC_E_RESERVED;
             } else if (k->kind == SWC_KOEN_FIXED) {
                 if (k->rank_lo < 1 || k->count != 1) return SWC_E_RANGE;
                 if (k->league != 0xFFFF || k->pos_mask || k->rank_hi) return SWC_E_RESERVED;
@@ -383,7 +388,11 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         for (i = 0; i < s->nnpot; i++) {                               /* draw pots (bounds only; sizes and order are swcc's) */
             const SwcPot *q = &s->npot[i];
             int same = i && s->npot[i - 1].stage == q->stage, ty;
-            if (q->pad || (q->flags & ~15u)) return SWC_E_RESERVED;
+            if (q->pad || (q->flags & ~31u)) return SWC_E_RESERVED;
+            if (q->flags & SWC_POT_STORED) {                           /* GAP-10 (engine_min 5): a stored kind of the previous edition, alone */
+                if (s->h.engine_min < SWC_VERSION_NT5) return SWC_E_RESERVED;
+                if (q->flags != SWC_POT_STORED || q->ref < 1 || q->ref > SWC_STORED_MAX) return SWC_E_RANGE;
+            }
             if (q->stage >= s->nstages || (i && q->stage < s->npot[i - 1].stage)) return SWC_E_RANGE;
             if (!same) pinmax = -1;
             if (q->flags & SWC_POT_PIN) {                              /* a pin: alone, size 1, before the stage's other rows */
@@ -399,7 +408,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             if (q->flags & SWC_POT_PRE) {
                 if ((q->flags & ~(unsigned)SWC_POT_PRE) || q->ref >= s->nstages || (s->stages[q->ref].type != SWC_ST_KNOCKOUT && s->stages[q->ref].type != SWC_ST_PLAYOFF)) return SWC_E_RANGE;
                 if (i + 1 >= s->nnpot || s->npot[i + 1].stage != q->stage || !(s->npot[i + 1].flags & SWC_POT_TIER)) return SWC_E_RANGE;
-            } else if (!(q->flags & SWC_POT_PIN) && ((q->flags & SWC_POT_FIFA) ? q->ref != 0 : q->ref >= nrk)) return SWC_E_RANGE;
+            } else if (!(q->flags & (SWC_POT_PIN | SWC_POT_STORED)) && ((q->flags & SWC_POT_FIFA) ? q->ref != 0 : q->ref >= nrk)) return SWC_E_RANGE;
             if ((q->flags & SWC_POT_TIER) && (!same || !q->size || !(s->npot[i - 1].flags & SWC_POT_PRE))) return SWC_E_RANGE;   /* TIER completes a PRE */
         }
         for (i = 0; i < s->nngdr; i++) {                               /* group draw rules (bounds; the rules' sense is swcc's) */

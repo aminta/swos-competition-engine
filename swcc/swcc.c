@@ -74,6 +74,7 @@ typedef struct {
     int nslots, nt_used, ko_used, v4_used, v5_used;
     int cur_ci;                 /* the competition being compiled (index) */
     int cur_rw_lo, cur_rw_hi, cur_link;     /* participants from "link" + rank_window "A-B" (GAP-1b): the window, the first source competition (index, -1 none) */
+    int cur_band_kind, cur_band_lo, cur_band_hi;   /* participants from "rank_band" (GAP-10): the stored kind of the previous edition, places lo..hi */
     int cur_conf, cur_from_confed, nexcl;   /* the competition being compiled: its confederation (CONFS index), participants.from "confed", the excluded nations' slots */
     uint16_t excl[24];
     int nwm;                    /* window_mds ranges seen (GAP-3): one per (confederation, window, stage), checked for overlap at the end */
@@ -594,6 +595,7 @@ static int comp_nations(C *c, int ci, int depth)
     if (!p || p->type != J_OBJ || depth > 12) return 0;       /* (a source chain: the intercontinental play-off reaches the AFC first round through 5 competitions) */
     if (json_get(p, "nations")) return 1;
     if (json_get(p, "from") && json_get(p, "from")->type == J_STR && !strcmp(json_get(p, "from")->str, "confed")) return 1;   /* GAP-1: the confederation's nations */
+    if (json_get(p, "from") && json_get(p, "from")->type == J_STR && !strcmp(json_get(p, "from")->str, "rank_band")) return 1;   /* GAP-10: a stored ranking's nations */
     src = json_get(p, "source");
     if (src && src->type == J_ARR && src->child && src->child->type == J_STR) {
         int k = find_comp(c, src->child->str);
@@ -695,6 +697,12 @@ static void put_koen(C *c, int stage, int kind, int pos_mask, int from, int leag
     k.league = (uint16_t)league; k.rank_lo = (uint8_t)lo; k.rank_hi = (uint8_t)hi; k.count = (uint8_t)count; k.sel = (uint8_t)sel;
     bput(&c->koen, &k, sizeof k);
     c->ko_used = 1;
+}
+static int stored_kind(const char *s)          /* "prev.<name>" -> SWC_STORED_* (append-only registry), 0 = unknown */
+{
+    if (strncmp(s, "prev.", 5)) return 0;
+    if (!strcmp(s + 5, "final_overall")) return SWC_STORED_FINAL_OVERALL;
+    return 0;
 }
 static int ranking_index(C *c, const char *id)
 {
@@ -1549,6 +1557,7 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
         JNode *fx = need(c, st, "fixtures", J_STR, sp), *mp = need(c, st, "matches_per_team", J_NUM, sp), *hp = need(c, st, "home_per_team", J_NUM, sp);
         JNode *pr = json_get(json_get(st, "pots"), "rows"), *q;
         long m = 0, h = 0;
+        (void)fx;                                                         /* (checked above: "pot_pairs") */
         int g = s->groups ? s->groups : 1, np = 0, ok = 1;
         if (s->legs != 1) ERR(st, sp, "fixtures \"pot_pairs\": legs 1 (the partner's two meetings are the template's)");
         if (!pr || pr->type != J_ARR) { ERR(st, sp, "fixtures \"pot_pairs\" needs pots.rows (two teams of each pot in a group)"); ok = 0; }
@@ -1574,10 +1583,13 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
         if (!is_nt) ERR(v, p2, "pots.from \"fifa_ranking\" belongs to a nations competition");
         if (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) ERR(v, p2, "pots go on a groups or league_phase stage");
         JNode *rows = opt(c, v, "rows", J_ARR, p2), *pins = opt(c, v, "pins", J_ARR, p2);
-        int fifa, rix = -1;
+        int fifa, rix = -1, skd = 0;
         fr = need(c, v, "from", J_STR, p2);
         fifa = fr && !strcmp(fr->str, "fifa_ranking");
-        if (fr && !fifa && strncmp(fr->str, "rank:", 5)) ERR(fr, p2, "pots.from is \"fifa_ranking\" or \"rank:<id>\" (a ranking of the world's 'rankings')");
+        if (fr && !strncmp(fr->str, "stored:", 7)) {             /* GAP-10: a stored ranking of the previous edition */
+            if (!(skd = stored_kind(fr->str + 7))) ERR(fr, p2, "pots.from \"stored:prev.<kind>\" (kinds: final_overall)");
+            else c->v5_used = 1;
+        } else if (fr && !fifa && strncmp(fr->str, "rank:", 5)) ERR(fr, p2, "pots.from is \"fifa_ranking\" or \"rank:<id>\" (a ranking of the world's 'rankings')");
         if (fr && !fifa && !strncmp(fr->str, "rank:", 5) && (rix = ranking_index(c, fr->str + 5)) < 0) ERR(fr, p2, "pots.from: no ranking \"%s\" in the world's 'rankings'", fr->str + 5);
         sn = json_get(v, "snapshot");
         if (fifa && !rows && (!sn || sn->type != J_STR || !*sn->str))         /* a pinned real draw (no rows): a cited snapshot */
@@ -1589,8 +1601,9 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
             JNode *q;
             int qi = 0, last = -1, prev_pre = 0, rest = 0, fixed = 0, bad = 0, me = (int)(c->stag.n / sizeof(SwcStage));
             int npin = 0, pinpot[16], pinused[16], prepot = -1;
-            uint16_t ref = (uint16_t)(fifa || rix < 0 ? 0 : rix);              /* FIFA: the game's ranking (E3 swrank_order), ref 0 */
-            if (!is_nt || (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) || !fr || (!fifa && rix < 0)) bad = 1;
+            uint16_t ref = (uint16_t)(skd ? skd : fifa || rix < 0 ? 0 : rix);              /* FIFA: the game's ranking (E3 swrank_order), ref 0 */
+            if (!is_nt || (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) || !fr || (!fifa && !skd && rix < 0)) bad = 1;
+            if (skd && pins) { ERR(pins, p2, "pots from a stored ranking: no pins"); bad = 1; }
             if (!rows->n) { ERR(rows, p2, "pots.rows: at least one row"); bad = 1; }
             if (pins) {                                      /* PIN (Gold Cup 2027, 23/11): a nation into a pot whatever its rank; rows first */
                 int slots[16], k;
@@ -1623,6 +1636,7 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
                 SwcPot r;
                 char p3[360];
                 snprintf(p3, sizeof p3, "%s.rows[%d]", p2, qi);
+                if (skd && (pre || tier)) { ERR(q, p3, "pots from a stored ranking: plain rows only (no 'pre' / 'tier')"); bad = 1; }
                 if (!int_in(c, pt, "pot", p3, 0, 15, &pot) || (sz && !int_in(c, sz, "size", p3, 0, 255, &size))) { bad = 1; continue; }
                 if (rest) { ERR(q, p3, "a row after the 'rest' row (size 0)"); bad = 1; }
                 if (pot < last || (qi == 0 && pot)) { ERR(pt, p3, "pots start at 0 and never go down (pot %ld after %d)", pot, last); bad = 1; }
@@ -1666,7 +1680,7 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
                 } else { int k; for (k = 0; k < npin; k++) if (pinpot[k] == pot) pinused[k] = 1; }   /* the rest row takes what is left */
                 memset(&r, 0, sizeof r);
                 r.stage = (uint16_t)me; r.pot = (uint8_t)pot; r.size = (uint8_t)size;
-                r.flags = (uint8_t)((pre ? SWC_POT_PRE : 0) | (tier ? SWC_POT_TIER : 0) | (!pre && fifa ? SWC_POT_FIFA : 0));
+                r.flags = (uint8_t)((pre ? SWC_POT_PRE : 0) | (tier ? SWC_POT_TIER : 0) | (!pre && fifa ? SWC_POT_FIFA : 0) | (!pre && skd ? SWC_POT_STORED : 0));
                 r.ref = pre ? (uint16_t)(gs < 0 ? 0 : gs) : ref;
                 if (!bad) bput(&c->npot, &r, sizeof r);
                 unknown_keys(c, q, p3);
@@ -1967,6 +1981,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 if (sl >= 0) { uint16_t u = (uint16_t)sl; bput(&c->natn, &u, 2); rec.nentr++; }
             }
         }
+        c->cur_band_kind = 0;
         c->cur_from_confed = 0; c->nexcl = 0; c->cur_conf = country ? enum_of(country->str, CONFS, 6) : -1;      /* (FIFA: none: no confederation window) */
         if (from && !strcmp(from->str, "confed")) {                          /* GAP-1: the confederation's nations in the registry, `exclude` removed, narrowed by the stages' rank windows */
             JNode *cf = opt(c, parts, "confed", J_STR, p2), *ex = opt(c, parts, "exclude", J_ARR, p2), *m;
@@ -1980,7 +1995,19 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             }
             if (nlist) ERR(nlist, p2, "'nations' and from \"confed\" are exclusive");
             c->v4_used = 1;
-        } else if (from && strcmp(from->str, "link")) ERR(from, p2, "'from' must be \"link\" or \"confed\" (entrants come from other competitions' outcomes / the confederation's ranking)");
+        } else if (from && !strcmp(from->str, "rank_band")) {               /* GAP-10 (MC 26/11): places of a stored ranking of THIS competition's previous edition */
+            JNode *sk = opt(c, parts, "stored", J_STR, p2), *pl = opt(c, parts, "places", J_STR, p2);
+            int a2, b2, kd = sk ? stored_kind(sk->str) : 0;
+            c->cur_band_kind = 0;
+            ref_check(c, json_get(parts, "ref"), p2, "rank_band");
+            if (!(rec.flags & SWC_CF_NATIONS)) ERR(from, p2, "'from': \"rank_band\" belongs to a nations competition");
+            else if (!sk || !kd) ERR(sk ? sk : parts, p2, "from \"rank_band\" needs 'stored': \"prev.<kind>\" (kinds: final_overall); the previous edition only, never an absolute id");
+            else if (!pl || !positions(pl->str, &a2, &b2) || a2 < 1 || b2 < a2 || b2 > SWC_STORED_FINAL_OVERALL_N)
+                ERR(pl ? pl : parts, p2, "rank_band 'places' \"A-B\" inside 1-%d (the stored ranking's places)", SWC_STORED_FINAL_OVERALL_N);
+            else if (teams && b2 - a2 + 1 != teams) ERR(pl, p2, "rank_band places %d-%d = %d nations, 'count' says %d", a2, b2, b2 - a2 + 1, teams);
+            else if (nlist) ERR(nlist, p2, "'nations' and from \"rank_band\" are exclusive");
+            else { c->cur_band_kind = kd; c->cur_band_lo = a2; c->cur_band_hi = b2; c->v5_used = 1; }
+        } else if (from && strcmp(from->str, "link")) ERR(from, p2, "'from' must be \"link\", \"confed\" or \"rank_band\" (entrants come from other competitions' outcomes / the confederation's ranking / a stored ranking)");
         c->cur_rw_lo = c->cur_rw_hi = 0; c->cur_link = -1;
         if (from && (rw = opt(c, parts, "rank_window", J_STR, p2))) {          /* "A-B": with a stage that has no entrants, the stage's WIN row (GAP-1b: next to the link's winners) */
             int a2, b2;
@@ -2086,6 +2113,9 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 if (*nall == first_stage) nt_entrants(c, entrants, sp, s.teams, (int)(c->stag.n / sizeof(SwcStage)));
                 else s.teams = (uint16_t)nt_entrants(c, entrants, sp, 0, (int)(c->stag.n / sizeof(SwcStage)));   /* a later stage: its selectors say who plays */
                 entrants = NULL;
+            } else if (!entrants && c->cur_band_kind && *nall == first_stage && (rec.flags & SWC_CF_NATIONS) && s.teams) {
+                put_koen(c, (int)(c->stag.n / sizeof(SwcStage)), SWC_KOEN_BAND, 0, c->cur_band_kind, 0xFFFF, c->cur_band_lo, c->cur_band_hi,
+                         c->cur_band_hi - c->cur_band_lo + 1, 0);   /* GAP-10: the band of the previous edition's stored ranking */
             } else if (!entrants && c->cur_from_confed && *nall == first_stage && (rec.flags & SWC_CF_NATIONS) && s.teams) {
                 put_window(c, (int)(c->stag.n / sizeof(SwcStage)), c->cur_conf, 1, s.teams, 0, c->excl, c->nexcl);   /* the whole confederation (count nations) */
             } else if (!entrants && c->cur_rw_lo && c->cur_link >= 0 && c->cur_conf >= 0 && *nall == first_stage && (rec.flags & SWC_CF_NATIONS) && s.teams) {

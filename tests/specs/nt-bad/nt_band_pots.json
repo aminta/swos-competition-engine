@@ -1,0 +1,161 @@
+{
+ "schema": "swc/1",
+ "id": "test.band",
+ "host_world": 9,
+ "languages": [
+  "it",
+  "en",
+  "fr",
+  "de"
+ ],
+ "countries": {
+  "TST": {
+   "names": {
+    "it": "TESTLANDIA",
+    "en": "TESTLAND",
+    "fr": "TESTLANDE",
+    "de": "TESTLAND"
+   }
+  }
+ },
+ "clubs": [],
+ "nt_registry": {
+  "file": "swnt_slots.json",
+  "hash": "0badf00d"
+ },
+ "competitions": [
+  {
+   "id": "nt.q",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "QUALI",
+     "QUALI"
+    ],
+    "en": [
+     "QUALI",
+     "QUALI"
+    ],
+    "fr": [
+     "QUALI",
+     "QUALI"
+    ],
+    "de": [
+     "QUALI",
+     "QUALI"
+    ]
+   },
+   "participants": {
+    "count": 18,
+    "from": "rank_band",
+    "stored": "prev.final_overall",
+    "places": "1-18",
+    "ref": {
+     "doc": "UEFA Nations League 2028-29 regulations (PROVISIONAL: the 2026-27 shape)",
+     "article": "league composition",
+     "url": "https://example.org/reg.pdf"
+    }
+   },
+   "stages": [
+    {
+     "id": "groups",
+     "type": "groups",
+     "groups": 3,
+     "legs": 1,
+     "tiebreakers": [
+      "points",
+      "head_to_head_points",
+      "goal_difference",
+      "goals_for",
+      "draw_lots"
+     ],
+     "h2h": "recursive",
+     "tiebreakers_ref": {
+      "doc": "Test regulations",
+      "article": "Art. 1",
+      "url": "https://example.org/reg.pdf"
+     },
+     "calendar": {
+      "fifa_windows": [
+       "w2026-09",
+       "w2026-11"
+      ],
+      "days_per_md": 2
+     },
+     "pots": {
+      "from": "stored:prev.nope",
+      "rows": [
+       {
+        "pot": 0,
+        "size": 6
+       },
+       {
+        "pot": 1,
+        "size": 6
+       },
+       {
+        "pot": 2,
+        "size": 0
+       }
+      ]
+     },
+     "fixtures": "pot_pairs",
+     "matches_per_team": 6,
+     "home_per_team": 3
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "groups",
+     "positions": "1",
+     "tag": "champion"
+    }
+   ],
+   "out_rules": [
+    {
+     "status": "excluded",
+     "stage": "group",
+     "results": "annulled",
+     "ref": {
+      "doc": "UNL regs 2026/27",
+      "article": "Art. 26.03",
+      "url": "https://documents.uefa.com/r/x"
+     }
+    },
+    {
+     "status": "withdrawn",
+     "stage": "knockout",
+     "results": "awarded",
+     "awarded_score": [
+      3,
+      0
+     ],
+     "played_min": 0.5,
+     "ref": {
+      "doc": "T",
+      "article": "A",
+      "url": "https://example.org/t"
+     }
+    }
+   ],
+   "discipline": {
+    "yellow_suspension": 2,
+    "yellow_reset_after": "groups",
+    "red_min_matches": 1,
+    "ref": {
+     "doc": "T",
+     "article": "A",
+     "url": "https://example.org/t"
+    }
+   },
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
+  }
+ ],
+ "_expect": "pots.from \"stored:prev.<kind>\""
+}

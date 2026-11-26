@@ -122,7 +122,15 @@ static void ko(const char *path)
 #define TWINP(ROW, OFFSET, VAL, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NPOT, &off, &len, &at)); \
         SWC_BE_WRITE_U16(kotmp + off + (ROW) * 8 + (OFFSET), VAL); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
     TWINP(1, 4, 0x0101, SWC_E_RESERVED);                            /* pad */
-    TWINP(3, 4, 0x1000, SWC_E_RESERVED);                            /* flags bit 4 */
+    TWINP(3, 4, 0x1000, SWC_E_RESERVED);                            /* flags bit 4 (STORED) under engine_min 5 */
+    TWINP(3, 4, 0x2000, SWC_E_RESERVED);                            /* flags bit 5 */
+#define TWINP5(ROW, OFFSET, VAL, REF, WANT) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_NPOT, &off, &len, &at)); \
+        SWC_BE_WRITE_U16(kotmp + off + (ROW) * 8 + (OFFSET), VAL); SWC_BE_WRITE_U16(kotmp + off + (ROW) * 8 + 6, REF); \
+        SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT5); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
+    TWINP5(3, 4, 0x1000, 1, SWC_OK);                                /* STORED (GAP-10, engine_min 5): ref = stored kind 1 */
+    TWINP5(3, 4, 0x1000, 2, SWC_E_RANGE);                           /* STORED: kind 2 not in the registry */
+    TWINP5(3, 4, 0x1000, 0, SWC_E_RANGE);                           /* STORED: kind 0 */
+    TWINP5(3, 4, 0x1400, 1, SWC_E_RANGE);                           /* STORED + FIFA */
     TWINP(3, 0, 0x7FFF, SWC_E_RANGE);                               /* stage */
     TWINP(3, 0, 0, SWC_E_RANGE);                                    /* stage 0 = nt.l.a's: rows not ascending */
     TWINP(3, 6, 0x7FFF, SWC_E_RANGE);                               /* ranking */
@@ -244,7 +252,19 @@ static void po(const char *path)
     KROW(SWC_KOEN_WIN, 0, 3, 0, 14, 35, 22, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);            /* league */
     KROW(SWC_KOEN_WIN, 0, 3, 0xFFFF, 14, 35, 22, 0, 1); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);       /* engine_min 3 */
     KROW(SWC_KOEN_SKIP, 0, 5, 0xFFFF, 1, 0, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);            /* a SKIP with no WIN selector */
-    KROW(7, 0, 5, 0xFFFF, 1, 0, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);                         /* KOEN kind 7 */
+    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 1, 18, 18, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);       /* BAND under engine_min 5 */
+    KROW(8, 0, 5, 0xFFFF, 1, 0, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);                         /* KOEN kind 8 */
+    /* KOEN BAND (GAP-10, engine_min 5): places lo..hi of a stored kind of the previous edition, count = hi - lo + 1, hi <= 54 */
+#define V5() do { SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT5); rehash(kotmp, n); } while (0)
+    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_OK);
+    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 37, 54, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_OK);         /* league D's band */
+    KROW(SWC_KOEN_BAND, 0, 2, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* stored kind 2: not in the registry */
+    KROW(SWC_KOEN_BAND, 0, 0, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* stored kind 0 */
+    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 38, 55, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);    /* past place 54 */
+    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 1, 18, 17, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* count off by one */
+    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 0, 18, 19, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* place 0 */
+    KROW(SWC_KOEN_BAND, 1, 1, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);  /* pos_mask */
+    KROW(SWC_KOEN_BAND, 0, 1, 0, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);       /* league */
     TWIN(SWC_S_ROUN, 8, 4, 2, 0x0201, SWC_E_RANGE);                 /* PATHS legs 2 */
     TWIN(SWC_S_ROUN, 8, 4, 0, 3, SWC_E_RANGE);                      /* PATHS round 0 odd ties */
     TWIN(SWC_S_ROUN, 8, 5, 0, 2, SWC_E_RANGE);                      /* PATHS round 1 != half of round 0 */

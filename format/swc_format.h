@@ -193,6 +193,15 @@ typedef struct { uint16_t comp, host_first, nhost, guest_first, nguest, pad; } S
 /* Nations knockouts and rankings (layout: internal/handoff/nt-ko-sections-layout-20261119.h, MC-reviewed). 12-byte rows,
    indices only, every reserved / pad / undefined bit 0 (swc_spec_open refuses others with SWC_E_RESERVED). */
 enum { SWC_KOEN_POS = 0, SWC_KOEN_RANK = 1, SWC_KOEN_BEST = 2, SWC_KOEN_FIXED = 3, SWC_KOEN_RESULT = 4, SWC_KOEN_WIN = 5, SWC_KOEN_SKIP = 6 };
+/* BAND (GAP-10, UNL 2028-29, engine_min 5, MC 26/11): the nations at places rank_lo..rank_hi (1-based, count = hi - lo + 1) of a STORED
+   ranking of THIS competition's PREVIOUS edition (relative: the spec never names an edition); from = the stored kind (SWC_STORED_*),
+   league 0xFFFF, pos_mask 0. The engine keys stored rankings (comp, edition, kind) in a versioned save section; one missing after the
+   previous edition's season end is refused (never a default). */
+enum { SWC_KOEN_BAND = 7 };
+/* Stored ranking kinds: APPEND-ONLY registry (never renumber). swcc names them "prev.<name>". */
+enum { SWC_STORED_FINAL_OVERALL = 1 };          /* "final_overall": the UNL final overall ranking (UNL regulations; 54 nations) */
+#define SWC_STORED_MAX           1
+#define SWC_STORED_FINAL_OVERALL_N 54           /* places of a FINAL_OVERALL ranking */
 /* BEST: the n best (rank_lo 1) / worst (2) teams at group position(s) pos_mask of stage `from`, ordered by ranking number `league`;
    FIXED: ONE row per nation, from = NT registry slot, rank_lo = its order (1-based), league 0xFFFF;
    RESULT: the winners (rank_lo 1) / losers (2) of stage `from`, ordered by ranking number `league`. `sel` = the selector's index in its stage (0..7);
@@ -257,6 +266,9 @@ typedef struct { uint16_t outc; uint8_t rank_lo, rank_hi; uint16_t ranking, pad;
    flag alone; swcc takes each pin out of its pot's plain row (a pot of pins only has no plain row) and never pins into a pot
    cut by PRE / TIER rows. The engine refuses (never guesses) a pin that is not an entrant of the stage. */
 #define SWC_POT_PIN    8
+/* STORED (GAP-10, engine_min 5): ref = a stored kind (SWC_STORED_*) of this competition's previous edition (as KOEN BAND); the rows cut it
+   in its order. Alone (no PRE / TIER / FIFA / PIN bits). */
+#define SWC_POT_STORED 16
 typedef struct { uint16_t stage; uint8_t pot, size, flags, pad; uint16_t ref; } SwcPot;
 /* NGDR (append-only, 23/11): the rules of a nations groups draw (from its NPOT pots into the groups), all holding at once; the
    placement (pots in order, each ball into the first available group A.. with a look-ahead so the draw never deadlocks) is the
