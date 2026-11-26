@@ -72,6 +72,8 @@ typedef struct {
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot, ngdr;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
     int nslots, nt_used, ko_used, v4_used;
+    int nwm;                    /* window_mds ranges seen (GAP-3): one per (confederation, window, stage), checked for overlap at the end */
+    struct { char conf[16], win[24], stage[96]; int a, b; } wm[128];
     const char *pending_stage;   /* the first schedule:"pending" stage (a real build refuses it) */
     uint32_t arena;
 } C;
@@ -1420,7 +1422,7 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
     char p2[340];
     int maxpot = -1;
     if ((v = opt(c, st, "calendar", J_OBJ, sp))) {
-        JNode *fw, *dm;
+        JNode *fw, *dm, *wm;
         pathf(p2, sizeof p2, "%s.calendar", sp);
         if (!is_nt) ERR(v, p2, "calendar.fifa_windows belongs to a nations competition");
         if (json_get(v, "window") || json_get(v, "matchdays")) ERR(v, p2, "fifa_windows cannot be combined with window / matchdays in one stage");
@@ -1436,7 +1438,41 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
             }
         }
         if ((dm = opt(c, v, "days_per_md", J_NUM, p2))) { long x; int_in(c, dm, "days_per_md", p2, 1, 40, &x); }
+        if ((wm = json_get(v, "window_mds"))) {                       /* GAP-3: the matchdays this stage plays in a window it shares (CONCACAF R1 md 1-2, R2 md 3-4 in w2027-09) */
+            if (wm->type != J_OBJ || !wm->n) ERR(wm, p2, "window_mds is {window: [first_md, last_md]}");
+            else for (m = wm->child; m; m = m->next) {
+                JNode *a = m->type == J_ARR && m->n == 2 ? m->child : NULL, *b = a ? a->next : NULL, *o;
+                int in = 0;
+                if (fw) for (o = fw->child; o; o = o->next) if (o->type == J_STR && !strcmp(o->str, m->key)) in = 1;
+                if (!in) { ERR(m, p2, "window_mds: \"%s\" is not one of this stage's fifa_windows", m->key); continue; }
+                if (!a || !b || a->type != J_NUM || b->type != J_NUM || !a->is_int || !b->is_int || a->num < 1 || b->num < a->num || b->num > 8) {
+                    ERR(m, p2, "window_mds \"%s\": [first, last] matchdays, 1 <= first <= last <= 8", m->key); continue; }
+                if (c->nwm < 128) {
+                    const char *cf = json_get(cp, "country") && json_get(cp, "country")->type == J_STR ? json_get(cp, "country")->str : "";
+                    snprintf(c->wm[c->nwm].conf, sizeof c->wm[0].conf, "%s", cf); snprintf(c->wm[c->nwm].win, sizeof c->wm[0].win, "%s", m->key);
+                    snprintf(c->wm[c->nwm].stage, sizeof c->wm[0].stage, "%s", sp); c->wm[c->nwm].a = (int)a->num; c->wm[c->nwm].b = (int)b->num; c->nwm++;
+                }
+            }
+        }
         unknown_keys(c, v, p2);
+    }
+    if ((v = json_get(st, "group_windows"))) {                       /* GAP-3: the windows each group plays in (UEFA: the 5-team groups start two windows earlier) */
+        JNode *cal = json_get(st, "calendar"), *fw2 = cal ? json_get(cal, "fifa_windows") : NULL, *g, *w, *o;
+        pathf(p2, sizeof p2, "%s.group_windows", sp);
+        if (!is_nt) ERR(v, p2, "group_windows belongs to a nations competition");
+        else if (type != SWC_ST_GROUPS && type != SWC_ST_LEAGUE_PHASE) ERR(v, p2, "group_windows goes on a groups or league_phase stage");
+        else if (!fw2 || fw2->type != J_ARR) ERR(v, p2, "group_windows needs calendar.fifa_windows (the stage's windows)");
+        else if (v->type != J_ARR || (s->groups && v->n != s->groups)) ERR(v, p2, "group_windows is one list of window ids per group (%d groups)", s->groups);
+        else for (g = v->child; g; g = g->next) {
+            int last = -1, k;
+            if (g->type != J_ARR || !g->n) { ERR(g, p2, "a group's windows: a non-empty list of window ids"); continue; }
+            for (w = g->child; w; w = w->next) {
+                for (o = fw2->child, k = 0; o && !(o->type == J_STR && w->type == J_STR && !strcmp(o->str, w->str)); o = o->next) k++;
+                if (!o) { ERR(w, p2, "group window \"%s\" is not one of the stage's fifa_windows", w->type == J_STR ? w->str : "?"); continue; }
+                if (k <= last) ERR(w, p2, "a group's windows follow the stage's fifa_windows order, once each");
+                last = k;
+            }
+        }
     }
     if ((v = json_get(st, "group_nations"))) {                       /* the real draw is done: fixed membership, XOR a draw source */
         JNode *g, *nat = json_get(json_get(cp, "participants"), "nations"), *sz = json_get(st, "sizes"), *pn;
@@ -2443,6 +2479,12 @@ int swcc_compile(const char *spec, size_t len, const char *name, const char *pro
                 st = calloc((size_t)total + 1, sizeof *st);
                 c->stinfo = st;
                 for (i = 0; i < c->ncomps; i++) do_comp(c, i, st, &nst);
+    { int i, j;                                                         /* GAP-3: two stages of one confederation that both split a window must not overlap in matchdays */
+      for (i = 0; i < c->nwm; i++)
+          for (j = i + 1; j < c->nwm; j++)
+              if (!strcmp(c->wm[i].conf, c->wm[j].conf) && !strcmp(c->wm[i].win, c->wm[j].win) && c->wm[i].a <= c->wm[j].b && c->wm[j].a <= c->wm[i].b)
+                  ERR(c->root, "", "window %s: %s md %d-%d and %s md %d-%d overlap (stages that share a window split its matchdays)",
+                      c->wm[i].win, c->wm[i].stage, c->wm[i].a, c->wm[i].b, c->wm[j].stage, c->wm[j].a, c->wm[j].b); }
                 if (c->errors == 0) check_links(c);
             }
             nt_rankings(c);
