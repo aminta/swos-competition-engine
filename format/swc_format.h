@@ -209,6 +209,10 @@ enum { SWC_KODR_DRAW = 0, SWC_KODR_POT = 1, SWC_KODR_PAIR = 2, SWC_KODR_RPAIR = 
      ROUN pairing PATHS (5): round 0 = ties / 2 paths drawn (pots 1 -> 4, first available path, NGDR PAIR a = 0 clashes of the stage);
        tie 2p = pot 1 v pot 4, 2p + 1 = pot 2 v pot 3; round 1 (PATHS) = one tie per path, its host drawn with round 0. */
 enum { SWC_KODR_RPOT = 5 };
+/* WC 2030 round of 32 (Nazionali 27/11, MC 26/11; engine_min 4, KODR kind 6 TPAIR): a pair BY GROUP in a "ranked" round 0. a / b = selector | (group index 0..11) << 8 of the home /
+   away entrant (a POS selector's order is its ranking's, not the group's, so RPAIR cannot name "the winner of group E"); c = 0xFF: both sides named; c = 0..7 (the Annex C slot of the
+   winners of A B D E G I K L): b's side is the THIRD-placed team that table row gives that slot, b & 0xFF = the thirds' selector (b >> 8 = 0). The table (495 rows) is NTPLAN data, not the spec's. */
+enum { SWC_KODR_TPAIR = 6 };
 #define SWC_KOEN_F_FILL  8                     /* KOEN sel bit 3 */
 #define SWC_KOEN_EXCL(sel) ((sel) >> 4)        /* KOEN sel bits 4..7: excluded group positions 1..4 */
 #define SWC_PAIR_PATHS   5                     /* SwcRound.pairing: swcc PAIRS "draw", "seeded", "bracket", "fixed", "ranked", "paths" */

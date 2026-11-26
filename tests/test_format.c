@@ -217,7 +217,19 @@ static void po(const char *path)
     TWIN(SWC_S_KODR, 12, 7, 10, 1, SWC_E_RESERVED);                 /* RPOT d */
     TWIN(SWC_S_KODR, 12, 7, 0, 5, SWC_E_RANGE);                     /* RPOT on round 1 of the paths */
     TWIN(SWC_S_KODR, 12, 7, 0, 2, SWC_E_RANGE);                     /* RPOT on a seeded round */
-    TWIN(SWC_S_KODR, 12, 7, 2, 0x0600, SWC_E_RANGE);                /* KODR kind 6 */
+    TWIN(SWC_S_KODR, 12, 7, 2, 0x0700, SWC_E_RANGE);                /* KODR kind 7 */
+#define TPAIR_ROW(A, B, C, WANT, V3) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_KODR, &off, &len, &at)); \
+        SWC_BE_WRITE_U16(kotmp + off + 7 * 12 + 2, 0x0600); SWC_BE_WRITE_U16(kotmp + off + 7 * 12 + 4, A); SWC_BE_WRITE_U16(kotmp + off + 7 * 12 + 6, B); \
+        SWC_BE_WRITE_U16(kotmp + off + 7 * 12 + 8, C); SWC_BE_WRITE_U16(kotmp + off + 7 * 12 + 10, 0); \
+        if (V3) SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT3); rehash(kotmp, n); CHECK(open_ko(kotmp, n) == WANT); } while (0)
+    /* KODR TPAIR (WC 2030 R32, engine_min 4): a / b = selector | group << 8, c = 0xFF both named / 0..7 the Annex C slot (b = the thirds' selector) */
+    TPAIR_ROW(0x0300, 0x0001, 3, SWC_OK, 0);                          /* the winner of group D v the third of slot 3 */
+    TPAIR_ROW(0x0300, 0x0101, 0x00FF, SWC_OK, 0);                     /* both sides named (selector 1, group 1) */
+    TPAIR_ROW(0x0300, 0x0001, 8, SWC_E_RANGE, 0);                     /* slot 8 */
+    TPAIR_ROW(0x0C00, 0x0001, 3, SWC_E_RANGE, 0);                     /* group index 12 */
+    TPAIR_ROW(0x0300, 0x0201, 3, SWC_E_RANGE, 0);                     /* a third slot with b's group set */
+    TPAIR_ROW(0x0300, 0x0C01, 0x00FF, SWC_E_RANGE, 0);                /* b group 12 */
+    TPAIR_ROW(0x0300, 0x0001, 3, SWC_E_RESERVED, 1);                  /* engine_min 3 */
     TWIN(SWC_S_ROUN, 8, 4, 2, 0x0201, SWC_E_RANGE);                 /* PATHS legs 2 */
     TWIN(SWC_S_ROUN, 8, 4, 0, 3, SWC_E_RANGE);                      /* PATHS round 0 odd ties */
     TWIN(SWC_S_ROUN, 8, 5, 0, 2, SWC_E_RANGE);                      /* PATHS round 1 != half of round 0 */

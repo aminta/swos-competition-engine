@@ -298,7 +298,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         }
         for (i = 0; i < s->nkodr; i++) {
             const SwcKodr *d = &s->kodr[i];
-            if (d->round >= s->nrounds || d->kind > SWC_KODR_RPOT) return SWC_E_RANGE;
+            if (d->round >= s->nrounds || d->kind > SWC_KODR_TPAIR) return SWC_E_RANGE;
             if (d->d) return SWC_E_RESERVED;
             if (d->kind == SWC_KODR_RPOT) {                            /* engine_min 4, on a PATHS round 0 only */
                 if (!v4) return SWC_E_RESERVED;
@@ -311,6 +311,10 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             } else if (d->kind == SWC_KODR_THIRD) {
                 if (d->idx || d->b || d->c) return SWC_E_RESERVED;
                 if (d->a >= s->ndeci || !s->deci[d->a] || s->rounds[d->round].ties != 1) return SWC_E_RANGE;
+            } else if (d->kind == SWC_KODR_TPAIR) {                  /* engine_min 4: a pair by group (WC 2030 R32) */
+                if (!v4 || d->idx) return SWC_E_RESERVED;
+                if ((d->a & 0xFF) > 7 || (d->a >> 8) > 11 || (d->b & 0xFF) > 7 || (d->c != 0xFF && d->c > 7)) return SWC_E_RANGE;
+                if (d->c == 0xFF ? (d->b >> 8) > 11 : (d->b >> 8) != 0) return SWC_E_RANGE;
             } else if (d->kind == SWC_KODR_RPAIR) {
                 if (d->c || (d->a & 0xFF) > 7 || (d->b & 0xFF) > 7 || !(d->a >> 8) || !(d->b >> 8)) return SWC_E_RESERVED;
             } else if (d->c) return SWC_E_RESERVED;

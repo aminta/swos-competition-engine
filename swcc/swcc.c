@@ -751,6 +751,61 @@ static void nt_ranked(C *c, JNode *r, const char *rp, long ties, int pr, int rou
     ref_check(c, json_get(r, "pairs_by_rank_ref"), p2, "ranked pairing");
 }
 
+/* pairing "ranked" by group (WC 2030 round of 32; KODR TPAIR, engine_min 4): pairs_by_group [{home: {selector, group}, away: {selector, group} | {third_of: {selector, winner_group}}}] +
+   third_alloc {table, ref}. group = 1..12 (1 = group A); winner_group must be one of the Annex C slots A B D E G I K L = 1 2 4 5 7 9 11 12; every (selector, group) side once. */
+static void nt_group_pairs(C *c, JNode *r, const char *rp, long ties, int pr, int round, JNode *ents, JNode *pb)
+{
+    static const int slot_of[13] = { -1, 0, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6, 7 };
+    char p2[400];
+    int nsel = 0, used[8][13], pi = 0, nthird = 0;
+    JNode *s, *pair, *al = json_get(r, "third_alloc");
+    pathf(p2, sizeof p2, "%s.pairs_by_group", rp);
+    memset(used, 0, sizeof used);
+    if (pr != 4) ERR(r, rp, "pairs_by_group goes with \"pairing\": \"ranked\"");
+    if (json_get(r, "draw") || json_get(r, "pairs") || json_get(r, "pairs_by_rank")) ERR(r, rp, "pairs_by_group excludes draw, pairs and pairs_by_rank");
+    if (pb->type != J_ARR) { ERR(pb, p2, "pairs_by_group is a list of {home, away}"); return; }
+    if (pb->n != ties) ERR(pb, p2, "%d pairs listed, 'ties' says %ld", pb->n, ties);
+    for (s = ents && ents->type == J_ARR ? ents->child : NULL; s && nsel < 8; s = s->next) nsel++;
+    if (!nsel) ERR(pb, p2, "pairs_by_group needs the stage's 'entrants' selectors");
+    for (pair = pb->child; pair; pair = pair->next, pi++) {
+        int side, ref2[2] = { 0, 0 }, slot = 0xFF;
+        if (pair->type != J_OBJ) { ERR(pair, p2, "pairs_by_group[%d]: {home, away}", pi); continue; }
+        for (side = 0; side < 2; side++) {
+            JNode *sl = need(c, pair, side ? "away" : "home", J_OBJ, p2), *se, *gr, *t3;
+            long a = 0, g = 0;
+            if (!sl) continue;
+            t3 = side ? json_get(sl, "third_of") : NULL;
+            if (t3) {
+                if (t3->type != J_OBJ) { ERR(t3, p2, "third_of: {selector, winner_group}"); continue; }
+                se = need(c, t3, "selector", J_NUM, p2); gr = need(c, t3, "winner_group", J_NUM, p2);
+                if (!int_in(c, se, "selector", p2, 0, 7, &a) || !int_in(c, gr, "winner_group", p2, 1, 12, &g)) continue;
+                if (slot_of[g] < 0) { ERR(gr, p2, "pairs_by_group[%d]: group %ld has no Annex C third (only A B D E G I K L)", pi, g); continue; }
+                if (a >= nsel) { ERR(se, p2, "pairs_by_group[%d]: selector %ld is not one of the stage's %d selectors", pi, a, nsel); continue; }
+                slot = slot_of[g]; ref2[1] = (int)a; nthird++;
+                unknown_keys(c, t3, p2);
+            } else {
+                se = need(c, sl, "selector", J_NUM, p2); gr = need(c, sl, "group", J_NUM, p2);
+                if (!int_in(c, se, "selector", p2, 0, 7, &a) || !int_in(c, gr, "group", p2, 1, 12, &g)) continue;
+                if (a >= nsel) { ERR(se, p2, "pairs_by_group[%d]: selector %ld is not one of the stage's %d selectors", pi, a, nsel); continue; }
+                if (used[a][g]++) ERR(sl, p2, "pairs_by_group[%d]: (selector %ld, group %ld) is used twice", pi, a, g);
+                ref2[side] = (int)(a | ((g - 1) << 8));
+            }
+            unknown_keys(c, sl, p2);
+        }
+        unknown_keys(c, pair, p2);
+        put_kodr(c, round, SWC_KODR_TPAIR, 0, ref2[0], ref2[1], slot);
+        c->v4_used = 1;
+    }
+    if (nthird && !al) ERR(r, rp, "thirds named: the round needs 'third_alloc' {table, ref} (the Annex C table is NTPLAN data)");
+    if (nthird && al) {
+        JNode *tb = json_get(al, "table");
+        if (!tb || tb->type != J_STR || strcmp(tb->str, "annex_c_2026")) ERR(al, rp, "third_alloc.table: \"annex_c_2026\" (the only table the engine ships)");
+        ref_check(c, json_get(al, "ref"), rp, "third_alloc");
+    }
+    if (!nthird && al) ERR(al, rp, "third_alloc without a third_of side");
+    ref_check(c, json_get(r, "pairs_by_group_ref"), p2, "pair by group");
+}
+
 /* one round of a nations knockout stage: `draw` XOR `pairs` (the real draw), both cited; encodes KODR rows.
    `ents` = the stage's entrants selectors (for the pots' membership), round = the ROUN index of this round */
 static void nt_round(C *c, JNode *r, const char *rp, long ties, int pr, int round, JNode *ents)
@@ -758,7 +813,8 @@ static void nt_round(C *c, JNode *r, const char *rp, long ties, int pr, int roun
     JNode *dr = json_get(r, "draw"), *pa = json_get(r, "pairs"), *pr2 = json_get(r, "pairs_by_rank"), *v;
     int pairing_fixed = pr == 3;
     char p2[400];
-    if (pr2 || pr == 4) nt_ranked(c, r, rp, ties, pr, round, ents, pr2);
+    if (json_get(r, "pairs_by_group")) nt_group_pairs(c, r, rp, ties, pr, round, ents, json_get(r, "pairs_by_group"));
+    else if (pr2 || pr == 4) nt_ranked(c, r, rp, ties, pr, round, ents, pr2);
     if (dr && pa) ERR(dr, rp, "draw and pairs (the real draw) are exclusive");
     if (pa) {
         JNode *pair, *q;
