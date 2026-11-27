@@ -1,5 +1,5 @@
 {
-  "status": "PENDING: data + golden checker only (tests/club_pending_check.py); not compiled. Needs the club KO plan path (MC 26/11: G0 route a, G1 KOEN slot list, G2 generalised TPAIR, G3 ROUN home lowest_entry, G4 neutral + drawn nominal home; G6 stadium column only with inversion option ii).",
+  "status": "PENDING: data + golden checker only (tests/club_pending_check.py); not compiled. Needs the club KO plan path (MC 26/11: G0 route a, G1 KOEN slot list, G2 generalised TPAIR, G3 ROUN home lowest_entry, G4 neutral + drawn nominal home; G6 stadium column: not built, Davide chose inversion option i 27/11).",
   "id": "ita.coppa-italia",
   "edition": "2026-27",
   "source": {
@@ -47,7 +47,7 @@
         24
       ],
       "enters": "R1",
-      "rule": "the losing finalist of the Serie B play-off; with no play-off final (3rd promoted directly): the best-placed of the 13 remaining Serie B clubs (reading: B, pending Davide; reading A = the one left after 25-36; must match 4.3's 43-cfb fallback), Davide 26/11"
+      "rule": "the losing finalist of the Serie B play-off; with no play-off final (3rd promoted directly): the best-placed of the 13 remaining Serie B clubs (reading B: by merit, the best unseated B club = 4th; ACCEPTED Davide 27/11 via Regia; = 4.3's 43-cfb fallback), Davide 26/11"
     },
     {
       "slots": [
@@ -384,10 +384,7 @@
       ]
     ]
   },
-  "pending": [
-    "Davide (via MC / Regia 27/11): slot 24 with no play-off final, reading B (best of the 13 -> 24, MC leans B) vs A (the one left after 25-36); the 4.3 exe (Panchina 43-cfb 'best unseated B club') must agree",
-    "MC / Davide: same-stadium inversion (i) never applied (the Lega spreads a round over days; real 2024-25) vs (ii) same round = same day"
-  ],
+  "pending": [],
   "inversion": {
     "source": "CU 253 art. 3.2-3.7: two clubs on the same ground with a home game of the round on the same calendar day",
     "keeper": {
@@ -401,7 +398,7 @@
     },
     "chain": "clashes that condition each other: the top-priority club keeps, every other one is adjusted (inverted), repeat until no clash",
     "league_place": "last season's league place across divisions: Serie A above Serie B above Serie C, then the place",
-    "same_day": "PENDING MC/Davide: (i) a round is spread over days as the Lega schedules it -> never applied (real 2024-25: 3 clashes, all hosted on different days); (ii) same round = same day -> applied",
+    "same_day": "(i) ACCEPTED Davide 27/11 via Regia: a round is spread over days as the Lega schedules it -> never applied, both clubs keep the home tie, no stadium column (G6 not built); real 2024-25: 3 clashes, all hosted on different days. Keeper / chain / stadium_groups / inversion_golden kept as data (option ii, not applied)",
     "stadium_groups": [
       [
         "INTER",
