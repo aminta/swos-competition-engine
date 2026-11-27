@@ -1422,6 +1422,7 @@ static void seopen_test(SmWorld *w, SwcArena *a, const Ev *e)
        club-trained one counts; a permanent move (sm_note_move, loans on) restarts since.
    (3) R3's age by the parent's season end: s's country not ended in this career season -> 21 free; ended -> 22 by the
        next end, not free (red: the old age-at-deal rule exempted him); AGEING NO -> free. */
+#ifdef SM_CHECKS                                /* (sm_loan_caps: SM_CHECKS only) */
 static void loanfifa_test(SmWorld *w, SwcArena *a)
 {
     SmWorld w2;
@@ -1506,6 +1507,14 @@ static void loanfifa_test(SmWorld *w, SwcArena *a)
             " a move restarts since, R3 age by the parent's season end (red: age at the deal) + AGEING NO: ok\n");
     exit(0);
 }
+#else                                           /* (blobhost: sm_run.c without SM_CHECKS, no sm_loan_caps) */
+static void loanfifa_test(SmWorld *w, SwcArena *a)
+{
+    (void)w; (void)a;
+    fprintf(stderr, "sm_run: loanfifa test needs an SM_CHECKS build (market.mk)\n");
+    exit(1);
+}
+#endif
 
 /* SM_RUN_LOANREC_TEST=1 (loans 2b, MC 24/11 (b) + (c)): the 12-B loan record and the table.
    (1) sm_loan_pack at each limit value (pid SM_LN_PID_MAX, arg SM_LN_ARG_MAX, price SM_LN_P4_MAX << 2, apps 255) packs
