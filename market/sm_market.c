@@ -317,8 +317,12 @@ int sm_init(SmWorld *w, uint64_t seed, uint8_t profile, uint32_t season, SwcAren
     for (i = 0; i < w->nc; i++) for (j = 0; j < w->cl[i].n; j++) { sum += w->pl[w->cl[i].players[j]].q; n++; }
     w->q0 = n ? (int32_t)(sum / n) : 0;
     w->drift = 0;
-    for (i = 0; i < w->np; i++)                  /* C6: season's first end ages everyone */
+    for (i = 0; i < w->np; i++) {                /* C6: season's first end ages everyone */
         w->pl[i].flags = (uint8_t)((w->pl[i].flags & ~SM_F_AGED) | ((season - 1u) & 1u ? SM_F_AGED : 0u));
+        if (w->loans) w->pl[i].fa_since = (uint16_t)season;   /* (4.3 FIFA loans, MC 26/11 option A: at a club
+                                     fa_since = since; the world's players count from the career start - loans on only:
+                                     the host sets SmWorld.loans before sm_init) */
+    }
     if (w->c6) for (i = 0; i < w->nco; i++) w->c6[i] = (uint8_t)(season - 1u);
     if (w->lst) { if (lists_build(w, w->lst, w->nl, a)) return SM_E_NOMEM; w->lst_np = w->np; }
     return SM_OK;
@@ -361,7 +365,7 @@ static int make_player(SmWorld *w, SmClub *c, int youth, int role, int why, SmMo
     p->born = (uint16_t)(age_y(w, season) - age);
     p->q = (uint16_t)clampq(q);
     p->club = (int16_t)(c - w->cl);
-    p->fa_since = 0;
+    p->fa_since = w->loans ? (uint16_t)season : 0u;   /* (4.3 FIFA loans: since, loans on) */
     p->flags = (uint8_t)(SM_F_GEN | (youth ? 0 : SM_F_FILLER) | ((season - 1u) & 1u ? SM_F_AGED : 0u));
     w->np++;
     if (c->n >= SM_SQUAD_CAP) return SM_E_STATE;
@@ -423,6 +427,7 @@ static int sign_fa_or_fill(SmWorld *w, SmClub *c, int role, int why, SmMoves *o,
     if (best != 0xFFFFFFFFu) {
         if (c->n >= SM_SQUAD_CAP) return SM_E_STATE;
         w->pl[best].club = (int16_t)(c - w->cl);
+        if (w->loans) w->pl[best].fa_since = (uint16_t)w->season;   /* (4.3 FIFA loans: a new registration) */
         add(w, c, best);
         return moves_add(o, w, SM_K_FREE, why, best, SM_FA, (int32_t)(c - w->cl), 0);
     }
@@ -908,6 +913,7 @@ static int transfer(SmWorld *w, uint32_t pid, SmClub *c, int32_t price, int kind
     SmPlayer *p = &w->pl[pid];
     int e;
     if (c->n >= SM_SQUAD_CAP) return SM_E_STATE;
+    if (w->loans) p->fa_since = (uint16_t)w->season;   /* (4.3 FIFA loans: a new registration, either branch) */
     if (p->club == SM_FA) {
         add(w, c, pid);
         c->cash -= price;
@@ -992,6 +998,60 @@ static int lv_depth(const SmWorld *w, const SmClub *c)   /* the level key's dept
     return -1;
 }
 
+/* RSTP art. 10 para 7 (FIFA-exact, MC 26/11; oracle_i loan_free): outside the 6 / 6 of both clubs iff 21 or younger
+   by the end of parent s's season - his age in the career season that end belongs to (s's league country: c6 + 1; no
+   league or no C6: this season; the ages' year frozen with AGEING NO) - AND club-trained with s (an approximation,
+   option A: >= SM_LOAN_TRAINED seasons since his registration there began = fa_since at a club; a loan's return restarts
+   it, so seasons before a loan are not counted). The caller has p at s, not on loan. */
+static int loan_free(const SmWorld *w, const SmClub *s, const SmPlayer *p)
+{
+    uint32_t cs_e = w->season;
+    if (w->c6 && s->lcountry < w->nco) cs_e = w->season + 1u - (uint8_t)(w->season - w->c6[s->lcountry]);
+    return age_y(w, cs_e) - p->born <= SM_LOAN_AGE_FREE && (int32_t)w->season - (int32_t)p->fa_since >= SM_LOAN_TRAINED;
+}
+
+/* RSTP art. 10 para 8 (MC 26/11): the live loans (not SM_LK_VOID, any age, any kind, no season) of each pair with
+   club k: by_parent 0 -> v[parent] of the loans into k, 1 -> v[borrower] of the loans out of k. nc bytes from a, the
+   caller resets them (u8: a pair never holds 256 live loans - a borrower's squad is under SM_SQUAD_CAP) */
+static uint8_t *ln_pairs(const SmWorld *w, uint32_t k, int by_parent, SwcArena *a)
+{
+    uint8_t *v = swc_alloc(a, w->nc);
+    const SmLoan *l = w->ln, *e = l + w->nln;
+    uint32_t i;
+    if (!v) return 0;
+    for (i = 0; i < w->nc; i++) v[i] = 0;
+    for (; l < e; l++) {
+        uint32_t me = by_parent ? l->parent : l->borrower;
+        if (me == k && !(l->kind & SM_LK_VOID)) v[l->parent ^ l->borrower ^ me]++;
+    }
+    return v;
+}
+
+/* the caps of one loan (oracle_i loan_caps_ok): the pair's live loans (any age) under SM_LOAN_PAIR_MAX, then the 6 / 6
+   of both clubs unless free */
+static int loan_caps(uint32_t pair, uint32_t out, uint32_t in, int isfree)
+{ return pair < SM_LOAN_PAIR_MAX && (isfree || (out < SM_LOAN_OUT_MAX && in < SM_LOAN_IN_MAX)); }
+
+#ifdef SM_CHECKS
+/* host tests only (FIFA-exact loans, MC 26/11): a loan of player index pi from club s to club c - bit 0 the caps hold,
+   bit 1 loan_free; < 0 an error. The counts from the records, as ln_ctx / ln_pairs give them to loan_try. */
+int sm_loan_caps(const SmWorld *w, uint32_t pi, uint32_t s, uint32_t c, SwcArena *a)
+{
+    uint32_t mark, i, out = 0, in = 0;
+    uint8_t *pair;
+    int fr, r;
+    if (!w || !a || pi >= w->np || s >= w->nc || c >= w->nc || s == c) return SM_E_ARG;
+    mark = a->used;
+    if (!(pair = ln_pairs(w, c, 0, a))) return SM_E_NOMEM;
+    for (i = 0; i < w->nln; i++)
+        if (!(w->ln[i].kind & (SM_LK_VOID | SM_LK_YOUNG))) out += w->ln[i].parent == s, in += w->ln[i].borrower == c;
+    fr = loan_free(w, &w->cl[s], &w->pl[pi]);
+    r = loan_caps(pair[s], out, in, fr);
+    swc_reset(a, mark);
+    return r | fr << 1;
+}
+#endif
+
 /* L5 (MC 23/11): club c never lends player x - its XI, or its best SM_LOAN_KEEP_BEST by (q, id) */
 static int loan_keep(const SmWorld *w, const SmClub *c, uint32_t x)
 {
@@ -1027,14 +1087,14 @@ static int ln_room(SmWorld *w)
 
 /* a loan of player x from parent s to borrower c: the record, the move, the squads */
 static int loan_new(SmWorld *w, const SmWin *win, LnCtx *x, uint32_t pi, SmClub *s, SmClub *c, uint32_t kind,
-                    uint32_t cond, uint32_t arg, int32_t price, int young, int32_t fee, int why, SmMoves *o)
+                    uint32_t cond, uint32_t arg, int32_t price, int isfree, int32_t fee, int why, SmMoves *o)
 {
     SmPlayer *p = &w->pl[pi];
     SmLoan rec;
     uint32_t si = (uint32_t)(s - w->cl), ci = (uint32_t)(c - w->cl);
     int e;
     if (c->n >= SM_SQUAD_CAP) return SM_E_STATE;
-    if ((e = sm_loan_pack(&rec, p->pid, si, ci, kind | ((win->wno >> 1) & 3u) << 2 | (young ? SM_LK_YOUNG : 0u), cond,
+    if ((e = sm_loan_pack(&rec, p->pid, si, ci, kind | ((win->wno >> 1) & 3u) << 2 | (isfree ? SM_LK_YOUNG : 0u), cond,
                           arg, 0, price)))
         return e;                            /* (a value past its 12-B field: nothing changed, MC 24/11 (c)) */
     rem(w, s, pi);
@@ -1047,7 +1107,7 @@ static int loan_new(SmWorld *w, const SmWin *win, LnCtx *x, uint32_t pi, SmClub 
     p->fa_since = SM_FA_LOAN;
     w->ln[w->nln++] = rec;
     x->lent[si]++;
-    if (!young) x->out[si]++, x->in[ci]++;
+    if (!isfree) x->out[si]++, x->in[ci]++;
     if ((e = moves_add(o, w, SM_K_LOAN, why, pi, (int32_t)si, (int32_t)ci, fee))) return e;
     return c->n > SM_SQUAD_MAX ? release(w, c, o) : SM_OK;
 }
@@ -1056,21 +1116,25 @@ static int32_t loan_price4(int64_t v) { v = (v + 2) >> 2; return (int32_t)(v < 6
 
 /* buyer c's role need no buy filled (or a cash-poor one, lever b) asks for a loan: players of the role in [lo, hi]
    at other CPU clubs (CANDIDATES of the band, as find), not moved in this window, not on loan, the lender keeping
-   its minima, >= SM_LOAN_ROLE_KEEP of the role and its XI + best 16, loan_ok, the caps for the over-21s; the young
-   first, then the best q, ties by the window's stream; kind and condition by the same stream. 1: a loan made */
+   its minima, >= SM_LOAN_ROLE_KEEP of the role and its XI + best 16, loan_ok, the caps (FIFA-exact, MC 26/11: the
+   pair's SM_LOAN_PAIR_MAX live loans at any age, the 6 / 6 unless loan_free); the young (<= SM_LOAN_AGE_FREE now: no
+   fee, STRAIGHT) first, then the best q, ties by the window's stream; kind and condition by the same stream. 1: a
+   loan made */
 static int loan_try(SmWorld *w, SmWin *win, LnCtx *x, SmClub *c, int role, int32_t lo, int32_t hi, const uint32_t *lst,
                     uint32_t nl, Floyd *fl, SmMoves *o, SwcArena *a)
 {
-    uint32_t i0, i1, idx[SM_CANDIDATES], ni, i, k, m, bi[SM_CANDIDATES], nb = 0, ws = (win->wno >> 1) & 3u;
-    uint32_t par[SM_LOAN_IN_MAX], npar = 0, pdone = 0, kind = SM_LOAN_STRAIGHT, cond = SM_LC_NONE, arg = 0;
+    uint32_t i0, i1, idx[SM_CANDIDATES], ni, i, k, m, bi[SM_CANDIDATES], nb = 0, mark;
+    uint32_t kind = SM_LOAN_STRAIGHT, cond = SM_LC_NONE, arg = 0;
     int32_t bfee[SM_CANDIDATES], bq = -1, xc, fee;
-    int by = -1, young, e;
+    uint8_t *pair = 0;
+    int by = -1, young, isfree, e;
     int16_t me = (int16_t)(c - w->cl);
     if (!ln_room(w)) return 0;
     i0 = bisect(lst, nl, w, -hi, 0), i1 = bisect(lst, nl, w, -lo, 1);
     if (i1 <= i0) return 0;
     ni = sample(&win->rng, fl, i0, i1 - i0, idx);
     if ((e = ln_ctx(w, win, x, a))) return e;
+    mark = a->used;                              /* (after ln_ctx: its arrays stay for the step) */
     xc = xi_sum(w, c);
     for (i = 0; i < ni; i++) {
         uint32_t pi = lst[idx[i]];
@@ -1083,26 +1147,16 @@ static int loan_try(SmWorld *w, SmWin *win, LnCtx *x, SmClub *c, int role, int32
             || (role != SM_G && s->n - s->rc[SM_G] <= SM_SQUAD_MIN - ROLE_MIN[SM_G]) || loan_keep(w, s, pi)
             || !loan_ok(w, x, s, c, xc))
             continue;
-        young = age_of(w, p) <= SM_LOAN_AGE_FREE;
-        if (!young) {
-            if (x->out[p->club] >= SM_LOAN_OUT_MAX || x->in[me] >= SM_LOAN_IN_MAX) continue;
-            if (!pdone) {                        /* (c's over-21 loans in of season ws: their parents, < IN_MAX) */
-                for (k = 0; k < w->nln; k++) {
-                    const SmLoan *l = &w->ln[k];
-                    if (l->borrower == (uint16_t)me && !(l->kind & (SM_LK_VOID | SM_LK_YOUNG))
-                        && ((l->kind & SM_LK_WS) >> 2) == ws && npar < SM_LOAN_IN_MAX)
-                        par[npar++] = l->parent;
-                }
-                pdone = 1;
-            }
-            for (k = m = 0; k < npar; k++) m += par[k] == (uint32_t)p->club;
-            if (m >= SM_LOAN_PAIR_MAX) continue;
-        }
+        if (!pair && !(pair = ln_pairs(w, (uint32_t)me, 0, a))) return SM_E_NOMEM;   /* (into c, by parent) */
+        isfree = loan_free(w, s, p);
+        if (!loan_caps(pair[p->club], x->out[p->club], x->in[me], isfree)) continue;
+        young = age_of(w, p) <= SM_LOAN_AGE_FREE;   /* (L2: no fee, STRAIGHT, first choice - the age now, as before) */
         fee = young ? 0 : (int32_t)((int64_t)val(w, p) * SM_LOAN_FEE256 >> 8);
         if (fee > c->cash) continue;
         if (young > by || (young == by && (int32_t)p->q > bq)) { nb = 0; by = young; bq = p->q; }
         if (young == by && (int32_t)p->q == bq) { bi[nb] = idx[i]; bfee[nb] = fee; nb++; }
     }
+    swc_reset(a, mark);
     if (!nb) return 0;
     for (k = 1; k < nb; k++) {                   /* (the ties in list order) */
         uint32_t t = bi[k];
@@ -1120,7 +1174,8 @@ static int loan_try(SmWorld *w, SmWin *win, LnCtx *x, SmClub *c, int role, int32
             if (cond == SM_LC_PLACE) arg = c->nplace / 2u > 1u ? c->nplace / 2u : 1u;
         } else if (r < SM_LOAN_OC16 + SM_LOAN_RIGHT16) kind = SM_LOAN_RIGHT;
         if (kind) price = loan_price4((int64_t)val(w, &w->pl[pi]) * SM_LOAN_BUY256 >> 8);
-        e = loan_new(w, win, x, pi, &w->cl[w->pl[pi].club], c, kind, cond, arg, price, by, bfee[k],
+        e = loan_new(w, win, x, pi, &w->cl[w->pl[pi].club], c, kind, cond, arg, price,
+                     loan_free(w, &w->cl[w->pl[pi].club], &w->pl[pi]), bfee[k],
                      SM_R_STRAIGHT + (int)kind, o);
     }
     return e ? e : 1;
@@ -1129,11 +1184,13 @@ static int loan_try(SmWorld *w, SmWin *win, LnCtx *x, SmClub *c, int role, int32
 /* MC 22/11 development loan: buyer c with more than SM_LOAN_DEV_YOUNG players <= SM_LOAN_AGE_FREE outside its XI
    and best 16 (not on loan, not moved) lends its best one (q, then the lowest id) to a CPU club of a lower level of
    its own league country in the instance's group, with a squad slot and that role under its target, loan_ok; the
-   borrower drawn from the instance's stream among them in index order. STRAIGHT, no fee, young. */
+   borrower drawn from the instance's stream among them in index order, the caps holding (FIFA-exact, MC 26/11: the
+   pair's SM_LOAN_PAIR_MAX always, the 6 / 6 unless loan_free). STRAIGHT, no fee. */
 static int loan_dev(SmWorld *w, SmWin *win, LnCtx *x, SmClub *c, SmMoves *o, SwcArena *a)
 {
-    uint32_t i, ny = 0, best = 0xFFFFFFFFu, nb = 0, k = 0, role;
-    int d, e;
+    uint32_t i, ny = 0, best = 0xFFFFFFFFu, nb = 0, k = 0, role, mark, ci = (uint32_t)(c - w->cl), to = 0xFFFFFFFFu;
+    uint8_t *pair;
+    int d, e, isfree;
     int32_t xc;
     if (is_human(w, (uint32_t)(c - w->cl)) || c->lcountry >= w->nco || !ln_room(w)) return 0;
     for (i = 0; i < c->n; i++) {
@@ -1151,20 +1208,26 @@ static int loan_dev(SmWorld *w, SmWin *win, LnCtx *x, SmClub *c, SmMoves *o, Swc
         return 0;
     d = lv_depth(w, c);
     xc = xi_sum(w, c);
-    for (k = 0; k < 2; k++) {                    /* (count them, then the drawn one) */
+    isfree = loan_free(w, c, &w->pl[best]);
+    mark = a->used;
+    if (!(pair = ln_pairs(w, ci, 1, a))) return SM_E_NOMEM;   /* (out of c, by borrower) */
+    for (k = 0; k < 2 && to == 0xFFFFFFFFu; k++) {   /* (count them, then the drawn one) */
         uint32_t want = 0, n = 0;
-        if (k) { if (!nb) return 0; want = nb > 1 ? swc_rng_below(&win->rng, nb) : 0; }
+        if (k) { if (!nb) break; want = nb > 1 ? swc_rng_below(&win->rng, nb) : 0; }
         for (i = 0; i < w->nc; i++) {
             SmClub *b = &w->cl[i];
             if (b->home != c->home || is_human(w, i) || !in_grp(win, b) || b->lcountry != c->lcountry || lv_depth(w, b) <= d
                 || b->n >= SM_SQUAD_MAX || b->rc[role] >= TARGETS[role] || xi_sum(w, b) >= xc)
                 continue;                        /* (loan_ok(c, b): the lent limit checked above; b never c's level) */
+            if (!loan_caps(pair[i], x->out[ci], x->in[i], isfree)) continue;   /* (oracle_i loan_caps_ok(p, c, b)) */
             if (!k) nb++;
-            else if (n++ == want) return (e = loan_new(w, win, x, best, c, b, SM_LOAN_STRAIGHT, SM_LC_NONE, 0, 0, 1, 0,
-                                                       SM_R_DEV, o)) ? e : 1;
+            else if (n++ == want) { to = i; break; }
         }
     }
-    return 0;
+    swc_reset(a, mark);
+    if (to == 0xFFFFFFFFu) return 0;
+    return (e = loan_new(w, win, x, best, c, &w->cl[to], SM_LOAN_STRAIGHT, SM_LC_NONE, 0, 0, isfree, 0, SM_R_DEV, o))
+           ? e : 1;
 }
 
 /* a buyer's turn ends (4.3): his NEEDs no buy filled ask for loans (while under the arrivals cap), then his own
@@ -1529,7 +1592,9 @@ int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t fr
         add(w, c, x);
         c->cash -= price;
         c->arrivals++;
-    } else p->fa_since = (uint16_t)w->season;
+    }
+    if (to < 0 || w->loans) p->fa_since = (uint16_t)w->season;   /* (a free agent's since, or the new registration's:
+                                                    4.3 FIFA loans on) */
     p->club = (int16_t)to;
     p->flags = (uint8_t)((p->flags & ~SM_F_LISTED) | SM_F_MOVED);
     return SM_OK;
@@ -1548,7 +1613,7 @@ int sm_note_new(SmWorld *w, uint32_t club, uint16_t nat, uint16_t born, uint8_t 
     p->born = born;
     p->q = q;
     p->club = (int16_t)club;
-    p->fa_since = 0;
+    p->fa_since = w->loans ? (uint16_t)w->season : 0u;   /* (4.3 FIFA loans: since, loans on) */
     p->role = role;
     p->flags = (uint8_t)(SM_F_GEN | (w->open == 1 ? SM_F_NEW : 0u) | ((w->season - 1u) & 1u ? SM_F_AGED : 0u));
     add(w, &w->cl[club], w->np);
@@ -1638,7 +1703,7 @@ int sm_note_game(SmWorld *w, uint32_t club, const uint8_t *rec, uint16_t born, u
     p->born = born;
     p->q = q;
     p->club = (int16_t)club;
-    p->fa_since = 0;
+    p->fa_since = w->loans ? (uint16_t)w->season : 0u;   /* (4.3 FIFA loans: since, loans on) */
     p->role = role;
     p->flags = (uint8_t)(SM_F_GEN | SM_F_GAME | (w->open == 1 ? SM_F_NEW : 0u)
                          | ((w->season - 1u) & 1u ? SM_F_AGED : 0u));
@@ -2001,7 +2066,8 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
                 uint32_t ids[11], n = xi_ids(w, b, ids);
                 met = in_list(ids, n, x) && b->cash >= SM_LN_PRICE(&l);
             }
-            w->pl[x].fa_since = 0;
+            w->pl[x].fa_since = (uint16_t)w->season;   /* (4.3 FIFA loans, option A: bought = a new registration,
+                                                    back at the parent = the count restarts) */
             if (met) {
                 b->cash -= SM_LN_PRICE(&l);
                 par->cash += SM_LN_PRICE(&l);

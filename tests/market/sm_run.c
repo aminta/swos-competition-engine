@@ -90,15 +90,15 @@ static void ln_check(const SmWorld *w)
         while (lo < hi) { m = (lo + hi) / 2; if (w->pl[m].pid < SM_LN_PID(l)) lo = m + 1; else hi = m; }
         if (lo >= w->np || w->pl[lo].pid != SM_LN_PID(l) || w->pl[lo].club != (int16_t)l->borrower || w->pl[lo].fa_since != SM_FA_LOAN)
             die("loans: a record's player not at the borrower on loan");
-        if (l->kind & SM_LK_YOUNG) continue;
-        if (++out[l->parent] > SM_LOAN_OUT_MAX || ++in[l->borrower] > SM_LOAN_IN_MAX) die("loans: 6 out / 6 in passed");
-        key[nk++] = (uint64_t)l->parent << 20 | (uint64_t)l->borrower << 2 | (l->kind & SM_LK_WS) >> 2;
+        key[nk++] = (uint64_t)l->parent << 20 | (uint64_t)l->borrower;   /* (FIFA-exact, MC 26/11: the pair at any age) */
         (void)pair;
+        if (l->kind & SM_LK_YOUNG) continue;     /* (SM_LK_YOUNG = loan_free at the deal: outside the 6 / 6) */
+        if (++out[l->parent] > SM_LOAN_OUT_MAX || ++in[l->borrower] > SM_LOAN_IN_MAX) die("loans: 6 out / 6 in passed");
     }
-    qsort(key, nk, 8, cmp_u64);                  /* (3 a pair a season: equal keys in a run) */
+    qsort(key, nk, 8, cmp_u64);                  /* (3 live a pair: equal keys in a run) */
     for (i = j = 0; i < nk; i++) {
         j = i && key[i] == key[i - 1] ? j + 1 : 1;
-        if (j > SM_LOAN_PAIR_MAX) die("loans: 3 a pair a season passed");
+        if (j > SM_LOAN_PAIR_MAX) die("loans: 3 live a pair passed");
     }
     free(key);
     for (i = 0; i < w->np; i++) marked += w->pl[i].club >= 0 && w->pl[i].fa_since == SM_FA_LOAN;
@@ -1415,6 +1415,98 @@ static void seopen_test(SmWorld *w, SwcArena *a, const Ev *e)
     exit(0);
 }
 
+/* SM_RUN_LOANFIFA_TEST=1 (FIFA-exact loans, MC 26/11; the oracle's test_loans_fifa_* twins, RSTP art. 10):
+   (1) R2 the pair: 3 live loans s -> c (2 of them free) refuse a 4th even for a free player; c -> s is another pair; one
+       ended -> accepted. Red: the old per-season over-21 key counts 1 there.
+   (2) R3 club-trained: s at 6 out, a 20-year-old refused at 2 seasons since his registration, free at 3; an over-21
+       club-trained one counts; a permanent move (sm_note_move, loans on) restarts since.
+   (3) R3's age by the parent's season end: s's country not ended in this career season -> 21 free; ended -> 22 by the
+       next end, not free (red: the old age-at-deal rule exempted him); AGEING NO -> free. */
+static void loanfifa_test(SmWorld *w, SwcArena *a)
+{
+    SmWorld w2;
+    SmLoan *tab = 0;
+    SmPlayer *p;
+    uint32_t i, k, sc = 0xFFFFFFFFu, cc = 0xFFFFFFFFu, pi = 0xFFFFFFFFu, nb = 0, old = 0;
+    uint8_t c6s;
+    int r;
+    for (i = 0; i < w->nc && cc == 0xFFFFFFFFu; i++) {   /* (two CPU clubs of one league country, with players) */
+        const SmClub *c = &w->cl[i];
+        if (c->lcountry >= w->nco || c->n < 2 || (w->human && i == w->human - 1u) || (w->human2 && i == w->human2 - 1u))
+            continue;
+        if (sc == 0xFFFFFFFFu) sc = i;
+        else if (c->lcountry == w->cl[sc].lcountry) cc = i;
+    }
+    if (cc == 0xFFFFFFFFu || !w->c6) die("loanfifa test: no two CPU clubs of one league country (or no C6)");
+    w2 = *w;
+    if (!(w2.pl = malloc(sizeof(SmPlayer) * w->cap)) || !(w2.cl = malloc(sizeof(SmClub) * w->nc))
+        || !(w2.c6 = malloc(w->nco)) || !(tab = malloc(sizeof(SmLoan) * 16u))) die("memory");
+    memcpy(w2.pl, w->pl, sizeof(SmPlayer) * w->cap);
+    memcpy(w2.cl, w->cl, sizeof(SmClub) * w->nc);
+    memcpy(w2.c6, w->c6, w->nco);
+    w2.lst = 0, w2.lst_np = 0, w2.open = 0;
+    w2.loans = 1, w2.ln = tab, w2.nln = 0, w2.ln_cap = 16, w2.ln_full = 0;
+    w2.season = 5;                               /* (room for SM_LOAN_TRAINED seasons since a registration) */
+    pi = w2.cl[sc].players[0];
+    p = &w2.pl[pi];
+    c6s = w2.c6[w2.cl[sc].lcountry] = (uint8_t)(w2.season - 1u);   /* (s's end still ahead in this career season) */
+    /* (1) */
+    p->born = (uint16_t)(w2.start_year + (w2.ageing == SM_AGEING_SI ? w2.season - 1u : 0u) - 19u);
+    p->fa_since = (uint16_t)(w2.season - SM_LOAN_TRAINED);
+    if ((r = sm_loan_caps(&w2, pi, sc, cc, a)) != 3) { fprintf(stderr, "sm_run: loanfifa test: setup %d (3)\n", r); exit(1); }
+    for (k = 0; k < 3; k++) {
+        if (sm_loan_pack(&tab[w2.nln++], 900000u + k, sc, cc, SM_LOAN_STRAIGHT | ((k + 1u) & 3u) << 2 | SM_LK_ARMED
+                         | (k < 2 ? SM_LK_YOUNG : 0u), 0, 0, 0, 0)) die("loanfifa test: a record");
+        old += k == 2 && ((k + 1u) & 3u) == 3u;  /* (the old key: over-21s of one deal season) */
+    }
+    if ((r = sm_loan_caps(&w2, pi, sc, cc, a)) != 2) { fprintf(stderr, "sm_run: loanfifa test: R2 a 4th live loan s -> c: %d (2)\n", r); exit(1); }
+    if (old >= SM_LOAN_PAIR_MAX) die("loanfifa test: red twin - the old per-season key would refuse it too");
+    if (!((r = sm_loan_caps(&w2, pi, cc, sc, a)) & 1)) { fprintf(stderr, "sm_run: loanfifa test: R2 c -> s refused: %d\n", r); exit(1); }
+    tab[0] = tab[--w2.nln];
+    if (!((r = sm_loan_caps(&w2, pi, sc, cc, a)) & 1)) { fprintf(stderr, "sm_run: loanfifa test: R2 a freed place: %d\n", r); exit(1); }
+    /* (2) */
+    w2.nln = 0;
+    for (i = k = 0; i < w2.nc && k < SM_LOAN_OUT_MAX; i++) {
+        if (i == sc || i == cc) continue;
+        if (sm_loan_pack(&tab[w2.nln++], 900100u + k, sc, i, SM_LOAN_STRAIGHT | 1u << 2 | SM_LK_ARMED, 0, 0, 0, 0))
+            die("loanfifa test: a record");
+        k++;
+    }
+    p->born = (uint16_t)(w2.start_year + (w2.ageing == SM_AGEING_SI ? w2.season - 1u : 0u) - 20u);
+    for (k = 0; k < 2; k++) {
+        p->fa_since = (uint16_t)(w2.season - SM_LOAN_TRAINED + 1u - k);
+        if ((r = sm_loan_caps(&w2, pi, sc, cc, a)) != (k ? 3 : 0)) {
+            fprintf(stderr, "sm_run: loanfifa test: R3 %u seasons at the club: %d (%d)\n", SM_LOAN_TRAINED - 1u + k, r, k ? 3 : 0);
+            exit(1);
+        }
+    }
+    p->born = (uint16_t)(p->born - 3u);
+    if ((r = sm_loan_caps(&w2, pi, sc, cc, a)) != 0) { fprintf(stderr, "sm_run: loanfifa test: R3 an over-21 outside the 6 / 6: %d\n", r); exit(1); }
+    {
+        uint32_t q = w2.cl[cc].players[w2.cl[cc].n - 1u];
+        w2.pl[q].fa_since = 1;
+        check(sm_note_move(&w2, w2.pl[q].pid, (int32_t)sc, 0, (int32_t)cc, 0), "loanfifa test: a permanent move");
+        if (w2.pl[q].fa_since != (uint16_t)w2.season) die("loanfifa test: a permanent move did not restart since");
+    }
+    /* (3) */
+    w2.nln = 0;
+    w2.ageing = SM_AGEING_SI;
+    p->born = (uint16_t)(w2.start_year + w2.season - 1u - 21u);
+    p->fa_since = (uint16_t)(w2.season - SM_LOAN_TRAINED);
+    if (!((r = sm_loan_caps(&w2, pi, sc, cc, a)) & 2)) { fprintf(stderr, "sm_run: loanfifa test: end ahead, 21: %d (free)\n", r); exit(1); }
+    w2.c6[w2.cl[sc].lcountry] = (uint8_t)w2.season;
+    if ((r = sm_loan_caps(&w2, pi, sc, cc, a)) & 2) { fprintf(stderr, "sm_run: loanfifa test: end passed, 22 by the next: %d (not free)\n", r); exit(1); }
+    if ((int32_t)(w2.start_year + w2.season - 1u) - p->born > SM_LOAN_AGE_FREE) die("loanfifa test: red twin - not 21 now");
+    w2.ageing = SM_AGEING_NO;
+    p->born = (uint16_t)(w2.start_year - 21u);
+    if (!((r = sm_loan_caps(&w2, pi, sc, cc, a)) & 2)) { fprintf(stderr, "sm_run: loanfifa test: AGEING NO: %d (free)\n", r); exit(1); }
+    (void)c6s; (void)nb;
+    free(w2.pl); free(w2.cl); free(w2.c6); free(tab);
+    fprintf(stderr, "sm_run: loanfifa test: R2 pair at any age (red: per-season key), R3 club-trained 2/3 seasons + over-21 +"
+            " a move restarts since, R3 age by the parent's season end (red: age at the deal) + AGEING NO: ok\n");
+    exit(0);
+}
+
 /* SM_RUN_LOANREC_TEST=1 (loans 2b, MC 24/11 (b) + (c)): the 12-B loan record and the table.
    (1) sm_loan_pack at each limit value (pid SM_LN_PID_MAX, arg SM_LN_ARG_MAX, price SM_LN_P4_MAX << 2, apps 255) packs
        and reads back; one past it (and a price not a multiple of 4) is SM_E_ARG with the record untouched.
@@ -2122,6 +2214,7 @@ int main(int argc, char **argv)
     if (getenv("SM_RUN_NNEW_TEST") && *getenv("SM_RUN_NNEW_TEST") == '1') nnew_test(&w, &a);
     if (getenv("SM_RUN_GAME_TEST") && *getenv("SM_RUN_GAME_TEST") == '1') game_test(&w, &a);
     if (getenv("SM_RUN_LOANREC_TEST") && *getenv("SM_RUN_LOANREC_TEST") == '1') loanrec_test(&w, &a);
+    if (getenv("SM_RUN_LOANFIFA_TEST") && *getenv("SM_RUN_LOANFIFA_TEST") == '1') loanfifa_test(&w, &a);
     if (getenv("SM_RUN_SEOPEN_TEST") && *getenv("SM_RUN_SEOPEN_TEST") == '1') {
         for (iev = 0; iev < nev && !(ev[iev].type == 'E' && ev[iev].kind); iev++) {}
         if (iev == nev) die("seopen test: no native season end");
