@@ -47,7 +47,7 @@
         24
       ],
       "enters": "R1",
-      "rule": "the losing finalist of the Serie B play-off; with no play-off final (3rd promoted directly): the best-placed of the 13 remaining Serie B clubs (reading B, MC to confirm vs reading A = the one left after 25-36), Davide 26/11"
+      "rule": "the losing finalist of the Serie B play-off; with no play-off final (3rd promoted directly): the best-placed of the 13 remaining Serie B clubs (reading: B, pending Davide; reading A = the one left after 25-36; must match 4.3's 43-cfb fallback), Davide 26/11"
     },
     {
       "slots": [
@@ -385,7 +385,7 @@
     ]
   },
   "pending": [
-    "MC: slot 24 with no play-off final, reading B (best of the 13 -> 24) vs A (the one left after 25-36)",
+    "Davide (via MC / Regia 27/11): slot 24 with no play-off final, reading B (best of the 13 -> 24, MC leans B) vs A (the one left after 25-36); the 4.3 exe (Panchina 43-cfb 'best unseated B club') must agree",
     "MC / Davide: same-stadium inversion (i) never applied (the Lega spreads a round over days; real 2024-25) vs (ii) same round = same day"
   ],
   "inversion": {
@@ -416,7 +416,8 @@
         "SAMPDORIA"
       ]
     ],
-    "stadium_column": "G6: stadium id per club (plan data), only with (ii)"
+    "stadium_column": "G6: stadium id per club (plan data), only with (ii)",
+    "keeper_status": "ACCEPTED MC 27/11: the exact form of Davide's Q2 answer (art. 3.2-3.4 lowest entry; 3.5-3.6 holder else league place; 3.7 that club hosts the return; chains top priority first)"
   },
   "not_modelled": [
     "the Lega's discretionary same-ownership move (art. 3.1 end; Davide 26/11): README / notes IT+EN",
