@@ -71,7 +71,11 @@ typedef struct {
     /* output */
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot, ngdr;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
-    int nslots, nt_used, ko_used, v4_used, v5_used;
+    int nslots, nt_used, ko_used, v4_used, v5_used, v6_used;
+    int paths_late;                     /* CI-C: the round being compiled is a neutral_drawn final (PATHS on a later round) */
+    int cur_seats;                      /* CI-C: the current competition's entry seats (participants.seats), 0 = not a SEATS cup */
+    unsigned char seat_used[65];        /* CI-C: seats 1..64 of the current SEATS cup, each entered once */
+    int seat_stage[65];                 /* CI-C: the global stage index a seat enters at */
     int cur_ci;                 /* the competition being compiled (index) */
     int cur_rw_lo, cur_rw_hi, cur_link;     /* participants from "link" + rank_window "A-B" (GAP-1b): the window, the first source competition (index, -1 none) */
     int cur_band_kind, cur_band_lo, cur_band_hi;   /* participants from "rank_band" (GAP-10): the stored kind of the previous edition, places lo..hi */
@@ -490,7 +494,8 @@ static const char *const DECIS[] = { NULL, "aggregate", "away_goals", "extra_tim
                                      "draw_lots", "golden_goal" };
 static const char *const TAGS[] = { NULL, "champion", "promoted", "relegated", "playoff", "playout", "continental", "qualified" };
 static const char *const ZONES[] = { NULL, "CL", "EL", "CONF", "PROM", "P.OFF", "P.OUT", "RETR" };
-static const char *const HOMES[] = { "draw", "better_placed", "better_placed_second_leg", "neutral", "fixed", "lower_league_first_leg" };
+static const char *const HOMES[] = { "draw", "better_placed", "better_placed_second_leg", "neutral", "fixed", "lower_league_first_leg",
+                                     "lowest_entry", "lowest_entry_second_leg", "neutral_drawn" };   /* CI-C (engine_min 6, SEATS cups): 6 / 7 = SWC_HOME_LOWEST / LOWEST2; 8 is a JSON name only: home NEUTRAL + pairing PATHS */
 static const char *const PAIRS[] = { "draw", "seeded", "bracket", "fixed", "ranked", "paths" };
 static const char *const MODES[] = { "career", "season", "preset", "friendly" };
 
@@ -723,6 +728,26 @@ static void put_nrnk(C *c, int ranking, int kind, int idx, int a, int b, int cc,
 }
 
 
+/* CI-C: the seats a ranked side (selector a, order b) of a seats cup can hold: a seats selector -> its seat; a winners selector -> the
+   seats entered at an earlier stage of the cup (lo..hi). 0 = not decidable (no seats cup) */
+static int seat_range(C *c, JNode *ents, int a, int b, int stage, int *lo, int *hi)
+{
+    JNode *s = ents && ents->type == J_ARR ? ents->child : NULL, *ns;
+    int k;
+    for (k = 0; s && k < a; k++) s = s->next;
+    if (!s || !c->cur_seats) return 0;
+    if ((ns = json_get(s, "seats")) && ns->type == J_ARR) {
+        JNode *m = ns->child;
+        for (k = 1; m && k < b; k++) m = m->next;
+        if (!m || m->type != J_NUM) return 0;
+        *lo = *hi = (int)m->num;
+        return 1;
+    }
+    *lo = 99; *hi = 0;
+    for (k = 1; k <= c->cur_seats; k++) if (c->seat_used[k] && c->seat_stage[k] < stage) { if (k < *lo) *lo = k; if (k > *hi) *hi = k; }
+    return *hi > 0;
+}
+
 /* pairing "ranked" (deterministic, no RNG): pairs_by_rank [{home: {selector, order}, away: {selector, order}}] + pairs_by_rank_ref.
    Every slot (selector i, order k) of the stage's entrants selectors is used exactly once; encodes KODR RPAIR rows. */
 static void nt_ranked(C *c, JNode *r, const char *rp, long ties, int pr, int round, JNode *ents, JNode *pb)
@@ -740,6 +765,7 @@ static void nt_ranked(C *c, JNode *r, const char *rp, long ties, int pr, int rou
     if (pb->n != ties) ERR(pb, p2, "%d pairs listed, 'ties' says %ld", pb->n, ties);
     for (s = ents && ents->type == J_ARR ? ents->child : NULL; s && nsel < 8; s = s->next, nsel++) {
         JNode *ns = json_get(s, "nations"), *cn = json_get(s, "count");
+        if (!ns) ns = json_get(s, "seats");                  /* CI-C */
         sel_n[nsel] = ns && ns->type == J_ARR ? ns->n : (cn && cn->type == J_NUM ? (int)cn->num : 0);
         if (sel_n[nsel] > 64) sel_n[nsel] = 64;
     }
@@ -760,6 +786,15 @@ static void nt_ranked(C *c, JNode *r, const char *rp, long ties, int pr, int rou
             unknown_keys(c, sl, p2);
         }
         unknown_keys(c, pair, p2);
+        if (c->cur_seats) {                              /* CI-C: authored lower seat first (legs 2: the higher seat hosts leg 1) */
+            JNode *hm = json_get(r, "home"), *lg = json_get(r, "legs");
+            int l2 = lg && lg->type == J_NUM && lg->num == 2, hl, hh, al, ah, st = (int)(c->stag.n / sizeof(SwcStage));
+            if (hm && hm->type == J_STR && (!strcmp(hm->str, "lowest_entry") || !strcmp(hm->str, "lowest_entry_second_leg")) &&
+                seat_range(c, ents, ref2[0] & 0xFF, ref2[0] >> 8, st, &hl, &hh) && seat_range(c, ents, ref2[1] & 0xFF, ref2[1] >> 8, st, &al, &ah)) {
+                if (l2 ? !(hl > ah) : !(hh < al))
+                    ERR(pair, p2, "pairs_by_rank[%d]: home seats %d-%d, away %d-%d: a lowest_entry pair is authored with the %s seat at home", pi, hl, hh, al, ah, l2 ? "higher (leg 1)" : "lower");
+            }
+        }
         put_kodr(c, round, SWC_KODR_RPAIR, pi, ref2[0], ref2[1], 0);
     }
     for (si2 = 0; si2 < nsel; si2++) for (k = 1; k <= sel_n[si2]; k++) if (!used[si2][k]) { ERR(pb, p2, "slot (selector %d, order %d) is left unfilled", si2, k); si2 = nsel; break; }
@@ -1015,6 +1050,24 @@ static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur
         JNode *from, *cnt, *rk, *wh, *gp;
         long n = 0;
         if (s->type != J_OBJ) { ERR(s, p2, "a selector is an object {from, count, ...}"); bad = 1; continue; }
+        if (json_get(s, "seats")) {                          /* CI-C (engine_min 6): an ORDERED list of entry seats of a seats cup -> KOEN FIXED (from = the seat) */
+            JNode *ns = json_get(s, "seats"), *m;
+            int oi = 0;
+            if (!c->cur_seats) { ERR(ns, p2, "selector %d: 'seats' belongs to a competition with participants.seats", si); bad = 1; continue; }
+            if (ns->type != J_ARR || !ns->n) { ERR(ns, p2, "selector %d: seats is a non-empty list of seat numbers", si); bad = 1; continue; }
+            for (m = ns->child; m; m = m->next, oi++) {
+                int sv = m->type == J_NUM ? (int)m->num : 0;
+                if (m->type != J_NUM || sv < 1 || sv > c->cur_seats) { ERR(m, p2, "selector %d: a seat is a number 1..%d", si, c->cur_seats); continue; }
+                if (c->seat_used[sv]++) ERR(m, p2, "selector %d: seat %d enters the cup twice", si, sv);
+                c->seat_stage[sv] = cur_stage;
+                put_koen(c, cur_stage, SWC_KOEN_FIXED, 0, sv, 0xFFFF, oi + 1, 0, 1, si);
+            }
+            if (json_get(s, "count")) { JNode *cc = json_get(s, "count"); if (cc->type != J_NUM || (int)cc->num != ns->n) ERR(cc, p2, "selector %d: count says %d, seats lists %d", si, cc->type == J_NUM ? (int)cc->num : -1, ns->n); }
+            total += ns->n;
+            ref_check(c, json_get(s, "ref"), p2, "entrants selector");
+            unknown_keys(c, s, p2);
+            continue;
+        }
         if (json_get(s, "nations")) {                        /* a fixed, ORDERED list of nations (e.g. the pre-seeded teams by ranking) */
             JNode *ns = json_get(s, "nations"), *m;
             int oi = 0;
@@ -1141,8 +1194,9 @@ static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur
             if (json_get(s, "result")) {                      /* the winners / losers of a knockout stage, ordered by a ranking */
                 JNode *rs2 = json_get(s, "result"), *ob = json_get(s, "order_by");
                 int rix2 = ob && ob->type == J_STR ? ranking_index(c, ob->str) : -1, take2 = rs2->type == J_STR ? (!strcmp(rs2->str, "winners") ? 1 : !strcmp(rs2->str, "losers") ? 2 : 0) : 0;
+                if (c->cur_seats && ob && ob->type == J_STR && !strcmp(ob->str, "tie")) rix2 = 0xFFFF;   /* CI-C: a seats cup's winners in tie order (the deciders' order; league 0xFFFF) */
                 if (!take2) ERR(rs2, p2, "selector %d: result is \"winners\" or \"losers\"", si);
-                if (rix2 < 0) ERR(s, p2, "selector %d: order_by names a ranking of the world's 'rankings'", si);
+                if (rix2 < 0) ERR(s, p2, c->cur_seats ? "selector %d: order_by is \"tie\" in a seats cup" : "selector %d: order_by names a ranking of the world's 'rankings'", si);
                 if (src_stage < 0) { ERR(from, p2, "selector %d: no stage \"%s\" in %s", si, colon + 1, cid); bad = 1; }
                 else if (n != ((const StageInfo *)c->stinfo)[src_stage].last_ties) { ERR(cnt, p2, "selector %d: the stage's last round has %d ties, count says %ld", si, ((const StageInfo *)c->stinfo)[src_stage].last_ties, n); bad = 1; }
                 if (src_stage >= 0 && rix2 >= 0 && take2) { put_koen(c, cur_stage, SWC_KOEN_RESULT, k != c->cur_ci ? k + 1 : 0, src_stage, rix2, take2, 0, (int)n, si); if (k != c->cur_ci) c->v4_used = 1; }   /* (pos_mask = the source's comp + 1 when it is another competition: engine_min 4) */
@@ -1960,11 +2014,20 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
 
     if ((parts = need(c, cp, "participants", J_OBJ, path))) {
         JNode *cnt = need(c, parts, "count", J_NUM, path), *list = opt(c, parts, "clubs", J_ARR, path),
-              *from = opt(c, parts, "from", J_STR, path), *nlist = opt(c, parts, "nations", J_ARR, path), *rw;
+              *from = opt(c, parts, "from", J_STR, path), *nlist = opt(c, parts, "nations", J_ARR, path), *rw,
+              *seats = opt(c, parts, "seats", J_NUM, path);
         pathf(p2, sizeof p2, "%s.participants", path);
         if (int_in(c, cnt, "count", p2, 2, c->max_teams, &x)) teams = (int)x;
-        if (nlist && list) ERR(parts, p2, "'nations' and 'clubs' are exclusive in one competition");
-        else if (!list == !from && !nlist) ERR(parts, p2, "give either 'clubs' (a fixed list), 'nations' or 'from': \"link\" / \"confed\"");
+        c->cur_seats = 0;
+        memset(c->seat_used, 0, sizeof c->seat_used);
+        if (seats) {                                     /* CI-C (engine_min 6): a club cup of ENTRY SEATS 1..N; the exe maps seat -> club */
+            long ns = 0;
+            if (list || from || nlist) ERR(seats, p2, "'seats' is the whole participants list: no 'clubs', 'nations' or 'from' with it");
+            else if (int_in(c, seats, "seats", p2, 2, 64, &ns) && teams && ns != teams) ERR(seats, p2, "%ld seats, 'count' says %d", ns, teams);
+            else { c->cur_seats = (int)ns; rec.flags |= SWC_CF_SEATS; c->v6_used = c->ko_used = 1; }
+        }
+        else if (nlist && list) ERR(parts, p2, "'nations' and 'clubs' are exclusive in one competition");
+        else if (!list == !from && !nlist) ERR(parts, p2, "give either 'clubs' (a fixed list), 'nations', 'seats' or 'from': \"link\" / \"confed\"");
         if (nlist) {
             JNode *m;
             int i = 0;
@@ -2109,8 +2172,9 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             }
             entrants = json_get(st, "entrants");
             if (entrants && entrants->type == J_ARR) {
-                if (!(rec.flags & SWC_CF_NATIONS) && !comp_nations(c, ci, 0)) ERR(entrants, sp, "entrants selectors belong to a nations competition");
-                if (*nall == first_stage) nt_entrants(c, entrants, sp, s.teams, (int)(c->stag.n / sizeof(SwcStage)));
+                if (!(rec.flags & (SWC_CF_NATIONS | SWC_CF_SEATS)) && !comp_nations(c, ci, 0)) ERR(entrants, sp, "entrants selectors belong to a nations competition or a seats cup");
+                if (*nall == first_stage && !c->cur_seats) nt_entrants(c, entrants, sp, s.teams, (int)(c->stag.n / sizeof(SwcStage)));
+                else if (*nall == first_stage) s.teams = (uint16_t)nt_entrants(c, entrants, sp, 0, (int)(c->stag.n / sizeof(SwcStage)));   /* CI-C: a seats cup's stage = its selectors */
                 else s.teams = (uint16_t)nt_entrants(c, entrants, sp, 0, (int)(c->stag.n / sizeof(SwcStage)));   /* a later stage: its selectors say who plays */
                 entrants = NULL;
             } else if (!entrants && c->cur_band_kind && *nall == first_stage && (rec.flags & SWC_CF_NATIONS) && s.teams) {
@@ -2226,12 +2290,21 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                     int_in(c, opt(c, r, "byes", J_NUM, rp), "byes", rp, 0, 1024, &byes);
                     h = enum_member(c, need(c, r, "home", J_STR, rp), "home", rp, HOMES, NE(HOMES));
                     pr = enum_member(c, need(c, r, "pairing", J_STR, rp), "pairing", rp, PAIRS, NE(PAIRS));
+                    if (h >= 6 && !c->cur_seats) { ERR(r, rp, "home \"%s\" belongs to a seats cup (participants.seats)", HOMES[h]); h = 0; }
+                    if (h >= 6 && json_get(r, "third_place")) ERR(json_get(r, "third_place"), rp, "no third_place on a \"%s\" round (its sources carry the ORIENT bit)", HOMES[h]);
+                    if (h == 7 && rl != 2) ERR(r, rp, "home \"lowest_entry_second_leg\" is a two-legged round");
+                    if (h == 6 && rl != 1) ERR(r, rp, "home \"lowest_entry\" is a single-match round (two legs: lowest_entry_second_leg)");
+                    if (h == 8) {                           /* CI-C: the final's nominal home drawn = NEUTRAL + PATHS (the engine's per-tie coin; 0 B) */
+                        if (ri == 0 || ties != 1 || rl != 1 || pr != 2 || prev_ties != 2) ERR(r, rp, "home \"neutral_drawn\": a later round of one single match with \"pairing\": \"bracket\"");
+                        else { h = 3; pr = 5; c->paths_late = 1; }
+                    }
                     dec = json_get(r, "decider");
                     if (!dec) ERR(r, rp, "missing 'decider': every round says how a level tie ends (e.g. [\"aggregate\", \"extra_time\", \"penalties\"])");
                     else if (dec->type != J_ARR) ERR(dec, rp, "'decider' must be an array");
                     rr.deci = code_list(c, &c->deci, dec, "decider", rp, DECIS, NE(DECIS), &nd);
                     if (dec && dec->type == J_ARR && !nd) ERR(dec, rp, "decider: at least one entry");
-                    if (pr == 5) {                          /* "paths" (engine_min 4): round 0 drawn, round 1 one tie per path */
+                    if (c->paths_late) c->paths_late = 0;    /* CI-C neutral_drawn: checked above (no nt_paths) */
+                    else if (pr == 5) {                     /* "paths" (engine_min 4): round 0 drawn, round 1 one tie per path */
                         if (!comp_nations(c, ci, 0)) ERR(r, rp, "pairing \"paths\" belongs to a nations competition");
                         else if (rl != 1) ERR(r, rp, "pairing \"paths\": single matches (legs 1)");
                         else if (ri == 0) {
@@ -2243,10 +2316,10 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                             if (json_get(r, "draw") || json_get(r, "pairs")) ERR(r, rp, "pairing \"paths\": round 1 is drawn with round 0 (no draw / pairs)");
                         } else ERR(r, rp, "pairing \"paths\": round 0 (the paths) and round 1 (the path finals) only");
                     } else if (prev_pr == 5) ERR(r, rp, "after the path finals no further round");
-                    else if (comp_nations(c, ci, 0) && (json_get(r, "draw") || json_get(r, "pairs") || json_get(r, "pairs_by_rank") || pr == 3 || pr == 4))
+                    else if ((comp_nations(c, ci, 0) || c->cur_seats) && (json_get(r, "draw") || json_get(r, "pairs") || json_get(r, "pairs_by_rank") || pr == 3 || pr == 4))
                         nt_round(c, r, rp, ties, pr, (int)(c->roun.n / sizeof(SwcRound)), json_get(st, "entrants"));
                     else if (json_get(r, "draw") || json_get(r, "pairs") || json_get(r, "pairs_by_rank") || pr == 4) ERR(r, rp, "draw / pairs / ranked pairing belong to a nations competition");
-                    if (comp_nations(c, ci, 0) && pr == 2) {     /* bracket (23/11, Gold Cup 2025 Art. 12.10): round >= 1 of a nations stage only: tie i = the winners of ties 2i, 2i+1 */
+                    if ((comp_nations(c, ci, 0) || c->cur_seats) && pr == 2) {     /* bracket (23/11, Gold Cup 2025 Art. 12.10): round >= 1 of a nations stage only: tie i = the winners of ties 2i, 2i+1 */
                         if (ri == 0) ERR(r, rp, "pairing \"bracket\": round 0 of a nations stage has no earlier round (seeded / fixed / ranked / draw)");
                         else if (ties * 2 != prev_ties) ERR(r, rp, "pairing \"bracket\": %ld ties need %ld in the round before, not %ld", ties, ties * 2, prev_ties);
                         else if (rl != 1 && rl != 2) ERR(r, rp, "pairing \"bracket\": legs");
@@ -2256,7 +2329,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                         if (en0 && en0->type == J_ARR)
                             ERR(r, rp, "an open round-0 draw over selector entrants: not in the nations stage driver (seeded / fixed / ranked)");
                     }
-                    if (pr == 3 && comp_nations(c, ci, 0)) {
+                    if (pr == 3 && (comp_nations(c, ci, 0) || c->cur_seats)) {
                         /* nations: the pairs (codes) were checked by nt_round */
                     } else if (pr == 3) {                   /* pairing "fixed": the draw as really made */
                         JNode *fx = need(c, r, "fixed", J_ARR, rp), *pair;
@@ -2347,6 +2420,10 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
         }
     }
     rec.first_outc = (uint16_t)(c->outc.n / sizeof(SwcOutcome));
+    if (c->cur_seats) {                                  /* CI-C: every seat 1..N enters the cup exactly once (twice: refused at the selector) */
+        int k2;
+        for (k2 = 1; k2 <= c->cur_seats; k2++) if (!c->seat_used[k2]) { ERR(cp, path, "seat %d never enters the cup (participants.seats %d)", k2, c->cur_seats); break; }
+    }
     if ((outcomes = opt(c, cp, "outcomes", J_ARR, path))) {
         JNode *o;
         int oi = 0;
@@ -2553,7 +2630,7 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
     h = out.p;
     SWC_BE_WRITE_U32(h, SWC_MAGIC);
     SWC_BE_WRITE_U16(h + 4, SWC_FORMAT);
-    SWC_BE_WRITE_U16(h + 6, c->v5_used ? SWC_VERSION_NT5 : c->v4_used ? SWC_VERSION_NT4 : c->ko_used ? SWC_VERSION_NT3 : c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
+    SWC_BE_WRITE_U16(h + 6, c->v6_used ? SWC_VERSION_CI : c->v5_used ? SWC_VERSION_NT5 : c->v4_used ? SWC_VERSION_NT4 : c->ko_used ? SWC_VERSION_NT3 : c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
     SWC_BE_WRITE_U32(h + 8, 0);
     SWC_BE_WRITE_U16(h + 12, world);
     SWC_BE_WRITE_U16(h + 14, ns);

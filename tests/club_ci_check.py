@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Golden checker for the PENDING club KO specs (tests/specs/club-pending/*.json; not compiled: the club KO plan path is
+"""Golden checker for the club KO tree specs (tests/specs/club-ci/*-tree-*.json; compiled by make_coppaitalia.py, CI-C; plan path
 MC 26/11 G0-G4). Coppa Italia 2026-27 (CU 253 art. 3 + Allegato 1):
 - every entry slot 1..44 enters exactly once, in the round its slot band says (R0 37-44, R1 9-36, R3 1-8);
 - every winner reference Rk.j is used exactly once, by round k + 1 (the tree is complete, one champion);
@@ -236,10 +236,10 @@ def check_ci(d):
 
 
 def main():
-    d = os.path.join(HERE, 'specs', 'club-pending')
+    d = os.path.join(HERE, 'specs', 'club-ci')
     fail = 0
     for f in sorted(os.listdir(d)):
-        if not f.endswith('.json'):
+        if not f.endswith('.json') or '-tree-' not in f:
             continue
         spec = json.load(open(os.path.join(d, f)))
         bad, msg = check_ci(spec) if spec['id'] == 'ita.coppa-italia' else (['no checker for ' + spec['id']], '')
@@ -247,7 +247,7 @@ def main():
             fail = 1
             print(f'FAIL {f}: ' + '; '.join(bad))
         else:
-            print(f'PASS {f}: {msg} (PENDING: {len(spec["pending"])} Davide questions)')
+            print(f'PASS {f}: {msg}')
     return fail
 
 

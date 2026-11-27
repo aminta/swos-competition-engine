@@ -92,3 +92,15 @@ Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/
 - `NRNK` CRIT: `a` = criterion code | (when << 12) (when: 0 always, 1 more_than_two, 2 exactly_two); the same `when` sits in bits 6-7 of a TIEB code byte. A ranking without `interim_overall` is a comparator only (an `order_by` target).
 - A `league_phase` stage of nations carries its matches per team in `SwcStage.legs`; `fixtures` is "prefill" (the pinned real fixtures); "draw_swiss" is reserved and refused.
 - Compatibility of `sel`: until d9db2bd the KOEN last byte was a pad that every writer wrote 0 and `swc_spec_open` refused when not 0 (`SWC_E_RESERVED`), so no engine_min 3 spec can hold a non-zero pad: reusing it as `sel` keeps engine_min 3 (a reader of the old layout sees sel 0 for the first selector of a stage, the only value it ever met).
+
+## v6 club cups of entry seats (CI-C, engine_min 6)
+- COMP flag `SWC_CF_SEATS` 0x40: a club cup whose entrants are ENTRY SEATS 1..N (the host maps seat -> club, e.g. from last season's
+  tables). Never with `SWC_CF_NATIONS`; `nentr` 0. Its seats enter as KOEN `FIXED` rows: `from` = seat, `rank_lo` = its order in the
+  selector, `league` = the round (in the competition's ROUN order) the seat enters at. Winners of an earlier stage: KOEN `RESULT` with
+  `league` 0xFFFF (ordered by tie).
+- ROUN home 6 `SWC_HOME_LOWEST` (the lower seat hosts; legs 1) and 7 `SWC_HOME_LOWEST2` (two legs, the lower seat hosts the 2nd):
+  only in a SEATS stage of a v6 spec; home > 7 is `SWC_E_RANGE`.
+- Pairing `PATHS` (5) on a SEATS stage's later round: legs 1, ties 1, home NEUTRAL (3), after a 2-tie round that is not PATHS
+  (the JSON home "neutral_drawn": neutral venue, the nominal home drawn).
+- engine_min is 6 only for a spec with a SEATS cup; every other spec keeps its old engine_min (byte-identical). A reader of v5 or
+  older refuses it (`SWC_E_ENGINE`); an engine_min 6 header with SEATS / home 6-7 rows below v6 is `SWC_E_RESERVED`.

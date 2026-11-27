@@ -160,6 +160,15 @@ static SwcStatus section(SwcSpec *s, SwcArena *a, uint32_t tag, uint32_t rec, co
 }
 
 /* the PATHS position of ROUN r: 0 / 1 = round 0 / 1 of its stage with pairing PATHS (1 only after a PATHS round 0), else -1 */
+/* CI-C: the stage of ROUN row r (or -1) */
+static int round_stage(const SwcSpec *s, uint32_t r)
+{
+    uint32_t i;
+    for (i = 0; i < s->nstages; i++)
+        if (s->stages[i].nrounds && r >= s->stages[i].first_round && r - s->stages[i].first_round < s->stages[i].nrounds) return (int)i;
+    return -1;
+}
+
 static int paths_k(const SwcSpec *s, uint32_t r)
 {
     uint32_t i;
@@ -236,6 +245,20 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             (uint32_t)c->first_outc + c->noutc > s->noutc)
             return SWC_E_TRUNC;
     }
+    for (i = 0; i < s->ncomps; i++)                                    /* SEATS (CI-C, engine_min 6): a club cup of entry seats, no ENTR / NATN */
+        if (s->comps[i].flags & SWC_CF_SEATS) {
+            if (s->h.engine_min < SWC_VERSION_CI) return SWC_E_RESERVED;
+            if ((s->comps[i].flags & SWC_CF_NATIONS) || s->comps[i].nentr) return SWC_E_RANGE;
+        }
+    for (i = 0; i < s->nrounds; i++) {                                 /* ROUN home LOWEST / LOWEST2 (CI-C): a SEATS cup's rounds only */
+        int k = round_stage(s, i);
+        if (s->rounds[i].home > SWC_HOME_LOWEST2) return SWC_E_RANGE;
+        if (s->rounds[i].home >= SWC_HOME_LOWEST) {
+            if (s->h.engine_min < SWC_VERSION_CI) return SWC_E_RESERVED;
+            if (k < 0 || s->stages[k].comp >= s->ncomps || !(s->comps[s->stages[k].comp].flags & SWC_CF_SEATS) ||
+                s->rounds[i].legs != (s->rounds[i].home == SWC_HOME_LOWEST ? 1 : 2)) return SWC_E_RANGE;
+        }
+    }
     for (i = 0; i < s->nstages; i++)
         if (s->stages[i].comp >= s->ncomps || s->stages[i].tieb > s->ntieb ||
             (uint32_t)s->stages[i].first_round + s->stages[i].nrounds > s->nrounds)
@@ -277,6 +300,13 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             int k;
             if (r->pairing != SWC_PAIR_PATHS) continue;
             if (!v4) return SWC_E_RESERVED;
+            k = round_stage(s, i);
+            if (k >= 0 && (s->comps[s->stages[k].comp].flags & SWC_CF_SEATS)) {   /* CI-C (engine_min 6): the final's drawn nominal home */
+                if (s->h.engine_min < SWC_VERSION_CI) return SWC_E_RESERVED;
+                if (i == 0 || r->legs != 1 || r->ties != 1 || s->rounds[i - 1].ties != 2 || s->rounds[i - 1].pairing == SWC_PAIR_PATHS ||
+                    r->home != 3) return SWC_E_RANGE;
+                continue;
+            }
             k = paths_k(s, i);
             if (k < 0 || r->legs != 1 || !r->ties || (k ? s->rounds[i - 1].ties != 2u * r->ties : r->ties & 1)) return SWC_E_RANGE;
         }

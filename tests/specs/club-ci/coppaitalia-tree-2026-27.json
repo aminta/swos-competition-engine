@@ -1,5 +1,5 @@
 {
-  "status": "PENDING: data + golden checker only (tests/club_pending_check.py); not compiled. Needs the club KO plan path (MC 26/11: G0 route a, G1 KOEN slot list, G2 generalised TPAIR, G3 ROUN home lowest_entry, G4 neutral + drawn nominal home; G6 stadium column: not built, Davide chose inversion option i 27/11).",
+  "status": "CI-C (5.0, MC 27/11): the Coppa Italia tree + goldens (tests/club_ci_check.py); make_coppaitalia.py compiles it to coppaitalia-2026-27.json (swc/1, SEATS club cup, engine_min 6). Same-stadium inversion: option i (never applied, Davide 27/11).",
   "id": "ita.coppa-italia",
   "edition": "2026-27",
   "source": {
@@ -384,7 +384,6 @@
       ]
     ]
   },
-  "pending": [],
   "inversion": {
     "source": "CU 253 art. 3.2-3.7: two clubs on the same ground with a home game of the round on the same calendar day",
     "keeper": {

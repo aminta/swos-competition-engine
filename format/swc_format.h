@@ -14,7 +14,8 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0005          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION        0x0006          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION_CI     0x0006          /* engine_min of a spec with a SEATS club cup (CI-C, MC 27/11): SWC_CF_SEATS, KOEN FIXED from = a seat, ROUN home LOWEST 6 / LOWEST2 7, PATHS on a later 1-tie round (the drawn nominal home) */
 #define SWC_VERSION_NT5    0x0005          /* engine_min of a spec that uses GAP-10 shapes: STAG SWC_SF_POTPAIRS, KOEN BAND, NPOT SWC_POT_STORED (UNL 2028-29) */
 #define SWC_VERSION_NT4    0x0004          /* engine_min of a spec that uses KOEN sel bits 3..7, KODR RPOT, ROUN pairing PATHS or NGDR on a knockout stage (WC26 play-offs) */
 #define SWC_VERSION_NT3    0x0003          /* engine_min of a spec that uses KOEN / KODR / NRNK (nations knockouts + rankings) */
@@ -188,6 +189,13 @@ typedef struct { uint16_t comp, source; } SwcSource;
 /* NATIONS: SwcComp.flags bit 7 = SWC_CF_NATIONS; then SwcComp.entr / nentr index NATN (registry slots), not ENTR, and
    SwcComp.country is the confederation code. SwcNatComp: the hosts and guests of one such competition, as ranges of NATN. */
 #define SWC_CF_NATIONS 0x80
+/* SEATS (CI-C, engine_min 6, MC 27/11): SwcComp.flags bit 6 = a club cup whose entrants are ENTRY SEATS 1..N (the exe maps seat -> club from
+   last season's tables); entr / nentr 0; its knockout stages use KOEN FIXED (from = the seat) + RESULT (league 0xFFFF: tie order) and the
+   nations knockout rows (RPAIR, bracket). ROUN home SWC_HOME_LOWEST 6 (single match: the lower seat hosts) / SWC_HOME_LOWEST2 7 (two legs:
+   the lower seat hosts leg 2) on its rounds only; pairing PATHS on a later round of one single match after a 2-tie round = the final's
+   drawn nominal home (home NEUTRAL). */
+#define SWC_CF_SEATS 0x40
+enum { SWC_HOME_LOWEST = 6, SWC_HOME_LOWEST2 = 7 };
 typedef struct { uint16_t comp, host_first, nhost, guest_first, nguest, pad; } SwcNatComp;
 
 /* Nations knockouts and rankings (layout: internal/handoff/nt-ko-sections-layout-20261119.h, MC-reviewed). 12-byte rows,
