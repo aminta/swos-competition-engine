@@ -1,51 +1,789 @@
 {
-  "status": "PENDING: data + golden checker only (tests/club_pending_check.py); not compiled. Needs the club KO plan path (MC 26/11: G0 route a, G1 KOEN slot list, G2 generalised TPAIR, G3 ROUN home lowest_entry, G4 neutral + drawn nominal home).",
+  "status": "PENDING: data + golden checker only (tests/club_pending_check.py); not compiled. Needs the club KO plan path (MC 26/11: G0 route a, G1 KOEN slot list, G2 generalised TPAIR, G3 ROUN home lowest_entry, G4 neutral + drawn nominal home; G6 stadium column only with inversion option ii).",
   "id": "ita.coppa-italia",
   "edition": "2026-27",
-  "source": {"doc": "Lega Serie A, Comunicato Ufficiale n. 253 (27/05/2024): Regolamento Coppa Italia Frecciarossa 2024/25-2026/27",
-             "articles": "art. 3.1 (slots), 3.2-3.8 (rounds), Allegato 1 (bracket, p. 18)",
-             "local": "internal/coppe2627/legaseriea_cu253_coppa_italia_2024-27.pdf",
-             "later_editions": "same rule, PROVISIONAL (CONVENTIONS 29)"},
+  "source": {
+    "doc": "Lega Serie A, Comunicato Ufficiale n. 253 (27/05/2024): Regolamento Coppa Italia Frecciarossa 2024/25-2026/27",
+    "articles": "art. 3.1 (slots), 3.2-3.8 (rounds), Allegato 1 (bracket, p. 18)",
+    "local": "internal/coppe2627/legaseriea_cu253_coppa_italia_2024-27.pdf",
+    "later_editions": "same rule, PROVISIONAL (CONVENTIONS 29)"
+  },
   "slots": [
-    {"slots": [1, 8], "enters": "R3", "rule": "seeds: n.1 the cup holder; n.2 the Serie A champion (A 2nd if it is also the holder); then Serie A in last season's league order, skipping the holder, until 8 (art. 3.1 + Lega practice 2025-26)"},
-    {"slots": [9, 17], "enters": "R1", "rule": "Serie A 9th..17th of last season, by table"},
-    {"slots": [18, 20], "enters": "R1", "rule": "promoted B -> A: 18 = B 1st, 19 = B 2nd, 20 = B play-off winner"},
-    {"slots": [21, 23], "enters": "R1", "rule": "relegated A -> B: 21 = A 18th, 22 = A 19th, 23 = A 20th"},
-    {"slots": [24, 24], "enters": "R1", "rule": "the losing finalist of the Serie B play-off", "pending": "Q1: no B play-off final (regulation silent) - Davide"},
-    {"slots": [25, 36], "enters": "R1", "rule": "remaining Serie B by last season's place (up to 16th; with play-out up to 15th + play-out winner)"},
-    {"slots": [37, 39], "enters": "R0", "rule": "the 3 Serie C group winners, ranked by points, wins, goals, draw"},
-    {"slots": [40, 40], "enters": "R0", "rule": "the Serie C play-off final winner"},
-    {"slots": [41, 43], "enters": "R0", "rule": "the 3 Serie C runners-up, ranked as 37-39 (substitutes art. 49 NOIF)"},
-    {"slots": [44, 44], "enters": "R0", "rule": "the Coppa Italia Serie C winner (same substitutes)"}
+    {
+      "slots": [
+        1,
+        8
+      ],
+      "enters": "R3",
+      "rule": "seeds: n.1 the cup holder; n.2 the Serie A champion (A 2nd if it is also the holder); then Serie A in last season's league order, skipping the holder, until 8 (art. 3.1 + Lega practice 2025-26)"
+    },
+    {
+      "slots": [
+        9,
+        17
+      ],
+      "enters": "R1",
+      "rule": "Serie A clubs of last season down to 17th not seeded, by table, the first 9 (2025-26: holder Bologna 9th seeded, so 9 = Milan 8th; 2024-25: 9 = Torino 9th)"
+    },
+    {
+      "slots": [
+        18,
+        20
+      ],
+      "enters": "R1",
+      "rule": "promoted B -> A: 18 = B 1st, 19 = B 2nd, 20 = B play-off winner"
+    },
+    {
+      "slots": [
+        21,
+        23
+      ],
+      "enters": "R1",
+      "rule": "relegated A -> B: 21 = A 18th, 22 = A 19th, 23 = A 20th"
+    },
+    {
+      "slots": [
+        24,
+        24
+      ],
+      "enters": "R1",
+      "rule": "the losing finalist of the Serie B play-off; with no play-off final (3rd promoted directly): the best-placed of the 13 remaining Serie B clubs (reading B, MC to confirm vs reading A = the one left after 25-36), Davide 26/11"
+    },
+    {
+      "slots": [
+        25,
+        36
+      ],
+      "enters": "R1",
+      "rule": "remaining Serie B by last season's place: up to 16th, or with a play-out up to 15th + the play-out winner; minus the promoted and the losing finalist (12 clubs; 13 with no play-off final, see slot 24)"
+    },
+    {
+      "slots": [
+        37,
+        39
+      ],
+      "enters": "R0",
+      "rule": "the 3 Serie C group winners, ranked by points, wins, goals, draw"
+    },
+    {
+      "slots": [
+        40,
+        40
+      ],
+      "enters": "R0",
+      "rule": "the Serie C play-off final winner"
+    },
+    {
+      "slots": [
+        41,
+        43
+      ],
+      "enters": "R0",
+      "rule": "the 3 Serie C runners-up, ranked as 37-39 (substitutes art. 49 NOIF)"
+    },
+    {
+      "slots": [
+        44,
+        44
+      ],
+      "enters": "R0",
+      "rule": "the Coppa Italia Serie C winner (same substitutes)"
+    }
   ],
   "rounds": [
-    {"id": "R0", "name": "preliminary", "legs": 1, "home": "lowest_entry", "decider": ["penalties"],
-     "ties": [["s40", "s44"], ["s38", "s42"], ["s37", "s41"], ["s39", "s43"]]},
-    {"id": "R1", "name": "round of 32", "legs": 1, "home": "lowest_entry", "decider": ["penalties"],
-     "ties": [["s16", "R0.1"], ["s24", "s36"], ["s9", "s29"], ["s17", "s25"], ["s12", "s32"], ["s20", "s28"], ["s21", "s33"], ["s13", "R0.3"],
-              ["s14", "R0.2"], ["s22", "s34"], ["s11", "s31"], ["s19", "s27"], ["s10", "s30"], ["s18", "s26"], ["s23", "s35"], ["s15", "R0.4"]]},
-    {"id": "R2", "name": "sedicesimi", "legs": 1, "home": "lowest_entry", "decider": ["penalties"],
-     "ties": [["R1.1", "R1.2"], ["R1.3", "R1.4"], ["R1.5", "R1.6"], ["R1.7", "R1.8"], ["R1.9", "R1.10"], ["R1.11", "R1.12"], ["R1.13", "R1.14"], ["R1.15", "R1.16"]]},
-    {"id": "R3", "name": "ottavi", "legs": 1, "home": "lowest_entry", "decider": ["penalties"],
-     "ties": [["s1", "R2.1"], ["s8", "R2.2"], ["s5", "R2.3"], ["s4", "R2.4"], ["s3", "R2.5"], ["s6", "R2.6"], ["s7", "R2.7"], ["s2", "R2.8"]]},
-    {"id": "R4", "name": "quarters", "legs": 1, "home": "lowest_entry", "decider": ["penalties"],
-     "ties": [["R3.1", "R3.2"], ["R3.3", "R3.4"], ["R3.5", "R3.6"], ["R3.7", "R3.8"]]},
-    {"id": "R5", "name": "semi-finals", "legs": 2, "home": "lowest_entry_second_leg", "decider": ["aggregate", "extra_time", "penalties"],
-     "ties": [["R4.1", "R4.2"], ["R4.3", "R4.4"]]},
-    {"id": "R6", "name": "final", "legs": 1, "home": "neutral_drawn", "venue": "Stadio Olimpico, Rome (in principle; neutral in the game)", "decider": ["extra_time", "penalties"],
-     "ties": [["R5.1", "R5.2"]]}
+    {
+      "id": "R0",
+      "name": "preliminary",
+      "legs": 1,
+      "home": "lowest_entry",
+      "decider": [
+        "penalties"
+      ],
+      "ties": [
+        [
+          "s40",
+          "s44"
+        ],
+        [
+          "s38",
+          "s42"
+        ],
+        [
+          "s37",
+          "s41"
+        ],
+        [
+          "s39",
+          "s43"
+        ]
+      ]
+    },
+    {
+      "id": "R1",
+      "name": "round of 32",
+      "legs": 1,
+      "home": "lowest_entry",
+      "decider": [
+        "penalties"
+      ],
+      "ties": [
+        [
+          "s16",
+          "R0.1"
+        ],
+        [
+          "s24",
+          "s36"
+        ],
+        [
+          "s9",
+          "s29"
+        ],
+        [
+          "s17",
+          "s25"
+        ],
+        [
+          "s12",
+          "s32"
+        ],
+        [
+          "s20",
+          "s28"
+        ],
+        [
+          "s21",
+          "s33"
+        ],
+        [
+          "s13",
+          "R0.3"
+        ],
+        [
+          "s14",
+          "R0.2"
+        ],
+        [
+          "s22",
+          "s34"
+        ],
+        [
+          "s11",
+          "s31"
+        ],
+        [
+          "s19",
+          "s27"
+        ],
+        [
+          "s10",
+          "s30"
+        ],
+        [
+          "s18",
+          "s26"
+        ],
+        [
+          "s23",
+          "s35"
+        ],
+        [
+          "s15",
+          "R0.4"
+        ]
+      ]
+    },
+    {
+      "id": "R2",
+      "name": "sedicesimi",
+      "legs": 1,
+      "home": "lowest_entry",
+      "decider": [
+        "penalties"
+      ],
+      "ties": [
+        [
+          "R1.1",
+          "R1.2"
+        ],
+        [
+          "R1.3",
+          "R1.4"
+        ],
+        [
+          "R1.5",
+          "R1.6"
+        ],
+        [
+          "R1.7",
+          "R1.8"
+        ],
+        [
+          "R1.9",
+          "R1.10"
+        ],
+        [
+          "R1.11",
+          "R1.12"
+        ],
+        [
+          "R1.13",
+          "R1.14"
+        ],
+        [
+          "R1.15",
+          "R1.16"
+        ]
+      ]
+    },
+    {
+      "id": "R3",
+      "name": "ottavi",
+      "legs": 1,
+      "home": "lowest_entry",
+      "decider": [
+        "penalties"
+      ],
+      "ties": [
+        [
+          "s1",
+          "R2.1"
+        ],
+        [
+          "s8",
+          "R2.2"
+        ],
+        [
+          "s5",
+          "R2.3"
+        ],
+        [
+          "s4",
+          "R2.4"
+        ],
+        [
+          "s3",
+          "R2.5"
+        ],
+        [
+          "s6",
+          "R2.6"
+        ],
+        [
+          "s7",
+          "R2.7"
+        ],
+        [
+          "s2",
+          "R2.8"
+        ]
+      ]
+    },
+    {
+      "id": "R4",
+      "name": "quarters",
+      "legs": 1,
+      "home": "lowest_entry",
+      "decider": [
+        "penalties"
+      ],
+      "ties": [
+        [
+          "R3.1",
+          "R3.2"
+        ],
+        [
+          "R3.3",
+          "R3.4"
+        ],
+        [
+          "R3.5",
+          "R3.6"
+        ],
+        [
+          "R3.7",
+          "R3.8"
+        ]
+      ]
+    },
+    {
+      "id": "R5",
+      "name": "semi-finals",
+      "legs": 2,
+      "home": "lowest_entry_second_leg",
+      "decider": [
+        "aggregate",
+        "extra_time",
+        "penalties"
+      ],
+      "ties": [
+        [
+          "R4.1",
+          "R4.2"
+        ],
+        [
+          "R4.3",
+          "R4.4"
+        ]
+      ]
+    },
+    {
+      "id": "R6",
+      "name": "final",
+      "legs": 1,
+      "home": "neutral_drawn",
+      "venue": "Stadio Olimpico, Rome (in principle; neutral in the game)",
+      "decider": [
+        "extra_time",
+        "penalties"
+      ],
+      "ties": [
+        [
+          "R5.1",
+          "R5.2"
+        ]
+      ]
+    }
   ],
   "notation": "sN = entry slot N; Rk.j = the winner of tie j (1-based) of round k. lowest_entry = the side with the lower ENTRY slot hosts (legs 2: hosts the 2nd leg). neutral_drawn = neutral venue, the nominal home side drawn (pro forma).",
   "seeding_golden_2025_26": {
     "source": "en.wikipedia 2025-26 Coppa Italia ('Bologna as last year's Coppa winners and the others ranked 1-7 in the 2024-25 Serie A'); calcioefinanza / sportivo24 tabellone (halves Bologna, Lazio, Juventus, Atalanta | Inter, Roma, Fiorentina, Napoli). Press sources, not a Lega CU.",
     "holder": "BOLOGNA",
-    "serie_a_2024_25_top": ["NAPOLI", "INTER", "ATALANTA", "JUVENTUS", "ROMA", "FIORENTINA", "LAZIO", "MILAN"],
-    "seeds": ["BOLOGNA", "NAPOLI", "INTER", "ATALANTA", "JUVENTUS", "ROMA", "FIORENTINA", "LAZIO"],
-    "halves": [["BOLOGNA", "LAZIO", "JUVENTUS", "ATALANTA"], ["INTER", "ROMA", "FIORENTINA", "NAPOLI"]]
+    "serie_a_2024_25_top": [
+      "NAPOLI",
+      "INTER",
+      "ATALANTA",
+      "JUVENTUS",
+      "ROMA",
+      "FIORENTINA",
+      "LAZIO",
+      "MILAN"
+    ],
+    "seeds": [
+      "BOLOGNA",
+      "NAPOLI",
+      "INTER",
+      "ATALANTA",
+      "JUVENTUS",
+      "ROMA",
+      "FIORENTINA",
+      "LAZIO"
+    ],
+    "halves": [
+      [
+        "BOLOGNA",
+        "LAZIO",
+        "JUVENTUS",
+        "ATALANTA"
+      ],
+      [
+        "INTER",
+        "ROMA",
+        "FIORENTINA",
+        "NAPOLI"
+      ]
+    ]
   },
   "pending": [
-    "Q1 slot 24 when there is no Serie B play-off final (Davide)",
-    "Q2 same-stadium same-day inversion (art. 3.2-3.7; Inter/Milan, Roma/Lazio, Genoa/Sampdoria) (Davide)",
-    "Q3 the Lega's discretionary same-ownership move (Davide)"
-  ]
+    "MC: slot 24 with no play-off final, reading B (best of the 13 -> 24) vs A (the one left after 25-36)",
+    "MC / Davide: same-stadium inversion (i) never applied (the Lega spreads a round over days; real 2024-25) vs (ii) same round = same day"
+  ],
+  "inversion": {
+    "source": "CU 253 art. 3.2-3.7: two clubs on the same ground with a home game of the round on the same calendar day",
+    "keeper": {
+      "R0": "lowest_entry",
+      "R1": "lowest_entry",
+      "R2": "lowest_entry",
+      "R3": "holder_then_league_place",
+      "R4": "holder_then_league_place",
+      "R5": "holder_then_league_place_hosts_2nd_leg",
+      "R6": "none (neutral)"
+    },
+    "chain": "clashes that condition each other: the top-priority club keeps, every other one is adjusted (inverted), repeat until no clash",
+    "league_place": "last season's league place across divisions: Serie A above Serie B above Serie C, then the place",
+    "same_day": "PENDING MC/Davide: (i) a round is spread over days as the Lega schedules it -> never applied (real 2024-25: 3 clashes, all hosted on different days); (ii) same round = same day -> applied",
+    "stadium_groups": [
+      [
+        "INTER",
+        "MILAN"
+      ],
+      [
+        "ROMA",
+        "LAZIO"
+      ],
+      [
+        "GENOA",
+        "SAMPDORIA"
+      ]
+    ],
+    "stadium_column": "G6: stadium id per club (plan data), only with (ii)"
+  },
+  "not_modelled": [
+    "the Lega's discretionary same-ownership move (art. 3.1 end; Davide 26/11): README / notes IT+EN",
+    "art. 5 organiser inversions (stadium unavailable / lights / safety): seen 7 times in 2024-25 + 2025-26 R0/R1"
+  ],
+  "seating_golden": {
+    "source": "it.wikipedia Coppa Italia 2024-2025 / 2025-2026 (tabellone slots 1-36, R0/R1 matches), Serie A / Serie B 2023-24 + 2024-25 final tables, play-off / play-out (it.wikipedia Serie B pages). Press / encyclopaedia, not a Lega CU.",
+    "2025_26": {
+      "holder": "BOLOGNA",
+      "serie_a": [
+        "NAPOLI",
+        "INTER",
+        "ATALANTA",
+        "JUVENTUS",
+        "ROMA",
+        "FIORENTINA",
+        "LAZIO",
+        "MILAN",
+        "BOLOGNA",
+        "COMO",
+        "TORINO",
+        "UDINESE",
+        "GENOA",
+        "VERONA",
+        "CAGLIARI",
+        "PARMA",
+        "LECCE",
+        "EMPOLI",
+        "VENEZIA",
+        "MONZA"
+      ],
+      "serie_b": [
+        "SASSUOLO",
+        "PISA",
+        "SPEZIA",
+        "CREMONESE",
+        "JUVE STABIA",
+        "CATANZARO",
+        "CESENA",
+        "PALERMO",
+        "BARI",
+        "SUDTIROL",
+        "MODENA",
+        "CARRARESE",
+        "REGGIANA",
+        "MANTOVA",
+        "FROSINONE",
+        "SALERNITANA",
+        "SAMPDORIA",
+        "BRESCIA",
+        "CITTADELLA",
+        "COSENZA"
+      ],
+      "playoff_winner": "CREMONESE",
+      "playoff_loser": "SPEZIA",
+      "playout_winner": "SAMPDORIA",
+      "slots": [
+        "BOLOGNA",
+        "NAPOLI",
+        "INTER",
+        "ATALANTA",
+        "JUVENTUS",
+        "ROMA",
+        "FIORENTINA",
+        "LAZIO",
+        "MILAN",
+        "COMO",
+        "TORINO",
+        "UDINESE",
+        "GENOA",
+        "VERONA",
+        "CAGLIARI",
+        "PARMA",
+        "LECCE",
+        "SASSUOLO",
+        "PISA",
+        "CREMONESE",
+        "EMPOLI",
+        "VENEZIA",
+        "MONZA",
+        "SPEZIA",
+        "JUVE STABIA",
+        "CATANZARO",
+        "CESENA",
+        "PALERMO",
+        "BARI",
+        "SUDTIROL",
+        "MODENA",
+        "CARRARESE",
+        "REGGIANA",
+        "MANTOVA",
+        "FROSINONE",
+        "SAMPDORIA"
+      ]
+    },
+    "2024_25": {
+      "holder": "JUVENTUS",
+      "serie_a": [
+        "INTER",
+        "MILAN",
+        "JUVENTUS",
+        "ATALANTA",
+        "BOLOGNA",
+        "ROMA",
+        "LAZIO",
+        "FIORENTINA",
+        "TORINO",
+        "NAPOLI",
+        "GENOA",
+        "MONZA",
+        "VERONA",
+        "LECCE",
+        "UDINESE",
+        "CAGLIARI",
+        "EMPOLI",
+        "FROSINONE",
+        "SASSUOLO",
+        "SALERNITANA"
+      ],
+      "serie_b": [
+        "PARMA",
+        "COMO",
+        "VENEZIA",
+        "CREMONESE",
+        "CATANZARO",
+        "PALERMO",
+        "SAMPDORIA",
+        "BRESCIA",
+        "COSENZA",
+        "MODENA",
+        "REGGIANA",
+        "SUDTIROL",
+        "PISA",
+        "CITTADELLA",
+        "SPEZIA",
+        "TERNANA",
+        "BARI",
+        "ASCOLI",
+        "FERALPISALO",
+        "LECCO"
+      ],
+      "playoff_winner": "VENEZIA",
+      "playoff_loser": "CREMONESE",
+      "playout_winner": "BARI",
+      "slots": [
+        "JUVENTUS",
+        "INTER",
+        "MILAN",
+        "ATALANTA",
+        "BOLOGNA",
+        "ROMA",
+        "LAZIO",
+        "FIORENTINA",
+        "TORINO",
+        "NAPOLI",
+        "GENOA",
+        "MONZA",
+        "VERONA",
+        "LECCE",
+        "UDINESE",
+        "CAGLIARI",
+        "EMPOLI",
+        "PARMA",
+        "COMO",
+        "VENEZIA",
+        "FROSINONE",
+        "SASSUOLO",
+        "SALERNITANA",
+        "CREMONESE",
+        "CATANZARO",
+        "PALERMO",
+        "SAMPDORIA",
+        "BRESCIA",
+        "COSENZA",
+        "MODENA",
+        "REGGIANA",
+        "SUDTIROL",
+        "PISA",
+        "CITTADELLA",
+        "SPEZIA",
+        "BARI"
+      ]
+    },
+    "synthetic_no_final": {
+      "note": "SYNTHETIC: the 2025-26 inputs with the B play-off not held (3rd Spezia promoted directly, no final): slot 24 fallback, reading B",
+      "base": "2025_26",
+      "playoff_winner": "SPEZIA",
+      "playoff_loser": null,
+      "slot24": "CREMONESE",
+      "slots25_36": [
+        "JUVE STABIA",
+        "CATANZARO",
+        "CESENA",
+        "PALERMO",
+        "BARI",
+        "SUDTIROL",
+        "MODENA",
+        "CARRARESE",
+        "REGGIANA",
+        "MANTOVA",
+        "FROSINONE",
+        "SAMPDORIA"
+      ],
+      "slot24_reading_A": "SAMPDORIA"
+    }
+  },
+  "r1_real_homes": {
+    "note": "real R0 / R1 home sides in Allegato 1 tie order (it.wikipedia, Squadra 1 = home) vs lowest_entry; mismatches are art. 5 organiser inversions, not modelled",
+    "2025_26": {
+      "R0": [
+        "PESCARA",
+        "AUDACE CERIGNOLA",
+        "PADOVA",
+        "VIRTUS ENTELLA"
+      ],
+      "R1": [
+        "PARMA",
+        "SPEZIA",
+        "MILAN",
+        "LECCE",
+        "UDINESE",
+        "CREMONESE",
+        "EMPOLI",
+        "GENOA",
+        "AUDACE CERIGNOLA",
+        "VENEZIA",
+        "TORINO",
+        "CESENA",
+        "COMO",
+        "SASSUOLO",
+        "MONZA",
+        "CAGLIARI"
+      ],
+      "c_slots": [
+        "PADOVA",
+        "AVELLINO",
+        "VIRTUS ENTELLA",
+        "PESCARA",
+        "VICENZA",
+        "AUDACE CERIGNOLA",
+        "TERNANA",
+        "RIMINI"
+      ],
+      "r0_winners": [
+        "PESCARA",
+        "AUDACE CERIGNOLA",
+        "VICENZA",
+        "VIRTUS ENTELLA"
+      ],
+      "art5": [
+        "AUDACE CERIGNOLA v AVELLINO (R0)",
+        "AUDACE CERIGNOLA v VERONA (R1)",
+        "CESENA v PISA (R1)"
+      ]
+    },
+    "2024_25": {
+      "R0": [
+        "CARRARESE",
+        "TORRES",
+        "CESENA",
+        "AVELLINO"
+      ],
+      "R1": [
+        "CAGLIARI",
+        "CREMONESE",
+        "TORINO",
+        "EMPOLI",
+        "MONZA",
+        "BRESCIA",
+        "FROSINONE",
+        "VERONA",
+        "LECCE",
+        "SASSUOLO",
+        "GENOA",
+        "SAMPDORIA",
+        "NAPOLI",
+        "PARMA",
+        "SALERNITANA",
+        "UDINESE"
+      ],
+      "c_slots": [
+        "CESENA",
+        "MANTOVA",
+        "JUVE STABIA",
+        "CARRARESE",
+        "PADOVA",
+        "TORRES",
+        "AVELLINO",
+        "CATANIA"
+      ],
+      "r0_winners": [
+        "CARRARESE",
+        "MANTOVA",
+        "CESENA",
+        "AVELLINO"
+      ],
+      "art5": [
+        "TORRES v MANTOVA (R0)",
+        "AVELLINO v JUVE STABIA (R0)",
+        "BRESCIA v VENEZIA (R1)",
+        "SAMPDORIA v COMO (R1)"
+      ]
+    }
+  },
+  "inversion_golden": {
+    "real_2024_25": {
+      "note": "real: both clubs of a stadium group hosted in the same round on DIFFERENT days -> no inversion (option i); option (ii) would invert the 2nd club",
+      "cases": [
+        {
+          "round": "R3",
+          "keep": "INTER",
+          "other": "MILAN",
+          "dates": "Inter-Udinese 19/12/2024, Milan-Sassuolo 3/12/2024",
+          "ii_keeper_by": "league place 2023-24: Inter 1st, Milan 2nd"
+        },
+        {
+          "round": "R3",
+          "keep": "ROMA",
+          "other": "LAZIO",
+          "dates": "Roma-Sampdoria 18/12/2024, Lazio-Napoli 5/12/2024",
+          "ii_keeper_by": "league place 2023-24: Roma 6th, Lazio 7th"
+        },
+        {
+          "round": "R4",
+          "keep": "INTER",
+          "other": "MILAN",
+          "dates": "Inter-Lazio 25/02/2025, Milan-Roma 5/02/2025",
+          "ii_keeper_by": "league place 2023-24"
+        }
+      ]
+    },
+    "synthetic": [
+      {
+        "note": "SYNTHETIC R1: 2025-26 slots with SAMPDORIA at 21 (as if relegated from A) and GENOA at 13: both host (21 v 33, 13 v P3) -> lowest entry GENOA keeps, R1.7 inverted (33 REGGIANA hosts)",
+        "round": "R1",
+        "slots": {
+          "13": "GENOA",
+          "21": "SAMPDORIA"
+        },
+        "keeper": "GENOA",
+        "inverted_tie": "R1.7"
+      },
+      {
+        "note": "SYNTHETIC R5 (slot and league place disagree): 2025-26 with SAMPDORIA promoted (B 2nd, slot 19) and GENOA relegated (A 19th, slot 22) meeting other clubs in the two SFs: GENOA (better league place, A above B) hosts the return, SAMPDORIA the 1st leg - although Sampdoria has the lower slot",
+        "round": "R5",
+        "slots": {
+          "19": "SAMPDORIA",
+          "22": "GENOA"
+        },
+        "swap_a": [
+          "GENOA",
+          "VENEZIA"
+        ],
+        "swap_b": [
+          "SAMPDORIA",
+          "PISA"
+        ],
+        "keeper": "GENOA",
+        "other": "SAMPDORIA"
+      },
+      {
+        "note": "SYNTHETIC R3 holder rule: holder MILAN (seed 1) and seed INTER both host -> the holder keeps although Inter was better placed",
+        "round": "R3",
+        "keeper": "MILAN",
+        "other": "INTER",
+        "holder": "MILAN"
+      }
+    ]
+  }
 }
