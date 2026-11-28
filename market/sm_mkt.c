@@ -1,17 +1,19 @@
-/* NAME.MKT format 3 (ABI 8: the game-origin store; format 2 = ABI 7, item 3b, still read), the market's save (the Mod's sidecar next to a career's .CAR; MC 13/11 Q1: the engine's one format):
+/* NAME.MKT format 6 (ABI 12: + the host tail HOSTX; formats 2..5 still read - see MK_FORMAT), the market's save (the Mod's sidecar next to a career's .CAR; MC 13/11 Q1: the engine's one format):
    sm_mkt_save writes it through the caller's put(), sm_mkt_begin / feed / end read it as a stream (chunks of any
    size, as SMW1). The Mod's exe (tools/mkthook.c, through MARKET.BIN's table), the host runner (tests/market/
    sm_run.c, SM_RUN_MKT_TEST) and the Mod's tools/cpumarket/mkt.py use these and nothing else. Freestanding.
 
    Layout (little-endian, docs/market.md "NAME.MKT"): a 128-B header, 9 sections, the FNV-1a of every byte before it.
-     header  +0 'SMK1'  +4 u16 format (3; 2 = ABI 7, read: no game section; 1 = ABI 6, refused)  +6 u16 rules (SM_RULES_VERSION)  +8 u32 the file's size
+     header  +0 'SMK1'  +4 u16 format (6; 2..5 read, 1 refused: MK_FORMAT)  +6 u16 rules (SM_RULES_VERSION)  +8 u32 the file's size
              +12 u32 the .CAR's FNV-1a (pairing)  +16 u32 SmLeague.played's FNV-1a (host)  +20 u8 world  +21 u8 the
              'MK' byte's copy  +22 u8 profile  +23 u8 open  +24 u8 lg_open  +25 u8 ageing  +26 u16 nkeys  +28 u16 nc
              +30 u16 human  +32 u16 human2  +34 u16 start_year  +36 u32 season  +40 next_pid  +44 np  +48 freed
              +52 nlog  +56 u64 seed  +64 i32 q0  +68 drift  +72 base_min  +76 u32 x 9 the sections' sizes
              +112 u8 mode (SM_MKT_MODE_FULL 0: the full state; MC 14/11, reserved for a later form)  +113 0
              +114 u16 nnew (SmWorld: sm_note_new's players in the open window; <= np, 0 unless open 1 / 3)
-             +116 u16 ngame (format 3: the game-origin store's entries, <= SmWorld.game_cap; format 2: 0)  +118..127 0
+             +116 u16 ngame (format 3+: the game-origin store's entries, <= SmWorld.game_cap; format 2: 0)
+             +118 u8 nwin (format 4+)  +119 0  +120 u32 nln  +124 u8 loans (format 5+)  +125 0
+             +126 u16 htail_len (format 6: HOSTX's size, <= SM_MKT_HTAIL)
              (ageing +25: SM_AGEING_NO 1 / SI 2; 0 refused. open +23: 0..3)
      sections  hpid: 32 x u32 (host: the human squad's record -> pid)   c6: u8 x 256 per country the career season
                of its last season end + u16 x 256 its year counter (C6 point 5, MC 13/11: reserved, 0 until C6)
@@ -20,6 +22,8 @@
                wno rng; order; cap; need: SM_NEED_MAX x {u8 role, u8 why, i16 lo})
                se: SM_SE_SAVE(nkeys)   lg: SM_LG_SAVE(nc)   log: SmMove x nlog (the CPU moves not shown yet)
      then (format 3) game: ngame x SM_GAME_REC (u32 pid + the game's 38-B record; its size from +116, not a +76 slot)
+          (format 5) loans: nln x SmLoan   (format 6) HOSTX: htail_len bytes, the host's TLV chain {u8 tag, u16 len,
+          bytes} - walked, never read (sm_htail_ok); a bad / long one is dropped, the file still read
    The reader refuses (SM_E_ARG) another tag / format / rules version / mode, a size that is not exactly what the header's
    counts give, any field out of range, bytes after the end, a truncated file, a bad FNV; past its first error every
    call returns it. The world it reads into is the shipped snapshot's (sm_smw: pl[cap], cl[nc], co, dv, lv; nc and
@@ -27,14 +31,15 @@
 #include "swosmarket.h"
 
 #define MK_MAGIC 0x314B4D53u                                    /* 'SMK1' */
-#define MK_FORMAT 5u                                            /* (ABI 7: 1 -> 2, format 1 refused; ABI 8: 2 -> 3,
+#define MK_FORMAT 6u                                            /* (ABI 7: 1 -> 2, format 1 refused; ABI 8: 2 -> 3,
                                                                    format 2 read - its +116 is 0: no game section;
                                                                    ABI 9: 3 -> 4, row 13's open window records,
                                                                    format 3 read as one every-club record;
                                                                    4.3 loans: 4 -> 5, the loans table, format 4 read
-                                                                   with none and the switch off) */
+                                                                   with none and the switch off; ABI 12: 5 -> 6, the
+                                                                   host tail HOSTX, format 5 read with none) */
 enum { PH_HEAD, PH_HPID, PH_C6S, PH_C6Y, PH_LVB, PH_LVY, PH_PL, PH_CLH, PH_CLP, PH_WINH, PH_WINO, PH_WINC, PH_WINN, PH_SEH,
-       PH_SES, PH_LGH, PH_LGR, PH_LGS, PH_LOG, PH_GAME, PH_LOAN, PH_FNV, PH_DONE, PH_BAD };
+       PH_SES, PH_LGH, PH_LGR, PH_LGS, PH_LOG, PH_GAME, PH_LOAN, PH_HTAIL, PH_FNV, PH_DONE, PH_BAD };
 
 __attribute__((noinline)) static uint32_t rd(const uint8_t *p)        /* u32 LE */
 {
@@ -51,7 +56,8 @@ __attribute__((noinline)) static void wr(uint8_t *p, uint32_t v)
    a field's bytes are its value's. */
 typedef struct { uint8_t at, n, rec, off; } Fld;
 #define F(at, n, rec, T, m) { at, n, rec, (uint8_t)__builtin_offsetof(T, m) }
-typedef char sm_assert_fld[__builtin_offsetof(SmWorld, ln_cap) < 256 && sizeof(SmMktHost) < 1024 ? 1 : -1];
+typedef char sm_assert_fld[__builtin_offsetof(SmWorld, ln_cap) < 256 && __builtin_offsetof(SmMktHost, htail_len) < 256
+                           && sizeof(SmMktHost) < 2048 ? 1 : -1];
 static const Fld f_head[] = {
     F(12, 4, 1, SmMktHost, car_fnv), F(16, 4, 1, SmMktHost, played_fnv), F(20, 1, 1, SmMktHost, world),
     F(21, 1, 1, SmMktHost, mk), F(22, 1, 0, SmWorld, profile), F(23, 1, 0, SmWorld, open),
@@ -60,7 +66,9 @@ static const Fld f_head[] = {
     F(36, 4, 0, SmWorld, season), F(40, 4, 0, SmWorld, next_pid), F(44, 4, 0, SmWorld, np), F(48, 4, 0, SmWorld, freed),
     F(56, 8, 0, SmWorld, seed), F(64, 4, 0, SmWorld, q0), F(68, 4, 0, SmWorld, drift), F(72, 4, 0, SmWorld, base_min),
     F(114, 2, 0, SmWorld, nnew), F(118, 1, 0, SmWorld, nwin), F(120, 4, 0, SmWorld, nln), F(124, 1, 0, SmWorld, loans),
-};   /* (+120 nln, +124 loans: format 5; older files have 0 there - no loans, the switch off) */
+    F(126, 2, 1, SmMktHost, htail_len),
+};   /* (+120 nln, +124 loans: format 5; older files have 0 there - no loans, the switch off; +126 the host tail's
+        size: format 6, 0 before) */
 static const Fld f_win[] = {
     F(0, 1, 2, SmWin, phase), F(1, 1, 2, SmWin, kind), F(2, 2, 2, SmWin, nbuy), F(4, 2, 2, SmWin, next),
     F(6, 2, 2, SmWin, kn), F(8, 2, 2, SmWin, nn), F(12, 4, 2, SmWin, wno), F(16, 16, 2, SmWin, rng),
@@ -108,6 +116,19 @@ __attribute__((noinline)) static void out(Out *o, const void *p, uint32_t n)
 }
 
 /* ---- the reader ---------------------------------------------------------------------------------------------- */
+int sm_htail_ok(const uint8_t *p, uint32_t n)                   /* the host tail's TLV chain walks exactly to n */
+{
+    uint32_t i = 0, l;
+    if (n > SM_MKT_HTAIL) return 0;
+    while (i < n) {
+        if (n - i < 3u) return 0;
+        l = p[i + 1] | (uint32_t)p[i + 2] << 8;
+        if (l > n - i - 3u) return 0;
+        i += 3u + l;
+    }
+    return 1;
+}
+
 __attribute__((noinline)) static uint8_t *region(SmMkt *s, uint32_t *n)                  /* the current phase's bytes still to come */
 {
     SmWorld *w = s->w;
@@ -135,6 +156,13 @@ __attribute__((noinline)) static uint8_t *region(SmMkt *s, uint32_t *n)         
     case PH_LOG:  p = (uint8_t *)s->log->m, *n = s->z[8]; break;
     case PH_GAME: p = w->game, *n = SM_GAME_REC * w->ngame; break;
     case PH_LOAN: p = (uint8_t *)w->ln, *n = (uint32_t)sizeof(SmLoan) * w->nln; break;
+    case PH_HTAIL:                               /* (too long for htail: skipped in 128-B chunks, none kept) */
+        if (s->hskip) p = s->b, *n = s->hskip < 128u ? s->hskip : 128u;
+        else p = s->h->htail, *n = s->h->htail_len;
+#ifdef SM_RED_NOHTAIL                            /* (the red twin, MC 28/11: the writer drops HOSTX - reload != continuous) */
+        if (s->ph == PH_HTAIL && !s->a) *n = 0;
+#endif
+        break;
     case PH_FNV:  p = s->b, *n = 4; break;
     default:      p = 0, *n = 0; break;
     }
@@ -148,10 +176,14 @@ __attribute__((noinline)) static int head(SmMkt *s)
     const uint8_t *b = s->b;
     void *rec[5] = { w, s->h, s->win, s->se, s->lg };
     uint32_t i, z[9], sum = 132, np = rd(b + 44), nlog = rd(b + 52), ng = b[116] | (uint32_t)b[117] << 8;
-    s->f4 = rd(b + 4) == (MK_FORMAT | SM_RULES_VERSION << 16) ? 2u : rd(b + 4) == (4u | SM_RULES_VERSION << 16);   /* (2:
-                                                    format 5, the loans) */
+    s->f4 = rd(b + 4) == (MK_FORMAT | SM_RULES_VERSION << 16) ? 3u : rd(b + 4) == (5u | SM_RULES_VERSION << 16) ? 2u
+            : rd(b + 4) == (4u | SM_RULES_VERSION << 16);   /* (2: format 5, the loans; 3: format 6, the host tail) */
     if (b[112] != SM_MKT_MODE_FULL) return SM_E_ARG;              /* (a later form: not this reader's) */
-    for (i = 113; i < 128; i++) if (b[i] && (i < 114 || i > (s->f4 == 2 ? 124u : s->f4 ? 118u : 117u))) return SM_E_ARG;
+    for (i = 113; i < 128; i++)                  /* (+114..117 always; +118 format 4; +120..124 format 5; +126..127
+                                                    format 6; +113 / +119 / +125 never) */
+        if (b[i] && !((i >= 114 && i <= 117) || (s->f4 && i == 118) || (s->f4 >= 2 && i >= 120 && i <= 124)
+                      || (s->f4 == 3 && i >= 126)))
+            return SM_E_ARG;
     if (rd(b) != MK_MAGIC || (!s->f4 && rd(b + 4) != (3u | SM_RULES_VERSION << 16)
                               && (rd(b + 4) != (2u | SM_RULES_VERSION << 16) || ng))
         || pack(s->b, rec, f_head, NF(f_head), 1))
@@ -162,6 +194,10 @@ __attribute__((noinline)) static int head(SmMkt *s)
     sum += SM_GAME_REC * ng;
     if (b[124] > 1 || w->nln > w->ln_cap || (w->nln && !w->ln)) return SM_E_ARG;   /* (format 5: the host's table) */
     sum += (uint32_t)sizeof(SmLoan) * w->nln;
+    s->h->htail_bad = 0;                                        /* (format 6: the host tail - longer than its room:
+                                                                   skipped, ignored; the host logs it, the market on) */
+    sum += s->h->htail_len;
+    if (s->h->htail_len > SM_MKT_HTAIL) s->hskip = s->h->htail_len, s->h->htail_len = 0, s->h->htail_bad = 1;
     if (b[22] > 1 || b[23] > 3 || b[24] > 1 || (b[25] != SM_AGEING_NO && b[25] != SM_AGEING_SI) || w->nnew > np
         || (w->nnew && b[23] != 1 && b[23] != 3) || (b[30] | b[31] << 8) > w->nc || (b[32] | b[33] << 8) > w->nc
         || np > w->cap || np > rd(b + 40) || nlog > s->log->max)
@@ -239,6 +275,11 @@ __attribute__((noinline)) static int done(SmMkt *s)                             
             }
             return b[0] && !any ? SM_E_ARG : SM_OK;
         }
+    case PH_HTAIL:                               /* (the chain only: {u8 tag, u16 len, len bytes} to htail_len exactly;
+                                                    broken -> the tail ignored, htail_bad, the market on) */
+        if (s->hskip) { s->hskip = (uint16_t)(s->hskip - (s->hskip < 128u ? s->hskip : 128u)); return SM_OK; }
+        if (!sm_htail_ok(s->h->htail, s->h->htail_len)) s->h->htail_len = 0, s->h->htail_bad = 1;
+        return SM_OK;
     case PH_FNV:
         return rd(b) != s->fnv ? SM_E_ARG : SM_OK;
     default:
@@ -252,6 +293,7 @@ __attribute__((noinline)) static void next(SmMkt *s)                            
     if (s->ph == PH_CLH) { s->ph = PH_CLP; return; }
     if (s->ph == PH_CLP) { s->ph = ++s->i < s->w->nc ? PH_CLH : PH_WINH; goto win; }
     if (s->ph == PH_WINO && s->f4 && ++s->k < s->w->nwin) { s->ph = PH_WINH; return; }   /* (format 4: the next record) */
+    if (s->ph == PH_HTAIL && s->hskip) return;                  /* (format 6: the next skipped chunk) */
     s->ph++;
     if (s->ph == PH_CLH && !s->w->nc) s->ph = PH_WINH;
 win:
@@ -267,14 +309,14 @@ int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const
     uint8_t *p;
     if (!w || !win || !se || !lg || !log || !h || !put || w->open > 3 || !w->level_base || !w->level_youth
         || !win->order || !win->cap || !win->need || !se->smed || !lg->row || !lg->str || (log->n && !log->m)
-        || (w->ngame && !w->game) || w->nwin > SM_WIN_OPEN_MAX || (w->nln && !w->ln))
+        || (w->ngame && !w->game) || w->nwin > SM_WIN_OPEN_MAX || (w->nln && !w->ln) || h->htail_len > SM_MKT_HTAIL)
         return SM_E_ARG;
     for (i = 0, n = 0; i < w->nwin; i++) {       /* (row 13: the host's open records first, each with its order) */
         if (win[i].phase != 1 || !win[i].order) return SM_E_ARG;
         n += win[i].nbuy;
     }
     for (i = 0; i < sizeof s; i++) ((uint8_t *)&s)[i] = 0;
-    s.f4 = 2;
+    s.f4 = 3;
     s.w = (SmWorld *)w, s.h = (SmMktHost *)h, s.win = (SmWin *)win, s.se = (SmSeasonEnd *)se, s.lg = (SmLeague *)lg;
     s.log = (SmMoves *)log;
     void *rec[5] = { s.w, s.h, s.win, s.se, s.lg };
@@ -282,12 +324,18 @@ int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const
     sizes(w, clubs, log->n, s.z);
     s.z[5] = SM_WIN_SAVE4(w->nwin, n, w->nkeys);
     for (i = 0; i < 9; i++) wr(s.b + 76 + 4 * i, s.z[i]), total += s.z[i];
-    total += SM_GAME_REC * w->ngame + (uint32_t)sizeof(SmLoan) * w->nln;
+    total += SM_GAME_REC * w->ngame + (uint32_t)sizeof(SmLoan) * w->nln + h->htail_len;
+#ifdef SM_RED_NOHTAIL
+    total -= h->htail_len;
+#endif
     wr(s.b, MK_MAGIC), wr(s.b + 4, MK_FORMAT | SM_RULES_VERSION << 16), wr(s.b + 8, total), wr(s.b + 52, log->n);
     s.b[112] = SM_MKT_MODE_FULL;                                 /* (the form: the full state, MC 14/11) */
     s.b[116] = (uint8_t)w->ngame, s.b[117] = (uint8_t)(w->ngame >> 8);   /* (format 3: the game section's entries;
                                                                             +118 nwin: f_head) */
     pack(s.b, rec, f_head, NF(f_head), 0);
+#ifdef SM_RED_NOHTAIL
+    s.b[126] = s.b[127] = 0;
+#endif
     for (s.ph = PH_HEAD; s.ph < PH_FNV; next(&s)) {
         if (s.ph == PH_WINH || s.ph == PH_SEH || s.ph == PH_LGH) {
             for (i = 0; i < SM_WIN_HEAD4; i++) s.b[i] = 0;

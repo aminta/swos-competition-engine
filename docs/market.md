@@ -501,6 +501,15 @@ size, into a world that holds the shipped snapshot (sm_smw), a fresh arena and t
   SM_FA_LOAN), two live records of one player, a player on loan with no live record (SM_RUN_MKT_TEST's refusals,
   again at the first save with loans).
 
+- Format 6 (ABI 12, 4.3 host tail, MC 28/11): header +126 u16 `htail_len` and, after the loans table, HOSTX: the host's
+  opaque tail (SmMktHost.htail, at most SM_MKT_HTAIL 512 B), a chain of {u8 tag, u16 len, len bytes} items. The tags
+  are the host's (the Mod's registry: 1 = the long transfer list, 2 = reserved); the engine walks the chain only, never
+  reads an item. A chain that does not end exactly at `htail_len` (cut, overlong item) or a `htail_len` past 512: the
+  file is still read, its market ON, the tail dropped (`htail_len` 0, `htail_bad` 1; a long one skipped in the
+  stream). Format 5 is read with no tail. Refused: format 5 with +126 set, +125 / +119 / +113 set, format 7. The
+  writer refuses a `htail_len` past 512. SM_RED_NOHTAIL (red twin): a writer that drops HOSTX - the reload differs
+  from the continuous run.
+
 ## 5c. Loans (4.3, engine step 2: oracle_i's loans, CPU-CPU)
 
 - The host's switch `SmWorld.loans` (saved); off = the market of before, every golden byte-identical. The table is the

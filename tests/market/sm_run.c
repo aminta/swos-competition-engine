@@ -779,6 +779,18 @@ static void mkt_host(SmMktHost *h, uint32_t k)
     h->car_fnv = 0x9E3779B9u * (k + 1), h->played_fnv = k ^ 0x5A5A5A5Au, h->world = 5, h->mk = (uint8_t)(k & 1);
     for (i = 0; i < SM_MKT_HPID; i++) h->hpid[i] = i < 16 ? k * 31u + i : SM_PID_NONE;
     for (i = 0; i < SM_MKT_NCO; i++) h->c6_season[i] = (uint8_t)(i * k), h->c6_year[i] = (uint16_t)(i + k);
+    if (k % 3) {                                 /* (ABI 12: a host tail in 2 saves of 3 - tag 1 the Mod's xlist shape,
+                                                    u16 n + 32 words; k % 3 == 2 also tag 2 empty and tag 9 unknown) */
+        uint8_t *t = h->htail;
+        uint32_t n = 0;
+        t[n++] = 1, t[n++] = 66, t[n++] = 0;
+        for (i = 0; i < 66; i++) t[n++] = (uint8_t)(i * 7 + k);
+        if (k % 3 == 2) {
+            t[n++] = 2, t[n++] = 0, t[n++] = 0;
+            t[n++] = 9, t[n++] = 3, t[n++] = 0, t[n++] = 0xAA, t[n++] = 0xBB, t[n++] = (uint8_t)k;
+        }
+        h->htail_len = (uint16_t)n;
+    }
 }
 
 static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uint32_t arena, uint32_t mvmax);
@@ -794,7 +806,8 @@ static int mkt_to3(const MBuf *m, MBuf *o)
        window's zero head. 0 = no such file (an instance of a group open, or two). */
     uint32_t nc = m->b[28] | m->b[29] << 8, nk = m->b[26] | m->b[27] << 8, nwin = m->b[118], ws = 128, i, nb = 0;
     uint32_t z5 = rd32(m->b + 96), z3 = 32u + 2u * nc + 4u * nk + 4u * SM_NEED_MAX, at, tail;
-    if (nwin > 1 || m->b[124] || rd32(m->b + 120)) return 0;   /* (4.3: loans - format 5 only) */
+    if (nwin > 1 || m->b[124] || rd32(m->b + 120) || m->b[126] || m->b[127]) return 0;   /* (4.3: loans - format 5
+                                                                                       only; ABI 12: a tail - 6 only) */
     for (i = 0; i < 5; i++) ws += rd32(m->b + 76 + 4 * i);
     if (nwin && m->b[ws + 34]) return 0;
     if (nwin) nb = m->b[ws + 2] | m->b[ws + 3] << 8;
@@ -813,7 +826,8 @@ static int mkt_to3(const MBuf *m, MBuf *o)
     return 1;
 }
 
-static uint32_t mkt_every = 1, mkt_calls, mkt_f3, mkt_f4;
+static uint32_t mkt_every = 1, mkt_calls, mkt_f3, mkt_f4, mkt_t5, mkt_tbad;
+static void mkt_tail_twins(const MBuf *m1, const SmMktHost *h, const SmWorld *w, const SwcArena *a, const SmMoves *mv, size_t chunk);
 
 static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
 {
@@ -877,7 +891,8 @@ static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
             mw_free(&y); free(m3.b); free(m4.b);
         }
     }
-    if (!w->nln) {   /* loans 2b, MC 24/11 deviation 4: the same file as format 4 (ABI 9 / 10, the loans' bytes +120 / +124
+    mkt_tail_twins(&m1, &h, w, a, mv, chunk);
+    if (!w->nln && !h.htail_len) {   /* loans 2b, MC 24/11 deviation 4: the same file as format 4 (ABI 9 / 10, the loans' bytes +120 / +124
                         0 and no section) loads with zero loans and the switch off; the loans-off world saves the same
                         format-5 bytes again */
         MBuf m4 = { 0, 0, 0, -1 }, m5 = { 0, 0, 0, -1 };
@@ -915,6 +930,40 @@ static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
     free(m1.b); free(m2.b);
 }
 
+static void mkt_tail_twins(const MBuf *m1, const SmMktHost *h, const SmWorld *w, const SwcArena *a, const SmMoves *mv, size_t chunk)
+{   /* ABI 12 (MC 28/11), the host tail HOSTX (the file's last section before the FNV): (1) format 5 = the same file with no
+       tail (+4 5, +126 0, the section cut): read with htail_len 0, htail_bad 0, the world the same (the host seeds its
+       list from the .CAR); (2) a truncated chain (a record's len + 1, sizes kept): read, the tail ignored (htail_len 0,
+       htail_bad 1), the world the same - never refused; (3) a tail longer than SM_MKT_HTAIL (600 B, the sizes fixed):
+       read, skipped (htail_len 0, htail_bad 1), the world the same */
+    uint32_t hl = h->htail_len, hp, hc, hp2, hc2, n0 = (uint32_t)m1->n - 4u - hl;
+    unsigned char *b;
+    MWorld y;
+    int e, v;
+    sm_hash(w, &hp, &hc);
+    for (v = hl ? 0 : 2; v < 3; v++) {
+        uint32_t n = v == 2 ? n0 + 600u + 4u : v == 1 ? (uint32_t)m1->n : n0 + 4u;
+        if (!(b = calloc(n, 1))) die("memory");
+        memcpy(b, m1->b, n0);
+        if (v == 0) b[4] = 5, b[126] = b[127] = 0;
+        if (v == 1) memcpy(b + n0, m1->b + n0, hl), b[n0 + 1]++;   /* (the first record's len + 1: past the end) */
+        if (v == 2) b[126] = (uint8_t)600u, b[127] = (uint8_t)(600u >> 8), memset(b + n0, 0x5C, 600);
+        wr32(b + 8, n);
+        mkt_fix_fnv(b, n);
+        if ((e = mkt_read(&y, b, n, chunk ? chunk : n, a->size, mv->max))) {
+            fprintf(stderr, "sm_run: mkt tail twin %d refused (%d)\n", v, e);
+            exit(1);
+        }
+        sm_hash(&y.w, &hp2, &hc2);
+        if (hp != hp2 || hc != hc2 || y.h.htail_len || y.h.htail_bad != (v ? 1 : 0)
+            || memcmp(y.h.hpid, h->hpid, sizeof h->hpid) || y.mv.n != mv->n)
+            die(v == 0 ? "mkt tail twin: format 5 (no tail)" : v == 1 ? "mkt tail twin: a truncated chain"
+                       : "mkt tail twin: a tail past SM_MKT_HTAIL");
+        if (v == 0) mkt_t5++; else mkt_tbad++;
+        mw_free(&y); free(b);
+    }
+}
+
 static void mkt_fix_fnv(unsigned char *b, size_t n)
 {
     uint32_t h = swc_fnv1a(b, (uint32_t)(n - 4));
@@ -937,7 +986,10 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
         mw_free(&x); bad++; } while (0)
     BAD("tag", n, b[0] ^= 1, 1);
     BAD("format 1 (ABI 6)", n, b[4] = 1, 1);
-    BAD("format 6", n, b[4] = 6, 1);
+    BAD("format 7", n, b[4] = 7, 1);
+    BAD("format 5 with a tail size (+126)", n, (b[4] = 5, b[126] = b[126] ? b[126] : 1), 1);
+    BAD("reserved byte +125", n, b[125] = 1, 1);
+    BAD("reserved byte +119", n, b[119] = 1, 1);
     BAD("format 4 with loans (+120)", n, (b[4] = 4, b[120] = b[120] ? b[120] : 1), 1);
     BAD("the loans switch 2", n, b[124] = 2, 1);
     BAD("nwin past SM_WIN_OPEN_MAX", n, b[118] = (uint8_t)(SM_WIN_OPEN_MAX + 1u), 1);
@@ -951,7 +1003,7 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
     BAD("another world: start year", n, b[34]++, 1);
     BAD("np past cap", n, (b[44] = 0xFF, b[45] = 0xFF, b[46] = 0xFF), 1);
     BAD("a section size", n, b[76 + 4 * 5]++, 1);
-    BAD("reserved bytes", n, b[126] = 1, 1);
+    BAD("reserved bytes (+113)", n, b[113] = 1, 1);
     BAD("another mode (a later form)", n, b[112] = 1, 1);
     BAD("open = 4", n, b[23] = 4, 1);
     BAD("ageing 0 (unset)", n, b[25] = 0, 1);
@@ -1006,7 +1058,7 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
     {   /* 4.3 loans (format 5): the records' checks - the section is the file's tail before the FNV */
         const uint32_t ls = (uint32_t)sizeof(SmLoan);   /* (12 B since loans 2b: pa, parent +4, borrower +6, kind +8,
                                                            ca +9, price4 +10) */
-        uint32_t nln = rd32(m->b + 120), lo = (uint32_t)n - 4u - ls * nln, i, k = nln;
+        uint32_t nln = rd32(m->b + 120), lo = (uint32_t)n - 4u - ls * nln - (m->b[126] | (uint32_t)m->b[127] << 8), i, k = nln;   /* (ABI 12: HOSTX after the loans) */
         for (i = 0; i < nln; i++) if (!(m->b[lo + ls * i + 8] & SM_LK_VOID)) { k = i; break; }
         if (k < nln) {
             uint32_t r = lo + ls * k;
@@ -1173,7 +1225,7 @@ static void game_test(SmWorld *w, SwcArena *a)
     mkt_host(&h, 0);
     if (w->c6) memcpy(h.c6_season, w->c6, w->nco);
     check(sm_mkt_save(w, &win, &se, &lg, &mv, &h, mput, &m), "game test: save");
-    GT(m.b[4] == 5 && m.b[116] == 3 && !m.b[117], "the header's format / ngame");
+    GT(m.b[4] == 6 && m.b[116] == 3 && !m.b[117], "the header's format / ngame");
     check(mkt_read(&x, m.b, m.n, 7, a->size, mv.max), "game test: load");
     {
         uint32_t hp, hc, hp2, hc2;
@@ -1189,7 +1241,7 @@ static void game_test(SmWorld *w, SwcArena *a)
     mw_free(&x);
     {   /* the store's refusals (FNV made valid: the semantic checks refuse) */
         unsigned char *b = malloc(m.n);
-        size_t gs = m.n - 4 - 3u * SM_GAME_REC;  /* (the game section: the last before the FNV) */
+        size_t gs = m.n - 4 - 3u * SM_GAME_REC - sizeof(SmLoan) * rd32(m.b + 120) - (m.b[126] | (size_t)m.b[127] << 8);   /* (the game section: before the loans and HOSTX) */
 #define GBAD(what, edit) do { memcpy(b, m.b, m.n); edit; mkt_fix_fnv(b, m.n); \
         GT(mkt_read(&x, b, m.n, 4096, a->size, mv.max) == SM_E_ARG, "not refused: " what); mw_free(&x); } while (0)
         GBAD("an entry twice", memcpy(b + gs + SM_GAME_REC, b + gs, 4));
@@ -1221,7 +1273,7 @@ static void game_test(SmWorld *w, SwcArena *a)
         for (k = 0; k < w->np; k++) w->pl[k].flags &= (uint8_t)~SM_F_GAME;
         w->ngame = 0;
         check(sm_mkt_save(w, &win, &se, &lg, &mv, &h, mput, &m2), "game test: save (no store)");
-        GT(m2.b[4] == 5 && !m2.b[116], "ngame 0");
+        GT(m2.b[4] == 6 && !m2.b[116], "ngame 0");
         {   /* (ABI 8's format 3 first, then its format 2) */
             MBuf m3 = { 0, 0, 0, -1 };
             GT(mkt_to3(&m2, &m3), "a format-3 twin");
@@ -1264,7 +1316,7 @@ static void game_test(SmWorld *w, SwcArena *a)
     GT(!memcmp(sm_game_rec(w, pid[0]), rec[0], 38), "the store after the window");
 #undef GT
     fprintf(stderr, "sm_run: game test (sm_note_game / sm_note_gone / sm_game_rec, the store full and reused, a window, "
-            "NAME.MKT format 5 round trip + format 3 / 2 read + 5 refusals): %u checks ok\n", nb);
+            "NAME.MKT format 6 round trip (host tail) + format 5 / 3 / 2 read + 5 refusals): %u checks ok\n", nb);
     exit(0);
 }
 
@@ -2330,8 +2382,10 @@ int main(int argc, char **argv)
     }
     if (mkt_test && mkt_n > 1 && seasons > 1 && !mkt_fa_ref) die("mkt test: no save with a free agent (deviation 1's refusals)");
     if (mkt_test) fprintf(stderr, "sm_run: mkt round trips %u (save = load = save again; the largest %zu B, %u loan records; "
-                          "slowest save %.2f ms, load %.2f ms; format-3 twins %u, format-4 twins %u)\n", mkt_n, mkt_max,
-                          mkt_nln, mkt_tsave, mkt_tload, mkt_f3, mkt_f4);
+                          "slowest save %.2f ms, load %.2f ms; format-3 twins %u, format-4 twins %u; host tail: format-5 "
+                          "twins %u, malformed / long tails ignored %u)\n", mkt_n, mkt_max,
+                          mkt_nln, mkt_tsave, mkt_tload, mkt_f3, mkt_f4, mkt_t5, mkt_tbad);
+    if (mkt_test && mkt_n > 3 && (!mkt_t5 || !mkt_tbad)) die("mkt test: no host-tail twin ran");
     if (mkt_test && nevery10) fprintf(stderr, "sm_run: needs: %u buyers of >= 10 needs saved and loaded at every need cursor\n",
                                       nevery10);
     if (nhalf) fprintf(stderr, "sm_run: needs: %u slices ended with a buyer half done (needs up to %u), %u host moves then "
