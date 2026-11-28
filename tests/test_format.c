@@ -225,7 +225,8 @@ static void po(const char *path)
     TWIN(SWC_S_KODR, 12, 7, 10, 1, SWC_E_RESERVED);                 /* RPOT d */
     TWIN(SWC_S_KODR, 12, 7, 0, 5, SWC_E_RANGE);                     /* RPOT on round 1 of the paths */
     TWIN(SWC_S_KODR, 12, 7, 0, 2, SWC_E_RANGE);                     /* RPOT on a seeded round */
-    TWIN(SWC_S_KODR, 12, 7, 2, 0x0700, SWC_E_RANGE);                /* KODR kind 7 */
+    TWIN(SWC_S_KODR, 12, 7, 2, 0x0700, SWC_E_RESERVED);             /* KODR kind 7 RBYE in a spec below engine_min 6 (GAP-7) */
+    TWIN(SWC_S_KODR, 12, 7, 2, 0x0800, SWC_E_RANGE);                /* KODR kind 8 */
 #define TPAIR_ROW(A, B, C, WANT, V3) do { memcpy(kotmp, kobuf, n); CHECK(dir_find(kotmp, SWC_S_KODR, &off, &len, &at)); \
         SWC_BE_WRITE_U16(kotmp + off + 7 * 12 + 2, 0x0600); SWC_BE_WRITE_U16(kotmp + off + 7 * 12 + 4, A); SWC_BE_WRITE_U16(kotmp + off + 7 * 12 + 6, B); \
         SWC_BE_WRITE_U16(kotmp + off + 7 * 12 + 8, C); SWC_BE_WRITE_U16(kotmp + off + 7 * 12 + 10, 0); \

@@ -43,7 +43,7 @@ twin("nt_rk_best_unknown_ranking", "order_by names a ranking", lambda t: Q(t)["e
 twin("nt_rk_best_n_count", "n (1..64) must equal count", lambda t: Q(t)["entrants"][1].__setitem__("n", 1))
 twin("nt_rk_best_too_many", "only 2 teams at those positions", lambda t: (Q(t)["entrants"][1].__setitem__("n", 3), Q(t)["entrants"][1].__setitem__("count", 3)))
 twin("nt_rk_best_take", 'take is "best" or "worst"', lambda t: Q(t)["entrants"][1].__setitem__("take", "middle"))
-twin("nt_rk_result_bad", 'result is "winners" or "losers"', lambda t: F(t)["entrants"][0].__setitem__("result", "draws"))
+twin("nt_rk_result_bad", 'result is "winners", "losers" or "byes"', lambda t: F(t)["entrants"][0].__setitem__("result", "draws"))
 twin("nt_rk_result_count", "the stage's last round has 2 ties, count says 3", lambda t: F(t)["entrants"][0].__setitem__("count", 3))
 twin("nt_rk_fixed_unknown_code", "is not in the NT registry", lambda t: Q(t)["entrants"][0].__setitem__("nations", ["GER", "ZZZ"]))
 twin("nt_rk_fixed_count", "count says 3, nations lists 2", lambda t: Q(t)["entrants"][0].__setitem__("count", 3))

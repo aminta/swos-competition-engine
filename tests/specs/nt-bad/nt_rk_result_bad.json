@@ -1,5 +1,5 @@
 {
- "_expect": "result is \"winners\" or \"losers\"",
+ "_expect": "result is \"winners\", \"losers\" or \"byes\"",
  "schema": "swc/1",
  "id": "test.ntrk",
  "host_world": 9,

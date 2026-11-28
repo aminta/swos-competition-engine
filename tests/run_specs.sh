@@ -37,6 +37,10 @@ for f in tests/specs/nt-pp/*.json; do                                  # STAG PO
   if ! "$SWCC" compile "$f" -o "$TMP/pp.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/pp.swc" >/dev/null; then
     echo "FAIL (nt-pp, should be valid): $f"; cat "$TMP/err"; fail=1; fi
 done
+for f in tests/specs/nt-rbye/*.json; do                               # KODR RBYE (GAP-7, engine_min 6): compiles with the registry + opens (reader checks); kept out of nt-ok (the host gates' toy world has no FIFA ranking)
+  if ! "$SWCC" compile "$f" -o "$TMP/rb.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/rb.swc" >/dev/null; then
+    echo "FAIL (nt-rbye, should be valid): $f"; cat "$TMP/err"; fail=1; fi
+done
 for f in tests/specs/nt-bad/*.json; do
   exp=$(sed -n 's/.*"_expect": "\(.*\)".*/\1/p' "$f" | sed 's/\\"/"/g')
   if "$SWCC" validate "$f" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err"; then echo "FAIL (nt, should be refused): $f"; fail=1
@@ -50,6 +54,7 @@ done
 python3 tests/club_ci_check.py || fail=1             # club KO tree specs (CI-C): data + golden checker
 python3 tests/specs/club-ci/make_coppaitalia.py --check || fail=1   # the compiled cup spec = its generator's output from the tree
 python3 tests/club_ci_bad.py "$SWCC" || fail=1      # CI-C: the cup compiles (engine_min 6) + its swcc / reader red twins
+python3 tests/rbye_bad.py "$SWCC" || fail=1        # GAP-7: KODR RBYE reader red twins (engine_min 6)
 for p in packs/*/world.json; do                     # packs: compile + the dump equals tests/golden/<pack>.dump
   n=$(basename "$(dirname "$p")")
   if ! "$SWCC" compile "$p" -o "$TMP/$n.swc" >/dev/null 2>"$TMP/err"; then echo "FAIL (pack): $p"; cat "$TMP/err"; fail=1; continue; fi

@@ -235,6 +235,15 @@ enum { SWC_KODR_RPOT = 5 };
    away entrant (a POS selector's order is its ranking's, not the group's, so RPAIR cannot name "the winner of group E"); c = 0xFF: both sides named; c = 0..7 (the Annex C slot of the
    winners of A B D E G I K L): b's side is the THIRD-placed team that table row gives that slot, b & 0xFF = the thirds' selector (b >> 8 = 0). The table (495 rows) is NTPLAN data, not the spec's. */
 enum { SWC_KODR_TPAIR = 6 };
+/* GAP-7 ranked byes (engine_min 6, MC 26/11 + 28/11; FIFA World Cup 26 Play-Off Tournament draw procedures, 19/11/2025): KODR kind 7 RBYE, ONE row on
+   round 0 of a knockout / playoff stage: the b best of the stage's entrants of selectors a (bit mask, 0xFF = all) by c (0 = the game's FIFA ranking at the
+   draw, ties by the RPOT rule / 1 = selector order) skip round 0 (2 x ties + b = the stage's teams); a later stage takes them with KOEN RESULT rank_lo 3
+   (from = this stage, count b, league 0xFFFF, pos_mask 0), in rank order: seed k. idx bit 0 SWC_RBYE_F_PATHS: round 0 is the pathways draw (pairing
+   PATHS, home NEUTRAL, legs 1): the others drawn from one pot into M1 T1, M1 T2, M2 T1 ... (first available), seed k's pathway = M k, no two nations
+   of one confederation in a pathway, the seed included, whenever possible; else round 0 pairs from the round's own rows (pairing fixed: the real draw).
+   d = 0. */
+enum { SWC_KODR_RBYE = 7 };
+#define SWC_RBYE_F_PATHS 1
 #define SWC_KOEN_F_FILL  8                     /* KOEN sel bit 3 */
 #define SWC_KOEN_EXCL(sel) ((sel) >> 4)        /* KOEN sel bits 4..7: excluded group positions 1..4 */
 #define SWC_PAIR_PATHS   5                     /* SwcRound.pairing: swcc PAIRS "draw", "seeded", "bracket", "fixed", "ranked", "paths" */

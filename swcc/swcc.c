@@ -73,6 +73,7 @@ typedef struct {
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
     int nslots, nt_used, ko_used, v4_used, v5_used, v6_used;
     int paths_late;                     /* CI-C: the round being compiled is a neutral_drawn final (PATHS on a later round) */
+    unsigned char rbye_n[1024];         /* GAP-7: the ranked byes of stage k (global index; its round 0 RBYE), 0 none */
     int cur_seats;                      /* CI-C: the current competition's entry seats (participants.seats), 0 = not a SEATS cup */
     unsigned char seat_used[65];        /* CI-C: seats 1..64 of the current SEATS cup, each entered once */
     int seat_stage[65];                 /* CI-C: the global stage index a seat enters at */
@@ -1193,13 +1194,20 @@ static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur
             src_stage = stage_gindex(c, k, colon + 1);
             if (json_get(s, "result")) {                      /* the winners / losers of a knockout stage, ordered by a ranking */
                 JNode *rs2 = json_get(s, "result"), *ob = json_get(s, "order_by");
-                int rix2 = ob && ob->type == J_STR ? ranking_index(c, ob->str) : -1, take2 = rs2->type == J_STR ? (!strcmp(rs2->str, "winners") ? 1 : !strcmp(rs2->str, "losers") ? 2 : 0) : 0;
+                int rix2 = ob && ob->type == J_STR ? ranking_index(c, ob->str) : -1, take2 = rs2->type == J_STR ? (!strcmp(rs2->str, "winners") ? 1 : !strcmp(rs2->str, "losers") ? 2 : !strcmp(rs2->str, "byes") ? 3 : 0) : 0;
+                if (take2 == 3) {                             /* GAP-7 (engine_min 6): the ranked byes of `from`'s round 0, in rank order (seed k), no order_by */
+                    if (src_stage < 0 || src_stage >= (int)sizeof c->rbye_n || !c->rbye_n[src_stage] || k != c->cur_ci) { ERR(from, p2, "selector %d: result \"byes\" names a stage of this competition with ranked_byes", si); bad = 1; }
+                    else if (n != c->rbye_n[src_stage]) { ERR(cnt, p2, "selector %d: the stage has %d ranked byes, count says %ld", si, c->rbye_n[src_stage], n); bad = 1; }
+                    else { put_koen(c, cur_stage, SWC_KOEN_RESULT, 0, src_stage, 0xFFFF, 3, 0, (int)n, si); c->v6_used = 1; }
+                    if (ob) ERR(ob, p2, "selector %d: the byes come in rank order (no order_by)", si);
+                } else {
                 if (c->cur_seats && ob && ob->type == J_STR && !strcmp(ob->str, "tie")) rix2 = 0xFFFF;   /* CI-C: a seats cup's winners in tie order (the deciders' order; league 0xFFFF) */
-                if (!take2) ERR(rs2, p2, "selector %d: result is \"winners\" or \"losers\"", si);
+                if (!take2) ERR(rs2, p2, "selector %d: result is \"winners\", \"losers\" or \"byes\"", si);
                 if (rix2 < 0) ERR(s, p2, c->cur_seats ? "selector %d: order_by is \"tie\" in a seats cup" : "selector %d: order_by names a ranking of the world's 'rankings'", si);
                 if (src_stage < 0) { ERR(from, p2, "selector %d: no stage \"%s\" in %s", si, colon + 1, cid); bad = 1; }
                 else if (n != ((const StageInfo *)c->stinfo)[src_stage].last_ties) { ERR(cnt, p2, "selector %d: the stage's last round has %d ties, count says %ld", si, ((const StageInfo *)c->stinfo)[src_stage].last_ties, n); bad = 1; }
                 if (src_stage >= 0 && rix2 >= 0 && take2) { put_koen(c, cur_stage, SWC_KOEN_RESULT, k != c->cur_ci ? k + 1 : 0, src_stage, rix2, take2, 0, (int)n, si); if (k != c->cur_ci) c->v4_used = 1; }   /* (pos_mask = the source's comp + 1 when it is another competition: engine_min 4) */
+                }
                 json_get(s, "group_pos");
             } else if (json_get(s, "take")) {                  /* the n best / worst at a group position across the groups, ordered by a ranking */
                 JNode *tk = json_get(s, "take"), *nn = json_get(s, "n"), *ob = json_get(s, "order_by");
@@ -2303,8 +2311,33 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                     else if (dec->type != J_ARR) ERR(dec, rp, "'decider' must be an array");
                     rr.deci = code_list(c, &c->deci, dec, "decider", rp, DECIS, NE(DECIS), &nd);
                     if (dec && dec->type == J_ARR && !nd) ERR(dec, rp, "decider: at least one entry");
+                    JNode *rbj = json_get(r, "ranked_byes");
+                    if (rbj) {                              /* GAP-7 (engine_min 6): the round's `byes` = the best-ranked entrants (KODR RBYE) */
+                        char rbp[400];
+                        int sg = (int)(c->stag.n / sizeof(SwcStage));
+                        long by = -1;
+                        pathf(rbp, sizeof rbp, "%s.ranked_byes", rp);
+                        if (rbj->type != J_OBJ) ERR(rbj, rbp, "ranked_byes is an object {by, ref}");
+                        else if (!comp_nations(c, ci, 0) || ri != 0) ERR(rbj, rbp, "ranked_byes goes on round 0 of a nations knockout / play-off stage");
+                        else if (byes < 1 || byes > 64) ERR(rbj, rbp, "ranked_byes: the round's 'byes' (1..64) says how many skip it");
+                        else if (rl != 1 || (pr != 3 && pr != 5) || (pr == 5 && h != 3))
+                            ERR(rbj, rbp, "ranked_byes: single matches, pairing \"fixed\" (the real draw) or \"paths\" (the pathways drawn, home neutral)");
+                        else {
+                            JNode *bj = need(c, rbj, "by", J_STR, rbp);
+                            if (bj) by = !strcmp(bj->str, "fifa_ranking") ? 0 : !strcmp(bj->str, "order") ? 1 : -1;
+                            if (bj && by < 0) ERR(bj, rbp, "by is \"fifa_ranking\" or \"order\" (the selectors' order)");
+                            ref_check(c, json_get(rbj, "ref"), rbp, "ranked_byes");
+                            unknown_keys(c, rbj, rbp);
+                            if (by >= 0 && sg < (int)sizeof c->rbye_n) {
+                                put_kodr(c, (int)(c->roun.n / sizeof(SwcRound)), SWC_KODR_RBYE, pr == 5 ? SWC_RBYE_F_PATHS : 0, 0xFF, (int)byes, (int)by);
+                                c->rbye_n[sg] = (unsigned char)byes; c->v6_used = 1;
+                            }
+                        }
+                    }
                     if (c->paths_late) c->paths_late = 0;    /* CI-C neutral_drawn: checked above (no nt_paths) */
-                    else if (pr == 5) {                     /* "paths" (engine_min 4): round 0 drawn, round 1 one tie per path */
+                    else if (pr == 5 && rbj) {              /* GAP-7: the IC pathways draw (the engine's, from the RBYE row) */
+                        if (json_get(r, "draw") || json_get(r, "pairs")) ERR(r, rp, "pairing \"paths\" with ranked_byes is drawn by the engine (no draw / pairs)");
+                    } else if (pr == 5) {                     /* "paths" (engine_min 4): round 0 drawn, round 1 one tie per path */
                         if (!comp_nations(c, ci, 0)) ERR(r, rp, "pairing \"paths\" belongs to a nations competition");
                         else if (rl != 1) ERR(r, rp, "pairing \"paths\": single matches (legs 1)");
                         else if (ri == 0) {

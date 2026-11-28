@@ -1,0 +1,226 @@
+{
+ "_expect": "ranked_byes: a 'ref'",
+ "schema": "swc/1",
+ "id": "test.ntrbye",
+ "host_world": 9,
+ "languages": [
+  "it",
+  "en",
+  "fr",
+  "de"
+ ],
+ "countries": {
+  "TST": {
+   "names": {
+    "it": "TESTLANDIA",
+    "en": "TESTLAND",
+    "fr": "TESTLANDE",
+    "de": "TESTLAND"
+   }
+  }
+ },
+ "clubs": [],
+ "nt_registry": {
+  "file": "swnt_slots.json",
+  "hash": "0badf00d"
+ },
+ "competitions": [
+  {
+   "id": "nt.ic",
+   "kind": "tournament",
+   "country": "UEFA",
+   "names": {
+    "it": [
+     "IC",
+     "IC"
+    ],
+    "en": [
+     "IC",
+     "IC"
+    ],
+    "fr": [
+     "IC",
+     "IC"
+    ],
+    "de": [
+     "IC",
+     "IC"
+    ]
+   },
+   "participants": {
+    "count": 6,
+    "nations": [
+     "GER",
+     "ITA",
+     "FRA",
+     "ESP",
+     "NED",
+     "POR"
+    ]
+   },
+   "stages": [
+    {
+     "id": "sf",
+     "type": "playoff",
+     "entrants": [
+      {
+       "nations": [
+        "GER",
+        "ITA",
+        "FRA",
+        "ESP",
+        "NED",
+        "POR"
+       ],
+       "ref": {
+        "doc": "Draw procedures for the FIFA World Cup 26 Play-Off Tournament",
+        "article": "seeding: the two highest-ranked teams into the finals",
+        "url": "https://digitalhub.fifa.com/m/463d0e335671d6d3/original/Draw-procedures-for-the-FIFA-World-Cup-26-Play-Off-Tournament.pdf"
+       }
+      }
+     ],
+     "rounds": [
+      {
+       "ties": 2,
+       "legs": 1,
+       "byes": 2,
+       "home": "neutral",
+       "pairing": "fixed",
+       "decider": [
+        "extra_time",
+        "penalties"
+       ],
+       "ranked_byes": {
+        "by": "fifa_ranking"
+       },
+       "pairs": [
+        [
+         "NED",
+         "ESP"
+        ],
+        [
+         "FRA",
+         "POR"
+        ]
+       ],
+       "pairs_ref": {
+        "doc": "Draw procedures for the FIFA World Cup 26 Play-Off Tournament",
+        "article": "seeding: the two highest-ranked teams into the finals",
+        "url": "https://digitalhub.fifa.com/m/463d0e335671d6d3/original/Draw-procedures-for-the-FIFA-World-Cup-26-Play-Off-Tournament.pdf"
+       }
+      }
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2027-03"
+      ],
+      "days_per_md": 3
+     }
+    },
+    {
+     "id": "final",
+     "type": "playoff",
+     "entrants": [
+      {
+       "from": "nt.ic:sf",
+       "result": "byes",
+       "count": 2,
+       "ref": {
+        "doc": "Draw procedures for the FIFA World Cup 26 Play-Off Tournament",
+        "article": "seeding: the two highest-ranked teams into the finals",
+        "url": "https://digitalhub.fifa.com/m/463d0e335671d6d3/original/Draw-procedures-for-the-FIFA-World-Cup-26-Play-Off-Tournament.pdf"
+       }
+      },
+      {
+       "from": "nt.ic:sf",
+       "result": "winners",
+       "order_by": "cmp",
+       "count": 2,
+       "ref": {
+        "doc": "Draw procedures for the FIFA World Cup 26 Play-Off Tournament",
+        "article": "seeding: the two highest-ranked teams into the finals",
+        "url": "https://digitalhub.fifa.com/m/463d0e335671d6d3/original/Draw-procedures-for-the-FIFA-World-Cup-26-Play-Off-Tournament.pdf"
+       }
+      }
+     ],
+     "rounds": [
+      {
+       "ties": 2,
+       "legs": 1,
+       "home": "neutral",
+       "pairing": "ranked",
+       "decider": [
+        "extra_time",
+        "penalties"
+       ],
+       "pairs_by_rank": [
+        {
+         "home": {
+          "selector": 0,
+          "order": 1
+         },
+         "away": {
+          "selector": 1,
+          "order": 1
+         }
+        },
+        {
+         "home": {
+          "selector": 0,
+          "order": 2
+         },
+         "away": {
+          "selector": 1,
+          "order": 2
+         }
+        }
+       ],
+       "pairs_by_rank_ref": {
+        "doc": "Draw procedures for the FIFA World Cup 26 Play-Off Tournament",
+        "article": "seeding: the two highest-ranked teams into the finals",
+        "url": "https://digitalhub.fifa.com/m/463d0e335671d6d3/original/Draw-procedures-for-the-FIFA-World-Cup-26-Play-Off-Tournament.pdf"
+       }
+      }
+     ],
+     "calendar": {
+      "fifa_windows": [
+       "w2027-03"
+      ],
+      "days_per_md": 3
+     }
+    }
+   ],
+   "outcomes": [
+    {
+     "stage": "final",
+     "positions": "1",
+     "tag": "qualified"
+    }
+   ],
+   "modes": [
+    "career",
+    "season",
+    "preset",
+    "friendly"
+   ]
+  }
+ ],
+ "rankings": [
+  {
+   "id": "cmp",
+   "individual": {
+    "criteria": [
+     "points",
+     "goal_difference",
+     "goals_for",
+     "draw_lots"
+    ],
+    "ref": {
+     "doc": "Draw procedures for the FIFA World Cup 26 Play-Off Tournament",
+     "article": "seeding: the two highest-ranked teams into the finals",
+     "url": "https://digitalhub.fifa.com/m/463d0e335671d6d3/original/Draw-procedures-for-the-FIFA-World-Cup-26-Play-Off-Tournament.pdf"
+    }
+   }
+  }
+ ]
+}

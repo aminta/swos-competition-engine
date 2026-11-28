@@ -104,3 +104,13 @@ Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/
   (the JSON home "neutral_drawn": neutral venue, the nominal home drawn).
 - engine_min is 6 only for a spec with a SEATS cup; every other spec keeps its old engine_min (byte-identical). A reader of v5 or
   older refuses it (`SWC_E_ENGINE`); an engine_min 6 header with SEATS / home 6-7 rows below v6 is `SWC_E_RESERVED`.
+
+## v6 ranked byes (GAP-7, engine_min 6, MC 28/11)
+- KODR kind 7 `SWC_KODR_RBYE`: ONE row on round 0 of a knockout / play-off stage. `a` = selector mask of the entrants ranked (0xFF all), `b` = byes,
+  `c` = 0 the game's FIFA ranking at the draw (ties by the RPOT rule) / 1 selector order, `idx` bit 0 `SWC_RBYE_F_PATHS`, `d` 0. 2 x ties + b = the
+  stage's teams, legs 1. PATHS: the round's pairing is `PATHS` (5) with home NEUTRAL: the others are drawn into the b pathways (seed k -> match k, first
+  available position, no two nations of one confederation in a pathway whenever possible); otherwise the round's pairing is `fixed` (3) (the real draw).
+- KOEN `RESULT` with `rank_lo` 3 = the ranked byes of stage `from` (its round 0 has the RBYE row), `count` = b, `league` 0xFFFF, `pos_mask` 0, in rank
+  order (seed k). A later round names seed k with an RPAIR side (selector of that row, order k).
+- engine_min is 6 only for a spec that uses them; below v6 the row / the rank_lo 3 is `SWC_E_RESERVED`. Every other spec is byte-identical. Shares
+  the ONE v6 bump with CI-C (SWC_VERSION 6, no second bump).

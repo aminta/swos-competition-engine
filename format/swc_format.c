@@ -183,6 +183,14 @@ static int paths_k(const SwcSpec *s, uint32_t r)
     return -1;
 }
 
+/* GAP-7 (engine_min 6): the KODR RBYE row of round r, or 0 */
+static const SwcKodr *rbye_of(const SwcSpec *s, uint32_t r)
+{
+    uint32_t i;
+    for (i = 0; i < s->nkodr; i++) if (s->kodr[i].kind == SWC_KODR_RBYE && s->kodr[i].round == r) return &s->kodr[i];
+    return 0;
+}
+
 SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
 {
     const uint8_t *b = (const uint8_t *)bin;
@@ -307,6 +315,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                     r->home != 3) return SWC_E_RANGE;
                 continue;
             }
+            if (rbye_of(s, i)) continue;                               /* GAP-7: the IC pathways draw, checked with its RBYE row */
             k = paths_k(s, i);
             if (k < 0 || r->legs != 1 || !r->ties || (k ? s->rounds[i - 1].ties != 2u * r->ties : r->ties & 1)) return SWC_E_RANGE;
         }
@@ -346,6 +355,12 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                 if (k->league != 0xFFFF || k->pos_mask || k->rank_hi) return SWC_E_RESERVED;
             } else {
                 /* RESULT: league = the ranking that orders the winners / losers; 0xFFFF (engine_min 4, GAP-1b: the order is the draw's / the ranking's at build time, E2 reads none) */
+                if (k->rank_lo == 3) {                                 /* GAP-7 (engine_min 6): the ranked byes of stage from (its round 0's RBYE), in rank order */
+                    const SwcKodr *rb;
+                    if (s->h.engine_min < SWC_VERSION_CI || k->league != 0xFFFF || k->pos_mask || k->rank_hi) return SWC_E_RESERVED;
+                    if (k->from >= nstg || !(rb = rbye_of(s, s->stages[k->from].first_round)) || k->count != rb->b) return SWC_E_RANGE;
+                    continue;
+                }
                 if (k->from >= nstg || (k->league >= nrk && !(v4 && k->league == 0xFFFF)) || k->rank_lo < 1 || k->rank_lo > 2 || k->count < 1) return SWC_E_RANGE;
                 if (k->rank_hi) return SWC_E_RESERVED;
                 /* pos_mask (engine_min 4, GAP-1b): the source stage's competition + 1 when it is NOT this stage's competition (the engine finds the source by (comp, stage)) */
@@ -355,9 +370,16 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         }
         for (i = 0; i < s->nkodr; i++) {
             const SwcKodr *d = &s->kodr[i];
-            if (d->round >= s->nrounds || d->kind > SWC_KODR_TPAIR) return SWC_E_RANGE;
+            if (d->round >= s->nrounds || d->kind > SWC_KODR_RBYE) return SWC_E_RANGE;
             if (d->d) return SWC_E_RESERVED;
-            if (d->kind == SWC_KODR_RPOT) {                            /* engine_min 4, on a PATHS round 0 only */
+            if (d->kind == SWC_KODR_RBYE) {                            /* GAP-7 (engine_min 6): ranked byes on a knockout stage's round 0 */
+                const SwcRound *r = &s->rounds[d->round];
+                int k = round_stage(s, d->round);
+                if (s->h.engine_min < SWC_VERSION_CI || d->idx & ~(uint32_t)SWC_RBYE_F_PATHS || d->a >> 8) return SWC_E_RESERVED;
+                if (k < 0 || s->stages[k].first_round != d->round || rbye_of(s, d->round) != d || !d->a || !d->b || d->c > 1 ||
+                    2u * r->ties + d->b != s->stages[k].teams || r->legs != 1 ||
+                    ((d->idx & SWC_RBYE_F_PATHS) ? r->pairing != SWC_PAIR_PATHS || r->home != 3 : r->pairing != 3)) return SWC_E_RANGE;
+            } else if (d->kind == SWC_KODR_RPOT) {                            /* engine_min 4, on a PATHS round 0 only */
                 if (!v4) return SWC_E_RESERVED;
                 if (d->idx > 3 || d->a > 7 || !d->b || d->c > 1 || paths_k(s, d->round) != 0) return SWC_E_RANGE;
             } else if (d->kind == SWC_KODR_DRAW) {
