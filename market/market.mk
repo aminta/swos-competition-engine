@@ -1,10 +1,10 @@
 # The CPU clubs' transfer market (market/, docs/market.md): oracle v3i (the Mod's tools/cpumarket/oracle_i.py) in
 # freestanding C. `make market-check`: the host runner against the synthetic world's goldens (tests/market/sample)
 # and the i486 objects with nothing from outside but the format reference. Not in `test` yet (milestone 2 review).
-MARKET      = market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c market/sm_mkt.c
+MARKET      = market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c market/sm_mkt.c market/sm_week.c
 MARKET_H    = market/swosmarket.h market/sm_pidmap_fmt.h market/sm_rules.h format/swc_format.h
 MARKET_I486 = $(OUT)/market_i486/sm_market.o $(OUT)/market_i486/sm_rules.o $(OUT)/market_i486/sm_pidmap.o \
-              $(OUT)/market_i486/sm_smw.o $(OUT)/market_i486/sm_skills.o $(OUT)/market_i486/sm_mkt.o
+              $(OUT)/market_i486/sm_smw.o $(OUT)/market_i486/sm_skills.o $(OUT)/market_i486/sm_mkt.o $(OUT)/market_i486/sm_week.o
 
 $(OUT)/sm_run: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
 	$(CC) -std=c99 -O1 -g -Wall -Wextra -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -Imarket -Iformat -o $@ \
@@ -22,6 +22,10 @@ $(OUT)/sm_run_red_sebound: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H)
 	$(CC) -std=c99 -O1 -g -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -DSM_RED_SEBOUND -Imarket -Iformat -o $@ \
 	    tests/market/sm_run.c $(MARKET) $(FORMAT)
 
+$(OUT)/sm_run_red_share: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
+	$(CC) -std=c99 -O1 -g -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -DSM_RED_SHARE -Imarket -Iformat -o $@ \
+	    tests/market/sm_run.c $(MARKET) $(FORMAT)
+
 $(OUT)/market_i486/%.o: market/%.c $(MARKET_H) | $(OUT)
 	@mkdir -p $(OUT)/market_i486
 	$(CC) $(I486) -Imarket -Iformat -c -o $@ $<
@@ -35,7 +39,7 @@ SM_DRAIN_CAP       ?= 512
 
 market: $(OUT)/sm_run $(OUT)/sm_run_red_lnroom $(OUT)/sm_run_red_nohtail $(OUT)/sm_run_red_sebound $(MARKET_I486)
 
-market-check: market $(OUT)/swc_i486.o
+market-check: market $(OUT)/swc_i486.o $(OUT)/sm_run_red_share
 	@sh tests/market/expect.sh --selftest
 	@SM_RUN_FULLTEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' '' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market
 	@SM_RUN_PIDMAP=tests/market/sample/PIDMAP.W5:tests/market/sample/PIDMAP-v2.W5 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: pidmap' 'market pidmap' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
@@ -54,6 +58,9 @@ market-check: market $(OUT)/swc_i486.o
 	@if SM_CHECK_ONLY=calm-s1 SM_RUN_DRAIN=1 SM_RUN_DRAIN_RED=1 SM_RUN_BUDGET=7 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-drainred >/dev/null 2>&1; then echo "FAIL market drain red twin (a drain loses one move) PASSED"; exit 1; else echo "market drain red twin (the first drain loses one move): FAILs, as it must"; fi
 	@if SM_CHECK_ONLY=dv- SM_RUN_DIVS_RED=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-divsred >/dev/null 2>&1; then echo "FAIL market divs red twin (the host's divisions dropped) PASSED"; exit 1; else echo "market divs red twin (dv-: the host's divisions read and dropped, the promotions run): FAILs, as it must"; fi
 	@if SM_CHECK_ONLY=ln- ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run_red_sebound tests/market/sample $(OUT)/market-seboundred >/dev/null 2>&1; then echo "FAIL market season-end bound red twin (a loan's bound 1) PASSED"; exit 1; else echo "market season-end bound red twin (SM_RED_SEBOUND, ln-: a loan's bound 1 unit, its end + the parent's release FAIL it): FAILs, as it must"; fi
+	@if $(CC) -std=c99 -fsyntax-only -DSM_SE_BUDGET=16384 -Imarket -Iformat market/sm_week.c >/dev/null 2>&1; then echo "FAIL market season-end budget red twin (SM_SE_BUDGET 16384 built) PASSED"; exit 1; else echo "market season-end budget red twin (SM_SE_BUDGET 16384: + SM_SE_FILL_MAX past SM_MOVES_MAX, refused at build; 4096 builds): FAILs, as it must"; fi
+	@if SM_CHECK_ONLY=p1v- ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run_red_share tests/market/sample $(OUT)/market-sharered >/dev/null 2>&1; then echo "FAIL market sm_week red twin (the share rounded down) PASSED"; exit 1; else echo "market sm_week red twin (SM_RED_SHARE, p1v-: a window's share rounded down): FAILs, as it must"; fi
+	@SM_RUN_P1_TEST=1 SM_RUN_P1=tests/market/sample/winh-p1-calm-s1.bin:56 SM_RUN_DIVS=tests/market/sample/divs-p1-calm-s1.txt ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: P1 refusals' 'market P1 refusals' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-p1-calm-s1.smt calm 1 /dev/null /dev/null 1
 	@ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market need cursors' '' sh tests/market/needcur.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-needcur
 	@SM_RUN_NNEW_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: nnew test' 'market nnew test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
 	@SM_RUN_GAME_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: game test' 'market game test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
@@ -107,7 +114,7 @@ market-dos: $(MARKET_DOS)/BENCH.BIN $(MARKET_DOS)/BENCH.COM
 # MARKET.BIN's objects (MC 13/11, option B): the i486 market + the format reference, a section per function / item
 # so mkmarketbin.py's link (--gc-sections from sm_abi) keeps only what the table reaches. The blob itself is the
 # Mod's: tools/cpumarket/mkmarketbin.py SCE_DIR OUT (it runs this target).
-BLOB_SRC  = market/sm_abi.c market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c market/sm_mkt.c format/swc_format.c
+BLOB_SRC  = market/sm_abi.c market/sm_market.c market/sm_rules.c market/sm_pidmap.c market/sm_smw.c market/sm_skills.c market/sm_mkt.c market/sm_week.c format/swc_format.c
 BLOB_I486 = $(patsubst %.c,$(OUT)/market_blob/%.o,$(notdir $(BLOB_SRC)))
 
 $(OUT)/market_blob/%.o: market/%.c $(MARKET_H) | $(OUT)

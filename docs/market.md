@@ -303,7 +303,7 @@ All three on the i486, season 19, the same moves and hashes as the one call for 
 |---|---|---|---|---|---|
 | summer window | 25.0 s / 50.1 s | 1.25 s / 2.49 s | 64 needs | 455 | 71 ms / 142 ms |
 | winter window | 4.4 s / 8.7 s | 1.26 s / 2.51 s | 64 needs | 227 | 31 ms / 63 ms |
-| season end | 3.4 s / 6.7 s | 0.02 s / 0.05 s | 16384 units (`SM_SE_BUDGET`) | 22 | 0.52 s / 1.05 s |
+| season end | 3.4 s / 6.7 s | 0.02 s / 0.05 s | 16384 units (`SM_SE_BUDGET` then; 4096 since S2, MC 30/11) | 22 | 0.52 s / 1.05 s |
 
 Since C6 every country is its own season-end group. A group costs and scans only its own clubs
 (the medians: 24 units a club of the group; the skip to the group's next club is one tight loop;
@@ -592,6 +592,65 @@ exact with the drain), the largest slice in moves:
   16,025). The exe always slices.
 
 ABI 13 adds 644 B to MARKET.BIN (59,176 -> 59,820, the loans' split +112 of it; 4,652 B left to `SM_BLOB_MAX`).
+
+## 5e. Driver 5.0, stage S2 (ABI 14): the week schedule in the blob (`sm_week`, market/sm_week.c)
+
+P1 (Davide 27/11; MC GO 30/11 Q-A..Q-E): the exe reports the calendar only; the engine runs the schedule of the
+Mod's `oracle_i.run_weeks(p1=True)`. Two entries:
+
+- `sm_drv_plan(d, w, winh, nh, S, wk)`: `winh` = SMW5 format 5's WINH (nh homes x 4 B: summer B, E, winter B, E as
+  weeks of the year, 0xFF = never open), `S` the career frame's first week (0..95), `wk` the cursor: 0 at the career
+  start, at a load the next week to run (1 + (t - S) for week t; 97 when the season's weeks are all run). No group
+  table (MC's "<= 64 groups" assumed it; World 2026-27 has 103 distinct groups, 53 open at most): the homes with clubs
+  whose (B, E) of one kind are equal form a group, g = the smallest of them, and an open instance's group comes back
+  from its g's WINH bytes and its kind. So the plan is pure f(WINH, S): `SmDrv` (52 B on the i486) is never saved; NAME.MKT is
+  unchanged (the open SmWin records, c6, season).
+- `sm_week(w, d, wt, se, T, native, t, nt, divs, budget, out, a)`: T = 96 x season + week. At each week end, in
+  run_weeks' order: (2) the open instances (table order = begin order = (b, g)) step to `share(nbuy, T - b, W)`
+  buyers, those with T >= e close (the table and its packed orders shift down); (4) the groups beginning at the
+  next week begin, by g (wno = 2 x season + kind; none at the frame's first week in season 1). Before the season's
+  first week: the groups beginning there. The native call: the weeks not run yet, the season end of every league
+  country (`sm_season_end_begin` with the host's tables and divisions, native 1), season + 1, the next season's
+  first begins. Weeks the host skipped run in order before T. One costly piece a call - a window step of <= budget
+  needs (never past a share boundary: a buyer costs >= 1 need), a close slice, a begin, a season-end slice of
+  <= budget units - then `SM_MORE`; `d->ev` = 'G' / 'X' (kind, g, wno) for the host's log. No league legs and no
+  per-country ends: under P1 the game plays its leagues and every country ends at N.
+
+Tests (sample, `make market-check`, every slice mode): `tables-p1<v><S>-` from the Mod's `smw.py --weeks aaa[:S]
+--p1 --divs record|swap` - p1- (S 56, the career's own: promote's divisions given back), p1v- (p1_swap's), p1v4- /
+p1v8- / p1v14- (the frames from weeks 4, 8, 14: windows across the roll), calm and realistic, loans off and on (ln-):
+20 runs, 20 seasons each, moves and hashes = the oracle's byte for byte; the engine's 99-100 begins and 98-99 closes
+= the file's G / X events in order (kind, g, wno, homes); SmDrv rebuilt from WINH, S and the cursor at every week
+(1,940 times a run), after the NAME.MKT round trip in the mkt mode; drain at slices of 1 and capped. Refusals
+(`SM_RUN_P1_TEST`): sm_drv_plan S 96, cursor 98, a home without WINH, half a pair, a week 96; sm_week before / past
+the frame, N without se, native 2, a W call inside N - 10 x SM_E_ARG, nothing changed. Red twin `SM_RED_SHARE` (the
+share rounded down) FAILs the p1v- runs.
+
+World 2026-27 (the release data world5tm-43rv-rd: 2,226 clubs, 91 homes, 103 window groups; career Italy, S 61;
+seed 1, 20 seasons, p1_swap's divisions; the oracle on the server, `sm_run` with the exe's drain: windows 64 needs,
+season ends 4096 units): moves and hashes exact in all four runs, the engine's begins / closes = the oracle's:
+
+| run | moves | begins / closes | sm_week calls | peak per slice: window / season end |
+|---|---|---|---|---|
+| calm | 325,195 | 2,060 / 2,023 | 86,517 | 27 / 2,074 |
+| realistic | 546,626 | 2,060 / 2,023 | 120,217 | 49 / 2,086 |
+| calm, loans | 371,584 | 2,060 / 2,023 | 84,979 | 28 / 2,160 |
+| realistic, loans | 679,055 | 2,060 / 2,023 | 119,084 | 53 / 2,647 |
+
+(The largest slice 2,647 < the bound 4,352 at 4096 units < SM_MOVES_MAX 13,440; the S1 table's peaks were the
+C6-era schedule's.)
+
+The oracle's P1 mode (`run_weeks(p1=True)`, `p1_plan`): the groups from `cal.winh` of the homes (the exe's data),
+a home without windows never opens (no default windows), every country at the native end (the pack-less too).
+The season-end budget's bound (MC 30/11, S1 ack): a slice appends at most max(budget, SM_SQUAD_CAP) + SM_SE_FILL_MAX
+moves, so `SM_SE_BUDGET` (now 4096, the exe's: 16384 before) + SM_SE_FILL_MAX <= SM_MOVES_MAX is a static assert
+(sm_week.c; red twin: `-DSM_SE_BUDGET=16384` refused at build) and sm_week refuses a season-end slice of more than
+SM_MOVES_MAX - SM_SE_FILL_MAX = 13,184 units, or 0 (unsliced): SM_E_ARG before any change (`SM_RUN_P1_TEST`).
+
+ABI 14 adds 2,136 B to MARKET.BIN (59,820 -> 61,956; 2,524 B left to `SM_BLOB_MAX` 63,488 - S4's engine room).
+
+Note: the row-13 wk- / wr- goldens (23/11) predate cal.py's 4.3 windows (03a3728, 26/11); they replay their own
+G / S / X events, so they still test the instances, but the current oracle's --weeks runs no longer reproduce them.
 
 ## 6. What it does not do (yet)
 

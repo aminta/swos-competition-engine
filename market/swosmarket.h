@@ -290,7 +290,11 @@ typedef struct {
 #define SM_SE_W_MEDIANS         24     /* (x clubs) */
 #define SM_SE_W_LISTS           1      /* (x players) */
 #define SM_SE_W_LOAN            2      /* (a loan of phase 6: its LOAN_BUY / LOAN_END + the parent's release; MC 30/11) */
-#define SM_SE_BUDGET            16384  /* units a slice (docs/market.md section 5: <= ~1 s at 13400 cycles) */
+#ifndef SM_SE_BUDGET                   /* (a test build pokes it: market.mk's red twin, 16384 refused at build) */
+#define SM_SE_BUDGET            4096   /* units a slice, the exe's (S1 table, MC 30/11: SM_SE_BUDGET + SM_SE_FILL_MAX <=
+                                          SM_MOVES_MAX - asserted in sm_week.c; sm_week refuses a season-end slice past
+                                          SM_MOVES_MAX - SM_SE_FILL_MAX = 13184 units, or 0 = unsliced) */
+#endif
 /* the league driver's season (sm_league_begin / _step / _tables): the leagues the host does not play, host-owned and
    saved with the world (SM_LG_SAVE(nc) bytes) - it lives from the first leg's begin to the season's tables. C6: each
    leg is played by a set of countries (a country's league season: leg 0, leg 1, then its tables at its own end). */
@@ -320,6 +324,25 @@ typedef struct {
 #define SM_WIN_IDLE             1      /* the idle slice: one need (MC 15/11: <= 40 ms at 13400 cycles) */
 
 enum { SM_AGEING_UNSET = 0, SM_AGEING_NO = 1, SM_AGEING_SI = 2 };   /* SmWorld.ageing (ABI 7) */
+
+/* the CPU window driver (5.0, P1; sm_week.c, ABI 14): the schedule of oracle_i.run_weeks(p1=True) in the blob. The
+   plan is pure f(WINH, S): no group table (an instance's group from its g's WINH bytes), so SmDrv is the cursor
+   only - host-owned, never saved: sm_drv_plan at the career start (wk 0) and at every load (wk = the next week to
+   run: 1 + (t - S) for week t, 97 when the season's weeks are all run). */
+#define SM_WINH_NONE 0xFFu                 /* (SMW5 WINH: a window the home lacks - never open; MC 26/11) */
+typedef struct {
+    const uint8_t *winh;               /* host: nh x 4 B, SMW5 format 5's WINH (per home: summer B, E, winter B, E) */
+    uint16_t nh;
+    uint8_t  S;                        /* the career frame's first week (week of the year, 0..95) */
+    uint8_t  wk;                       /* the next to run: 0 the season's fb = S begins, 1 + (t - S) week t, 97 done */
+    uint8_t  st;                       /* within the week: 0 the open instances' steps / closes, 1 the begins */
+    uint8_t  nat;                      /* the native end: 0 none, 1 its season end open, 2 ended (the begins next) */
+    uint16_t k;                        /* the cursor: the instance (st 0), 2 x home + kind (st 1) */
+    uint8_t  ev, ev_kind;              /* the last call's event: 0, 'G' a begin, 'X' a close - its kind, g, wno */
+    uint16_t ev_g;
+    uint32_t ev_wno;
+    uint8_t  hset[SM_MKT_NCO / 8];     /* the homes with clubs (sm_drv_plan) */
+} SmDrv;
 
 enum { SM_MORE = 1, SM_OK = 0, SM_E_ARG = -1, SM_E_NOMEM = -2, SM_E_FULL = -3, SM_E_MOVES = -4, SM_E_STATE = -5, SM_E_OPEN = -6,
        SM_E_DIVS = -7 };   /* (ABI 13: the host's divisions refused - sm_season_end_begin, nothing changed) */
@@ -452,6 +475,15 @@ int  sm_league_tables(const SmWorld *w, const SmLeague *L, const uint8_t *cset, 
 /* drops the retired records from pl (the host keeps them: sm_season_end's retire moves), keeping the pid order;
    remaps the clubs' player lists and the role lists; *dropped = the records dropped. SM_E_OPEN (nothing done) while a
    window or a season end is open. */
+int  sm_drv_plan(SmDrv *d, const SmWorld *w, const uint8_t *winh, uint32_t nh, uint32_t S, uint32_t wk);
+int  sm_week(SmWorld *w, SmDrv *d, SmWin *wt, SmSeasonEnd *se, uint32_t T, int native, const SmTable *t, uint32_t nt,
+             const uint16_t *divs, uint32_t budget, SmMoves *out, SwcArena *a);
+                                 /* (ABI 14) one slice of career week T (96 x season + week) - the weeks not run before it
+                                    first - or (native) of the weeks left + the native season end of every league
+                                    country (t / nt / divs: the host's, as sm_season_end_begin) + the next season's
+                                    first begins: SM_MORE until done. wt: the host's SM_WIN_OPEN_MAX table (wt[0]'s
+                                    order / cap / need: the shared arrays, set even with none open), se: the season
+                                    end's (its smed). d->ev: what the call did */
 int  sm_compact(SmWorld *w, uint32_t *dropped);                  /* SM_E_OPEN while w->open */
 /* FNV-1a: players (id u32, club i16, q16 u16, born u16, flags u8) and clubs (cash i32, income i32, brand i16,
    streak u8, division u8 (255: none), level u16), little-endian bytes */
@@ -578,7 +610,7 @@ int sm_htail_ok(const uint8_t *p, uint32_t n);    /* (ABI 12) 1: a host tail's T
    exe calls the market ONLY through this table (sm_abi, the image's first bytes), and the blob calls nothing in the
    exe: its data comes in as pointer arguments. SM_ABI_VERSION goes up with any change to the table or to a record
    the host shares (the sz_* fields let the loader check its own header against the blob's). */
-#define SM_ABI_VERSION 13u                /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
+#define SM_ABI_VERSION 14u                /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
                                              5: sm_init's season; 6: C6, the per-country season ends;
                                              7: item 3b's need slices (SmWin kn / nn / need, open 3), nnew, the
                                              ageing tri-state; NAME.MKT format 2;
@@ -598,11 +630,12 @@ int sm_htail_ok(const uint8_t *p, uint32_t n);    /* (ABI 12) 1: a host tail's T
                                              13: P1 (driver 5.0, MC 27/11 -b 8): season_end / season_end_begin take
                                              the host's divisions (divs: one u16 a club, NULL = promote as before),
                                              SM_E_DIVS; phase 6 sliced a loan at a time, SM_SE_W_LOAN, SmSeasonEnd
-                                             .next = the kept loans - MC 30/11) */
+                                             .next = the kept loans - MC 30/11;
+                                             14: the window driver (5.0 S2): SmDrv, sm_drv_plan, sm_week - sizes 15) */
 typedef struct {
     uint32_t abi, size;                /* SM_ABI_VERSION, sizeof(SmAbi) */
-    uint16_t sz[14];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
-                                          SmLeague, SmTable, SmPidMap, SwcArena, SmSmw, SmMktHost, SmMkt */
+    uint16_t sz[15];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
+                                          SmLeague, SmTable, SmPidMap, SwcArena, SmSmw, SmMktHost, SmMkt, SmDrv */
     int  (*init)(SmWorld *w, uint64_t seed, uint8_t profile, uint32_t season, SwcArena *a);
     uint32_t (*room)(const SmWorld *w, int what);
     int  (*window)(SmWorld *w, int kind, uint32_t wno, SmMoves *out, SwcArena *a);
@@ -644,10 +677,13 @@ typedef struct {
                       uint32_t *pid);
     int  (*note_gone)(SmWorld *w, uint32_t pid, int32_t from_seen);
     const uint8_t *(*game_rec)(const SmWorld *w, uint32_t pid);
+    int  (*drv_plan)(SmDrv *d, const SmWorld *w, const uint8_t *winh, uint32_t nh, uint32_t S, uint32_t wk);
+    int  (*week)(SmWorld *w, SmDrv *d, SmWin *wt, SmSeasonEnd *se, uint32_t T, int native, const SmTable *t,
+                 uint32_t nt, const uint16_t *divs, uint32_t budget, SmMoves *out, SwcArena *a);
 } SmAbi;
 #define SM_ABI_SIZES { sizeof(SmWorld), sizeof(SmPlayer), sizeof(SmClub), sizeof(SmMove), sizeof(SmMoves), \
                        sizeof(SmWin), sizeof(SmSeasonEnd), sizeof(SmLeague), sizeof(SmTable), sizeof(SmPidMap), \
-                       sizeof(SwcArena), sizeof(SmSmw), sizeof(SmMktHost), sizeof(SmMkt) }
+                       sizeof(SwcArena), sizeof(SmSmw), sizeof(SmMktHost), sizeof(SmMkt), sizeof(SmDrv) }
 extern const SmAbi sm_abi;             /* (sm_abi.c, i486 blob builds only) */
 
 /* The market alloc's budget (mercato-integration.md section 1, MC 13/11): one block the exe allocates at career

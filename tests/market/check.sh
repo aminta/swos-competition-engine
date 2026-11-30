@@ -26,6 +26,11 @@
 # (divs-dp- / divs-dv-<tag>.txt, SM_RUN_DIVS; the first one tries 2 refused divisions, SM_E_DIVS): dp- = the plain
 # run's own promotions logged (the plain goldens: host divisions equal to the promotions change nothing), dv- =
 # oracle_i.p1_swap's play-off / regrouping trades, golden-dv-.
+# tables-p1<v><S>-<tag> (driver 5.0 S2, ABI 14; the Mod's smw.py --weeks CO[:S] --p1 --divs record|swap): the run by
+# sm_week alone - the engine's own window schedule from WINH (winh-<p>-<tag>.bin) in the frame from S
+# (frame-<p>-<tag>.txt), every country ending at the native end with the host's tables and divisions
+# (divs-<p>-<tag>.txt); its begins / closes must be the file's G / X events: p1- promote's own divisions, p1v- p1_swap's,
+# p1v4- / p1v8- / p1v14- the same in the frames from weeks 4 / 8 / 14, golden-<p>-.
 # SM_RUN_BUDGET (sm_run) applies to every run.
 # sh tests/market/check.sh SM_RUN SAMPLE_DIR OUT_DIR
 set -eu
@@ -43,6 +48,7 @@ for t in "$dir"/tables-${SM_CHECK_ONLY:-}*.smt; do   # (SM_CHECK_ONLY=PREFIX: th
     lg=""
     dvf=""                                       # P1: the host's divisions (divs-dp- / divs-dv-<tag>.txt)
     frz=""
+    p1=""                                        # S2: winh-<p>-<tag>.bin:S (frame-<p>-<tag>.txt)
     start=""
     smw=$dir/world.smw
     ln=""                                        # 4.3: ln-<tag> = <tag> with the loans on (SM_RUN_LOANS=1, the oracle's
@@ -63,6 +69,8 @@ for t in "$dir"/tables-${SM_CHECK_ONLY:-}*.smt; do   # (SM_CHECK_ONLY=PREFIX: th
         rv-*) g=rv-; base=${t0#rv-}; smw=$dir/world-rv.smw ;;
         dp-*) g=""; base=${t0#dp-}; dvf=$dir/${ln}divs-dp-$base.txt ;;   # P1: promote's own divisions: the plain goldens
         dv-*) g=dv-; base=${t0#dv-}; dvf=$dir/${ln}divs-dv-$base.txt ;;  # P1: p1_swap's trades
+        p1*-*) g=${t0%%-*}-; base=${t0#$g}      # driver 5.0 S2 (ABI 14): sm_week's own schedule (SM_RUN_P1 = WINH:S)
+            p1="$dir/winh-${g%-}-$base.bin:$(cat "$dir/frame-${g%-}-$base.txt")"; dvf=$dir/${ln}divs-${g%-}-$base.txt ;;
         wk-*) g=wk-; base=${t0#wk-} ;;          # row 13: run_weeks (career-wk-<tag>.txt), G / S / X instances
         wr-*) g=wr-; base=${t0#wr-} ;;          # Q5 = B: run_weeks in a frame from week S (career-wr-<tag>.txt
                                                  #   'CO:S'): instances open across the roll
@@ -71,7 +79,8 @@ for t in "$dir"/tables-${SM_CHECK_ONLY:-}*.smt; do   # (SM_CHECK_ONLY=PREFIX: th
     prof=${base%-s*}
     seed=${base##*-s}
     rm -f "$out/tables-$tag.smt"
-    if ! SM_RUN_DIVS=$dvf SM_RUN_DIVS_TEST=${dvf:+1} SM_RUN_LOANS=${ln:+1} SM_RUN_START=$start SM_RUN_FROZEN=$frz SM_RUN_HUMAN=$hum SM_RUN_LEAGUE=$lg SM_RUN_TABLES_OUT=$out/tables-$tag.smt "$run" "$smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
+    dvt=${dvf:+1}; [ -z "$p1" ] || dvt=""        # (the refused-divisions test: the plain season ends' path)
+    if ! SM_RUN_P1=$p1 SM_RUN_DIVS=$dvf SM_RUN_DIVS_TEST=$dvt SM_RUN_LOANS=${ln:+1} SM_RUN_START=$start SM_RUN_FROZEN=$frz SM_RUN_HUMAN=$hum SM_RUN_LEAGUE=$lg SM_RUN_TABLES_OUT=$out/tables-$tag.smt "$run" "$smw" "$t" "$prof" "$seed" "$out/moves-$tag.tsv" "$out/trace-$tag.tsv" 2>"$out/log-$tag.txt"; then
         echo "market $tag: sm_run failed"
         cat "$out/log-$tag.txt"
         fail=1
@@ -116,5 +125,5 @@ for t in "$dir"/tables-${SM_CHECK_ONLY:-}*.smt; do   # (SM_CHECK_ONLY=PREFIX: th
         echo "market $tag: $(wc -l < "$out/moves-$tag.tsv" | tr -d ' ') moves, $(wc -l < "$out/trace-$tag.tsv" | tr -d ' ') hashes${lg:+, tables}: exact ($(sed 's/^sm_run: //' "$out/log-$tag.txt" | paste -sd ';' - | sed 's/;/; /'))"
     fi
 done
-if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-, hb-: with its test humans' moves between the buyers (hb-: + the B team; hj-: + a job change); l-: the league driver; f-, fh2-: ageing off; st3-: from season 3; c6-: per-country season ends; lc6-: + the league driver's per-country legs; rv-: brand0 from revenue; dp-, dv-: the host's divisions, P1)"; fi
+if [ "$fail" = 0 ]; then echo "market: $n runs exact (oracle v3i; h-, h2-, hb-: with its test humans' moves between the buyers (hb-: + the B team; hj-: + a job change); l-: the league driver; f-, fh2-: ageing off; st3-: from season 3; c6-: per-country season ends; lc6-: + the league driver's per-country legs; rv-: brand0 from revenue; dp-, dv-: the host's divisions, P1; p1*-: sm_week's own schedule, S2)"; fi
 exit $fail

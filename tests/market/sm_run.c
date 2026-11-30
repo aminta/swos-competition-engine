@@ -2165,6 +2165,136 @@ static void divs_read(SmWorld *w, uint32_t s, const SmTable *st, uint32_t snt, S
     }
 }
 
+/* SM_RUN_P1=WINH:S (driver 5.0 S2, ABI 14; the Mod's smw.py --weeks CO --p1): the run by sm_week as the exe's W / N
+   hooks - every career week T = 96 x s + t (t in [S, S + 96)) to SM_OK, then the native end with the 'E' event's
+   tables (and SM_RUN_DIVS's divisions), nothing replayed: the engine's own schedule. Its begins / closes (d->ev) must
+   be the file's 'G' / 'X' events in order (kind, g, wno; the 'S' steps are the engine's shares); a close's trace
+   line counts the moves since its begin, as the --weeks runs. At every week boundary SmDrv is rebuilt from WINH, S
+   and the cursor alone (the exe's load), after the NAME.MKT round trip when SM_RUN_MKT_TEST=1. */
+static SmDrv drv;
+static unsigned char *p1_winh;
+static uint32_t p1_nh, p1_S, p1_calls, p1_g, p1_x, p1_rebuilt;
+static int p1_inse;                              /* (the last call ran a season-end slice) */
+
+static int p1_call(SmWorld *w, uint32_t T, int native, const SmTable *t, uint32_t nt, SmMoves *mv, SwcArena *a)
+{
+    SmMoves sl;
+    int nat = drv.nat == 1;
+    uint32_t b = nat ? (se_budget ? se_budget : SM_SE_BUDGET) : budget;   /* (sm_week: a season-end slice is always sliced) */
+    p1_calls++;
+    p1_inse = nat;
+    if (!drain) return sm_week(w, &drv, wt, &se, T, native, t, nt, e_divs, b, mv, a);
+    drain_in(mv, &sl);
+    return drain_out(mv, &sl, nat ? &pk_se : &pk_win, sm_week(w, &drv, wt, &se, T, native, t, nt, e_divs, b, &sl, a));
+}
+
+static void p1_run(SmWorld *w, SwcArena *a, SmMoves *mv, Ev *ev, uint32_t nev, uint32_t start, uint32_t seasons,
+                   FILE *fm, FILE *ft)
+{
+    uint32_t s, t, iev = 0, k;
+    int r;
+    if (!wk_order && !(wk_order = malloc(2u * w->nc + 2))) die("memory");
+    memset(wt, 0, sizeof wt);
+    wt[0].order = wk_order, wt[0].cap = win.cap, wt[0].need = win.need;
+    if (getenv("SM_RUN_P1_TEST") && *getenv("SM_RUN_P1_TEST") == '1') {   /* the refusals: SM_E_ARG, nothing changed */
+        unsigned char *bad = malloc(4u * p1_nh + 4u);
+        SmDrv d0;
+        uint32_t hp, hc, hp2, hc2, n = 0, used = a->used;
+        if (!bad) die("memory");
+        mv->n = 0;
+        sm_hash(w, &hp, &hc);
+        memcpy(bad, p1_winh, 4u * p1_nh);
+        n += sm_drv_plan(&drv, w, p1_winh, p1_nh, 96, 0) == SM_E_ARG;          /* S past 95 */
+        n += sm_drv_plan(&drv, w, p1_winh, p1_nh, p1_S, 98) == SM_E_ARG;       /* a cursor past 97 */
+        n += sm_drv_plan(&drv, w, p1_winh, p1_nh - 1u, p1_S, 0) == SM_E_ARG;   /* a club's home without WINH bytes */
+        bad[0] = SM_WINH_NONE;
+        n += sm_drv_plan(&drv, w, bad, p1_nh, p1_S, 0) == SM_E_ARG;            /* half a pair absent */
+        bad[0] = 96;
+        n += sm_drv_plan(&drv, w, bad, p1_nh, p1_S, 0) == SM_E_ARG;            /* a week past 95 */
+        check(sm_drv_plan(&drv, w, p1_winh, p1_nh, p1_S, 0), "sm_drv_plan");
+        d0 = drv;
+        n += sm_week(w, &drv, wt, &se, 96u * w->season + p1_S - 1u, 0, 0, 0, 0, 0, mv, a) == SM_E_ARG;   /* before the frame */
+        n += sm_week(w, &drv, wt, &se, 96u * w->season + p1_S + 96u, 0, 0, 0, 0, 0, mv, a) == SM_E_ARG;  /* past it */
+        n += sm_week(w, &drv, wt, 0, 96u * w->season + p1_S, 1, 0, 0, 0, 0, mv, a) == SM_E_ARG;         /* N, no se */
+        n += sm_week(w, &drv, wt, &se, 96u * w->season + p1_S, 2, 0, 0, 0, 0, mv, a) == SM_E_ARG;        /* native 2 */
+        drv.nat = 2;
+        n += sm_week(w, &drv, wt, &se, 96u * w->season + p1_S, 0, 0, 0, 0, 0, mv, a) == SM_E_ARG;        /* W inside N */
+        drv.nat = 1;                                                                                      /* (MC 30/11) */
+        n += sm_week(w, &drv, wt, &se, 96u * w->season + p1_S, 1, 0, 0, 0, SM_MOVES_MAX - SM_SE_FILL_MAX + 1u, mv, a) == SM_E_ARG;
+        n += sm_week(w, &drv, wt, &se, 96u * w->season + p1_S, 1, 0, 0, 0, 0, mv, a) == SM_E_ARG;      /* unsliced */
+        drv = d0;
+        sm_hash(w, &hp2, &hc2);
+        if (n != 12 || hp != hp2 || hc != hc2 || mv->n || w->nwin || a->used != used || memcmp(&drv, &d0, sizeof drv))
+            die("P1 refusals: a refusal accepted or the state changed");
+        fprintf(stderr, "sm_run: P1 refusals (sm_drv_plan: S 96, cursor 98, a home without WINH, half a pair, week 96; "
+                "sm_week: before / past the frame, N without se, native 2, W inside N, a season-end slice of 13185 units or 0 "
+                "(MC 30/11: + SM_SE_FILL_MAX past SM_MOVES_MAX)): 12 SM_E_ARG, nothing changed\n");
+        free(bad);
+        exit(0);
+    }
+    check(sm_drv_plan(&drv, w, p1_winh, p1_nh, p1_S, 0), "sm_drv_plan");
+    for (s = start; s < start + seasons; s++) {
+        Ev *en;
+        uint32_t se_mv = 0;
+        for (t = p1_S; t <= p1_S + 96u; t++) {   /* (t = S + 96: the native end) */
+            int native = t == p1_S + 96u;
+            const SmTable *st = 0;
+            uint32_t snt = 0, T = 96u * s + t;
+            if (native) {                        /* (the season's native 'E' event: its tables, its countries = all) */
+                for (; iev < nev && ev[iev].type != 'E'; iev++) {}
+                if (iev == nev || !ev[iev].kind || ev[iev].season != s) die("P1: no native end for the season");
+                en = &ev[iev++];
+                for (k = 0; k < w->nco; k++) if (!((en->cset[k >> 3] >> (k & 7u)) & 1u)) die("P1: a native end without a country");
+                st = en->t, snt = en->nt;
+                if (divs_f) divs_read(w, s, st, snt, a);
+                T = 96u * s + p1_S + 95u;
+            }
+            mv->n = 0;
+            while ((r = p1_call(w, T, native, st, snt, mv, a)) == SM_MORE || !r) {
+                if (p1_inse) se_mv += mv->n;
+                moves(fm, mv); wk_tot += mv->n; mv->n = 0;
+                wt_n = w->nwin;
+                if (drv.ev && !(s == start + seasons - 1u && native)) {   /* (after the last native end: the next season's
+                                                                             begins, past the oracle's run) */
+                    for (; iev < nev && ev[iev].type != 'G' && ev[iev].type != 'X'; iev++)
+                        if (ev[iev].type == 'E') die("P1: a season end before the engine's next begin / close");
+                    if (iev == nev || ev[iev].type != drv.ev || ev[iev].g != drv.ev_g
+                        || (drv.ev == 'G' && (ev[iev].kind != drv.ev_kind || ev[iev].wno != drv.ev_wno))) {
+                        fprintf(stderr, "sm_run: P1: the engine's %c kind %u g %u wno %u at season %u week %u, the oracle's %c g %u\n",
+                                drv.ev, drv.ev_kind, drv.ev_g, drv.ev_wno, s, t, iev < nev ? ev[iev].type : '-',
+                                iev < nev ? ev[iev].g : 0);
+                        exit(1);
+                    }
+                    if (drv.ev == 'G') {
+                        if (memcmp(ev[iev].cset, wt[w->nwin - 1u].cset, sizeof ev[iev].cset)) die("P1: a begin's homes");
+                        wt_mv0[w->nwin - 1u] = wk_tot, p1_g++;
+                    } else {
+                        trace(ft, drv.ev_kind ? "winter" : "summer", w->season, wk_tot - wt_mv0[drv.k], w);
+                        memmove(&wt_mv0[drv.k], &wt_mv0[drv.k + 1u], (SM_WIN_OPEN_MAX - 1u - drv.k) * sizeof wt_mv0[0]);
+                        p1_x++;
+                    }
+                    iev++;
+                }
+                if (!r) break;
+            }
+            if (r) { fprintf(stderr, "sm_run: P1: sm_week season %u week %u%s: %d\n", s, t, native ? " (native)" : "", r); exit(1); }
+            if (native) trace(ft, "season-end", s, se_mv, w);
+            if (mkt_test) {                      /* (the exe's save / load between two weeks) */
+                mkt_rt(w, a, mv, 0);
+                if (!w->nwin) wt[0].order = wk_order, wt[0].cap = win.cap, wt[0].need = win.need;
+            }
+            {                                    /* (the exe's load: SmDrv from WINH, S and the cursor only) */
+                uint32_t wk = drv.wk;
+                check(sm_drv_plan(&drv, w, p1_winh, p1_nh, p1_S, wk), "sm_drv_plan (rebuilt)");
+                p1_rebuilt++;
+            }
+        }
+    }
+    for (; iev < nev; iev++) if (ev[iev].type == 'G' || ev[iev].type == 'X' || ev[iev].type == 'E') die("P1: oracle events left");
+    fprintf(stderr, "sm_run: P1: %u sm_week calls, %u begins and %u closes = the oracle's, SmDrv rebuilt %u times\n",
+            p1_calls, p1_g, p1_x, p1_rebuilt);
+}
+
 int main(int argc, char **argv)
 {
     SmWorld w;
@@ -2408,6 +2538,20 @@ int main(int argc, char **argv)
         }
     }
     trace(ft, "init", start, 0, &w);
+    if (getenv("SM_RUN_P1") && *getenv("SM_RUN_P1")) {   /* (driver 5.0 S2: the engine's own schedule, sm_week) */
+        char fn[512], *c;
+        size_t n;
+        if (strlen(getenv("SM_RUN_P1")) >= sizeof fn) die("SM_RUN_P1=WINH:S");
+        if (!(c = strrchr(strcpy(fn, getenv("SM_RUN_P1")), ':'))) die("SM_RUN_P1=WINH:S");
+        *c++ = 0;
+        p1_S = (uint32_t)atoi(c);
+        p1_winh = slurp(fn, &n);
+        if (n % 4u) die("SM_RUN_P1: WINH not 4 B a home");
+        p1_nh = (uint32_t)(n / 4u);
+        if (hum || league) die("P1: no test humans, no league driver");
+        p1_run(&w, &a, &mv, ev, nev, start, seasons, fm, ft);
+        nev = 0;
+    }
     for (iev = 0; iev < nev; iev++) {           /* oracle_i.run()'s order, as the SMT2 file gives it (C6) */
         Ev *e = &ev[iev];
         const SmTable *st = e->t;
