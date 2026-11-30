@@ -349,7 +349,8 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                 if (s->h.engine_min < SWC_VERSION_NT5) return SWC_E_RESERVED;
                 if (k->from < 1 || k->from > SWC_STORED_MAX || k->rank_lo < 1 || k->rank_hi < k->rank_lo || k->rank_hi > SWC_STORED_FINAL_OVERALL_N ||
                     k->count != k->rank_hi - k->rank_lo + 1) return SWC_E_RANGE;
-                if (k->league != 0xFFFF || k->pos_mask) return SWC_E_RESERVED;
+                if ((k->league != 0xFFFF && k->league >= s->ncomps) || !k->pos_mask) return SWC_E_RANGE;   /* (GAP-10 (a), MC 30/11: the source comp
+                                                                    0xFFFF = this one, else a comp of the spec; pos_mask = the add, signed seasons, never 0) */
             } else if (k->kind == SWC_KOEN_FIXED) {
                 if (k->rank_lo < 1 || k->count != 1) return SWC_E_RANGE;
                 if (k->league != 0xFFFF || k->pos_mask || k->rank_hi) return SWC_E_RESERVED;

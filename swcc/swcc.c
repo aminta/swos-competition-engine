@@ -80,6 +80,7 @@ typedef struct {
     int cur_ci;                 /* the competition being compiled (index) */
     int cur_rw_lo, cur_rw_hi, cur_link;     /* participants from "link" + rank_window "A-B" (GAP-1b): the window, the first source competition (index, -1 none) */
     int cur_band_kind, cur_band_lo, cur_band_hi;   /* participants from "rank_band" (GAP-10): the stored kind of the previous edition, places lo..hi */
+    int cur_band_comp, cur_band_add;               /* (GAP-10 (a), MC 30/11): the source comp (0xFFFF = this one) + the edition map add (signed seasons, never 0) */
     int cur_conf, cur_from_confed, nexcl;   /* the competition being compiled: its confederation (CONFS index), participants.from "confed", the excluded nations' slots */
     uint16_t excl[24];
     int nwm;                    /* window_mds ranges seen (GAP-3): one per (confederation, window, stage), checked for overlap at the end */
@@ -709,6 +710,45 @@ static int stored_kind(const char *s)          /* "prev.<name>" -> SWC_STORED_* 
     if (strncmp(s, "prev.", 5)) return 0;
     if (!strcmp(s + 5, "final_overall")) return SWC_STORED_FINAL_OVERALL;
     return 0;
+}
+/* GAP-10 (a), MC 30/11: a rank_band's source. "prev.<kind>" = THIS competition's previous edition: comp 0xFFFF, add = -period (the
+   competition's or the spec's template period, years = seasons; none = refused). "rank:<comp>@<add>.<kind>" = competition <comp> of this
+   spec, the edition `add` seasons from the reader's (signed, never 0: a comp reading its own running edition). 1 ok (*kind, *comp,
+   *add set), 0 an error reported. */
+static int band_source(C *c, JNode *sk, int ci, const char *path, int *kind, int *comp, int *add)
+{
+    const char *s = sk->str, *at, *dot;
+    char id[64];
+    long a;
+    if (!strncmp(s, "prev.", 5)) {
+        JNode *t = json_get(c->comps[ci], "template"), *pr;
+        if (!t) t = json_get(c->root, "template");
+        pr = t && t->type == J_OBJ ? json_get(t, "period") : NULL;
+        if (!(*kind = stored_kind(s))) { ERR(sk, path, "'stored': \"%s\": kinds: final_overall", s); return 0; }
+        if (!pr || pr->type != J_NUM || pr->num < 1 || pr->num > 8) {
+            ERR(sk, path, "'stored': \"prev.<kind>\" needs a template {period} (the previous edition is period seasons back; the add is -period)");
+            return 0;
+        }
+        *comp = 0xFFFF; *add = -(int)pr->num;
+        return 1;
+    }
+    if (strncmp(s, "rank:", 5) || !(at = strchr(s + 5, '@')) || !(dot = strchr(at, '.')) || at - (s + 5) < 1 || at - (s + 5) >= (long)sizeof id) {
+        ERR(sk, path, "'stored': \"prev.<kind>\" or \"rank:<comp>@<add>.<kind>\" (add: signed seasons, e.g. rank:nl@+2.final_overall)");
+        return 0;
+    }
+    memcpy(id, s + 5, (size_t)(at - (s + 5))); id[at - (s + 5)] = 0;
+    {   char num[16], kb[64], *e;
+        if (dot - at - 1 < 2 || dot - at - 1 >= (long)sizeof num || (at[1] != '+' && at[1] != '-')) {
+            ERR(sk, path, "'stored': rank:%s@<add>: the add is signed (+N / -N seasons)", id); return 0; }
+        memcpy(num, at + 1, (size_t)(dot - at - 1)); num[dot - at - 1] = 0;
+        a = strtol(num, &e, 10);
+        if (*e || !a || a < -127 || a > 127) { ERR(sk, path, "'stored': rank:%s@%s: the add is -127..127 seasons and never 0 (0 = the comp's own running edition)", id, num); return 0; }
+        snprintf(kb, sizeof kb, "prev.%s", dot + 1);
+        if (!(*kind = stored_kind(kb))) { ERR(sk, path, "'stored': rank:...%s: kinds: final_overall", dot); return 0; }
+    }
+    if ((*comp = find_comp(c, id)) < 0) { ERR(sk, path, "'stored': rank:%s: no competition \"%s\" in this spec", id, id); return 0; }
+    *add = (int)a;
+    return 1;
 }
 static int ranking_index(C *c, const char *id)
 {
@@ -2068,16 +2108,18 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             c->v4_used = 1;
         } else if (from && !strcmp(from->str, "rank_band")) {               /* GAP-10 (MC 26/11): places of a stored ranking of THIS competition's previous edition */
             JNode *sk = opt(c, parts, "stored", J_STR, p2), *pl = opt(c, parts, "places", J_STR, p2);
-            int a2, b2, kd = sk ? stored_kind(sk->str) : 0;
+            int a2, b2, kd = 0, bc = 0xFFFF, ba = 0;
             c->cur_band_kind = 0;
+            if (sk && !band_source(c, sk, ci, p2, &kd, &bc, &ba)) kd = -1;   /* (reported there) */
             if (!json_get(parts, "ref")) ref_check(c, NULL, p2, "rank_band");   /* required here (the band's rule); its shape is checked with the participants' ref below */
             if (!(rec.flags & SWC_CF_NATIONS)) ERR(from, p2, "'from': \"rank_band\" belongs to a nations competition");
-            else if (!sk || !kd) ERR(sk ? sk : parts, p2, "from \"rank_band\" needs 'stored': \"prev.<kind>\" (kinds: final_overall); the previous edition only, never an absolute id");
+            else if (kd < 0) ;
+            else if (!sk) ERR(parts, p2, "from \"rank_band\" needs 'stored': \"prev.<kind>\" or \"rank:<comp>@<add>.<kind>\" (kinds: final_overall); relative editions only, never an absolute id");
             else if (!pl || !positions(pl->str, &a2, &b2) || a2 < 1 || b2 < a2 || b2 > SWC_STORED_FINAL_OVERALL_N)
                 ERR(pl ? pl : parts, p2, "rank_band 'places' \"A-B\" inside 1-%d (the stored ranking's places)", SWC_STORED_FINAL_OVERALL_N);
             else if (teams && b2 - a2 + 1 != teams) ERR(pl, p2, "rank_band places %d-%d = %d nations, 'count' says %d", a2, b2, b2 - a2 + 1, teams);
             else if (nlist) ERR(nlist, p2, "'nations' and from \"rank_band\" are exclusive");
-            else { c->cur_band_kind = kd; c->cur_band_lo = a2; c->cur_band_hi = b2; c->v5_used = 1; }
+            else { c->cur_band_kind = kd; c->cur_band_lo = a2; c->cur_band_hi = b2; c->cur_band_comp = bc; c->cur_band_add = ba; c->v5_used = 1; }
         } else if (from && strcmp(from->str, "link")) ERR(from, p2, "'from' must be \"link\", \"confed\" or \"rank_band\" (entrants come from other competitions' outcomes / the confederation's ranking / a stored ranking)");
         c->cur_rw_lo = c->cur_rw_hi = 0; c->cur_link = -1;
         if (from && (rw = opt(c, parts, "rank_window", J_STR, p2))) {          /* "A-B": with a stage that has no entrants, the stage's WIN row (GAP-1b: next to the link's winners) */
@@ -2186,8 +2228,8 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
                 else s.teams = (uint16_t)nt_entrants(c, entrants, sp, 0, (int)(c->stag.n / sizeof(SwcStage)));   /* a later stage: its selectors say who plays */
                 entrants = NULL;
             } else if (!entrants && c->cur_band_kind && *nall == first_stage && (rec.flags & SWC_CF_NATIONS) && s.teams) {
-                put_koen(c, (int)(c->stag.n / sizeof(SwcStage)), SWC_KOEN_BAND, 0, c->cur_band_kind, 0xFFFF, c->cur_band_lo, c->cur_band_hi,
-                         c->cur_band_hi - c->cur_band_lo + 1, 0);   /* GAP-10: the band of the previous edition's stored ranking */
+                put_koen(c, (int)(c->stag.n / sizeof(SwcStage)), SWC_KOEN_BAND, c->cur_band_add & 0xFF, c->cur_band_kind, c->cur_band_comp,
+                         c->cur_band_lo, c->cur_band_hi, c->cur_band_hi - c->cur_band_lo + 1, 0);   /* GAP-10: the band of a stored ranking (its source + add) */
             } else if (!entrants && c->cur_from_confed && *nall == first_stage && (rec.flags & SWC_CF_NATIONS) && s.teams) {
                 put_window(c, (int)(c->stag.n / sizeof(SwcStage)), c->cur_conf, 1, s.teams, 0, c->excl, c->nexcl);   /* the whole confederation (count nations) */
             } else if (!entrants && c->cur_rw_lo && c->cur_link >= 0 && c->cur_conf >= 0 && *nall == first_stage && (rec.flags & SWC_CF_NATIONS) && s.teams) {

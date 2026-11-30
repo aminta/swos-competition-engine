@@ -154,7 +154,11 @@
     "season",
     "preset",
     "friendly"
-   ]
+   ],
+   "template": {
+    "period": 2,
+    "edition": 0
+   }
   }
  ],
  "_expect": "rank_band 'places' \"A-B\" inside 1-54"

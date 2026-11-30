@@ -93,6 +93,16 @@ Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/
 - A `league_phase` stage of nations carries its matches per team in `SwcStage.legs`; `fixtures` is "prefill" (the pinned real fixtures); "draw_swiss" is reserved and refused.
 - Compatibility of `sel`: until d9db2bd the KOEN last byte was a pad that every writer wrote 0 and `swc_spec_open` refused when not 0 (`SWC_E_RESERVED`), so no engine_min 3 spec can hold a non-zero pad: reusing it as `sel` keeps engine_min 3 (a reader of the old layout sees sel 0 for the first selector of a stage, the only value it ever met).
 
+## v5 stored-ranking bands (GAP-10, engine_min 5, MC 30/11)
+- KOEN kind 7 `SWC_KOEN_BAND`: places `rank_lo`..`rank_hi` (1..54, `count` = hi - lo + 1) of a stored ranking kept by the engine at an
+  edition's end. `from` = the stored kind (`SWC_STORED_*`: 1 = final_overall). `league` = the SOURCE competition: 0xFFFF = this one, else a
+  COMP index of the spec. `pos_mask` = add: the source edition's offset from the reading edition, a SIGNED byte in seasons, never 0 (0 would
+  be a competition reading its own running edition). `league` past the comps or add 0 -> `SWC_E_RANGE`; below v5 -> `SWC_E_RESERVED`.
+- swcc: participants `{"from": "rank_band", "stored": ..., "places": "lo-hi", "count": n}`. `"stored": "prev.<kind>"` = this competition's
+  previous edition: league 0xFFFF, add = -period of its `template` (the competition's, else the spec's; none = refused).
+  `"stored": "rank:<comp>@<add>.<kind>"` = competition `<comp>` of the spec, add a signed non-zero number of seasons (`+N` / `-N`, -127..127),
+  e.g. `rank:nl@-1.final_overall`. The spec never names an edition.
+
 ## v6 club cups of entry seats (CI-C, engine_min 6)
 - COMP flag `SWC_CF_SEATS` 0x40: a club cup whose entrants are ENTRY SEATS 1..N (the host maps seat -> club, e.g. from last season's
   tables). Never with `SWC_CF_NATIONS`; `nentr` 0. Its seats enter as KOEN `FIXED` rows: `from` = seat, `rank_lo` = its order in the

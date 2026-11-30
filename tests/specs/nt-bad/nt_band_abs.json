@@ -154,8 +154,12 @@
     "season",
     "preset",
     "friendly"
-   ]
+   ],
+   "template": {
+    "period": 2,
+    "edition": 0
+   }
   }
  ],
- "_expect": "from \"rank_band\" needs 'stored': \"prev.<kind>\""
+ "_expect": "'stored': \"prev.<kind>\" or \"rank:<comp>@<add>.<kind>\""
 }

@@ -253,19 +253,23 @@ static void po(const char *path)
     KROW(SWC_KOEN_WIN, 0, 3, 0, 14, 35, 22, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);            /* league */
     KROW(SWC_KOEN_WIN, 0, 3, 0xFFFF, 14, 35, 22, 0, 1); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);       /* engine_min 3 */
     KROW(SWC_KOEN_SKIP, 0, 5, 0xFFFF, 1, 0, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);            /* a SKIP with no WIN selector */
-    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 1, 18, 18, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);       /* BAND under engine_min 5 */
+    KROW(SWC_KOEN_BAND, 0xFE, 1, 0xFFFF, 1, 18, 18, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);    /* BAND under engine_min 5 */
     KROW(8, 0, 5, 0xFFFF, 1, 0, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);                         /* KOEN kind 8 */
-    /* KOEN BAND (GAP-10, engine_min 5): places lo..hi of a stored kind of the previous edition, count = hi - lo + 1, hi <= 54 */
+    /* KOEN BAND (GAP-10, engine_min 5): places lo..hi of a stored kind of a relative edition (pos_mask = signed add, never 0; league = source comp, 0xFFFF = this one), count = hi - lo + 1, hi <= 54 */
 #define V5() do { SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT5); rehash(kotmp, n); } while (0)
-    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_OK);
-    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 37, 54, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_OK);         /* league D's band */
-    KROW(SWC_KOEN_BAND, 0, 2, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* stored kind 2: not in the registry */
-    KROW(SWC_KOEN_BAND, 0, 0, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* stored kind 0 */
-    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 38, 55, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);    /* past place 54 */
-    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 1, 18, 17, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* count off by one */
-    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 0, 18, 19, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* place 0 */
-    KROW(SWC_KOEN_BAND, 1, 1, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);  /* pos_mask */
-    KROW(SWC_KOEN_BAND, 0, 1, 0, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);       /* league */
+    KROW(SWC_KOEN_BAND, 0xFE, 1, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_OK);
+    KROW(SWC_KOEN_BAND, 0xFE, 1, 0xFFFF, 37, 54, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_OK);         /* league D's band */
+    KROW(SWC_KOEN_BAND, 0xFE, 2, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* stored kind 2: not in the registry */
+    KROW(SWC_KOEN_BAND, 0xFE, 0, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* stored kind 0 */
+    KROW(SWC_KOEN_BAND, 0xFE, 1, 0xFFFF, 38, 55, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);    /* past place 54 */
+    KROW(SWC_KOEN_BAND, 0xFE, 1, 0xFFFF, 1, 18, 17, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* count off by one */
+    KROW(SWC_KOEN_BAND, 0xFE, 1, 0xFFFF, 0, 18, 19, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);     /* place 0 */
+    KROW(SWC_KOEN_BAND, 0x02, 1, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_OK);       /* add +2: a later edition (cross-comp) */
+    KROW(SWC_KOEN_BAND, 0, 1, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);      /* add 0: its own running edition (MC 30/11) */
+    KROW(SWC_KOEN_BAND, 0xFE, 1, 0, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_OK);           /* source comp 0 (rank:<comp>@<add>) */
+    KROW(SWC_KOEN_BAND, 0xFE, 1, 0xFFFE, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);    /* source comp past ncomps */
+    KROW(SWC_KOEN_BAND, 0xFE, 1, 5, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_OK);            /* source comp 5: the last of the KO sample's 6 */
+    KROW(SWC_KOEN_BAND, 0xFE, 1, 6, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);       /* source comp 6 = ncomps: one past */
     TWIN(SWC_S_ROUN, 8, 4, 2, 0x0201, SWC_E_RANGE);                 /* PATHS legs 2 */
     TWIN(SWC_S_ROUN, 8, 4, 0, 3, SWC_E_RANGE);                      /* PATHS round 0 odd ties */
     TWIN(SWC_S_ROUN, 8, 5, 0, 2, SWC_E_RANGE);                      /* PATHS round 1 != half of round 0 */

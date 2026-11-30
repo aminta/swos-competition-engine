@@ -202,8 +202,10 @@ typedef struct { uint16_t comp, host_first, nhost, guest_first, nguest, pad; } S
    indices only, every reserved / pad / undefined bit 0 (swc_spec_open refuses others with SWC_E_RESERVED). */
 enum { SWC_KOEN_POS = 0, SWC_KOEN_RANK = 1, SWC_KOEN_BEST = 2, SWC_KOEN_FIXED = 3, SWC_KOEN_RESULT = 4, SWC_KOEN_WIN = 5, SWC_KOEN_SKIP = 6 };
 /* BAND (GAP-10, UNL 2028-29, engine_min 5, MC 26/11): the nations at places rank_lo..rank_hi (1-based, count = hi - lo + 1) of a STORED
-   ranking of THIS competition's PREVIOUS edition (relative: the spec never names an edition); from = the stored kind (SWC_STORED_*),
-   league 0xFFFF, pos_mask 0. The engine keys stored rankings (comp, edition, kind) in a versioned save section; one missing after the
+   ranking of a competition's edition RELATIVE to the reader's (the spec never names an edition); from = the stored kind (SWC_STORED_*),
+   league = the source competition (0xFFFF = this one; else a comp index of the spec), pos_mask = add: the source edition's season
+   offset from the reader's, a SIGNED byte in seasons, never 0 (0 = a comp reading its own running edition: SWC_E_RANGE; GAP-10 (a), MC
+   30/11). swcc: "prev.<kind>" = (0xFFFF, -template period), "rank:<comp>@<add>.<kind>" = (<comp>, add). The engine keys stored rankings (comp, edition, kind) in a versioned save section; one missing after the
    previous edition's season end is refused (never a default). */
 enum { SWC_KOEN_BAND = 7 };
 /* Stored ranking kinds: APPEND-ONLY registry (never renumber). swcc names them "prev.<name>". */
