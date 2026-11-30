@@ -1870,6 +1870,39 @@ static int promote(SmWorld *w, const SmTable *t, const uint32_t *tabi, const uin
     return SM_OK;
 }
 
+/* P1 (driver 5.0, MC 27/11 -b 8, ABI 13): the host's divisions instead of promote() - the game's next division of
+   every club (leaguesTableCopy after its season-end loop: play-offs, promedio, pgroups included). A club of an ending
+   country moves to divs[club] (counts, level); a change of level marks the place SM_PLACE_UP / _DOWN as promote()
+   does. sm_season_end_begin has checked divs (SM_E_DIVS) before any change. */
+static uint32_t level_of(const SmWorld *w, const SmCountry *co, int32_t div)
+{
+    uint32_t L;
+    for (L = 0; L < co->nl; L++) {
+        const SmLevel *lv = &w->lv[co->l0 + L];
+        if (div >= (int32_t)lv->d0 && div < (int32_t)(lv->d0 + lv->nd)) return L;
+    }
+    return co->nl;
+}
+static void host_divs(SmWorld *w, const uint8_t *bits, const uint16_t *divs)
+{
+    uint32_t i;
+    for (i = 0; i < w->nc; i++) {
+        SmClub *c = &w->cl[i];
+        const SmCountry *co;
+        uint32_t lo, ln;
+        if (c->lcountry >= w->nco || !(bits[c->lcountry >> 3] >> (c->lcountry & 7u) & 1u) || divs[i] == (uint16_t)c->div)
+            continue;
+        co = &w->co[c->lcountry];
+        lo = level_of(w, co, c->div), ln = level_of(w, co, divs[i]);
+        if (c->div >= 0) w->dv[co->d0 + c->div].count--;
+        w->dv[co->d0 + divs[i]].count++;
+        c->div = (int16_t)divs[i];
+        relevel(w, c);
+        if (ln < lo) c->place |= SM_PLACE_UP;
+        else if (ln > lo) c->place |= SM_PLACE_DOWN;
+    }
+}
+
 static int32_t transfer_share(const SmWorld *w, const SmClub *c, const int32_t *smed, uint32_t season)
 {
     int32_t r = squad_value_s(w, c, season) * 256 / smed[c->level];   /* (<= 32 x 24207 x 256: fits; no 64-bit division) */
@@ -1977,7 +2010,7 @@ static int age_one(SmWorld *w, SmSeasonEnd *s, uint32_t i, SmMoves *o)
 }
 
 int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t nt, const uint8_t *cset, uint32_t cs,
-                        int native, SwcArena *a)
+                        int native, const uint16_t *divs, SwcArena *a)
 {
     uint32_t mark, i, k;
     uint32_t *tabi;
@@ -2000,6 +2033,14 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
     for (i = 0; i < nt; i++)                     /* (a table of <= nc rows: its places below SM_PLACE_DOWN, deviation 2) */
         if (t[i].n > w->nc || t[i].country >= w->nco || t[i].local >= w->co[t[i].country].nd || !(bits[t[i].country >> 3] >> (t[i].country & 7u) & 1u))
             return SM_E_ARG;
+    if (divs)                                    /* (P1, ABI 13: every club; an ending country's in its divisions, any
+                                                    other club - no league, a country not ending - where it is) */
+        for (i = 0; i < w->nc; i++) {
+            const SmClub *c = &w->cl[i];
+            uint32_t co = c->lcountry;
+            if (co < w->nco && (bits[co >> 3] >> (co & 7u) & 1u) ? divs[i] >= w->co[co].nd : divs[i] != (uint16_t)c->div)
+                return SM_E_DIVS;
+        }
     if (w->cap - w->np < sm_room(w, 2)) return SM_E_FULL;       /* (before any change: the state is kept) */
     mark = a->used;
     tabi = swc_alloc(a, 4u * (w->ndv ? w->ndv : 1u));
@@ -2021,7 +2062,8 @@ int sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t n
             c->brand = (int16_t)b;
         }
     }
-    if ((e = promote(w, t, tabi, pts, gms, a))) goto out;   /* (the tables are the ending countries' only) */
+    if (divs) host_divs(w, bits, divs);         /* (P1: the game's divisions, no promote) */
+    else if ((e = promote(w, t, tabi, pts, gms, a))) goto out;   /* (the tables are the ending countries' only) */
     w->freed = 0;
     for (i = 0; i < SM_MKT_NCO / 8; i++) s->cset[i] = bits[i];
     s->native = native ? 1u : 0u; s->cs = (uint16_t)cs; s->pad = 0;
@@ -2260,8 +2302,8 @@ out:
     return e;
 }
 
-int sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, const uint8_t *cset, uint32_t cs, int native, SmMoves *o,
-                  SwcArena *a)
+int sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, const uint8_t *cset, uint32_t cs, int native,
+                  const uint16_t *divs, SmMoves *o, SwcArena *a)
 {
     SmSeasonEnd s;
     uint32_t mark;
@@ -2271,7 +2313,7 @@ int sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, const uint8_t *cset
     mark = a->used;
     s.smed = swc_alloc(a, 4u * (w->nkeys ? w->nkeys : 1u));
     if (!s.smed) return SM_E_NOMEM;
-    e = sm_season_end_begin(w, &s, t, nt, cset, cs, native, a);
+    e = sm_season_end_begin(w, &s, t, nt, cset, cs, native, divs, a);
     if (!e) e = sm_season_end_step(w, &s, 0, o, a);
     swc_reset(a, mark);
     return e;

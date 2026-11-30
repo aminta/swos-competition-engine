@@ -499,11 +499,67 @@ static uint8_t e_cset[SM_MKT_NCO / 8];
 static uint32_t e_cs;
 static int e_native;
 static uint8_t c6buf[SM_MKT_NCO];               /* SmWorld.c6 (the exe's: SmMktHost.c6_season) */
+/* SM_RUN_DIVS=FILE (P1, ABI 13; the Mod's smw.py --divs): the host's divisions of each season end, one line an 'E'
+   event in order - "E season nc" and nc divisions (-1: none) - given to sm_season_end(_begin) instead of the
+   promotions (dp-: promote's own, logged by the plain run: the plain goldens; dv-: oracle_i.p1_swap's trades).
+   SM_RUN_DIVS_RED=1 (red twin): read, then not given (NULL: the promotions). SM_RUN_DIVS_TEST=1: at the first season end, before the real begin, refused divisions (a division past the
+   country's, a club with no league given one) - SM_E_DIVS and nothing changed. */
+static FILE *divs_f;
+static uint16_t *divs_buf;
+static const uint16_t *e_divs;
+static uint32_t divs_n, divs_moved, divs_tests;
+static int divs_test;
+static SmSeasonEnd se_t;                         /* (the refusals' begin: never opened) */
+
+/* SM_RUN_DRAIN=1 (driver 5.0 S1, MC 27/11 -b 9 = Q3): the exe's drain. Every window / season-end / weeks step writes
+   into a fresh out (n = 0; room: what the host log has left, or SM_RUN_DRAIN_MAX entries) and the host appends it to
+   its log: the engine never sees an earlier slice's moves (sm_note_move's block stays the host's whole unpublished
+   log). The peak per slice is reported for windows and season ends apart; SM_RUN_DRAIN_MAX=K: a slice past K entries
+   ends the run (SM_E_MOVES), so a passing run proves K. SM_RUN_DRAIN_RED=1 (red twin): the first non-empty drain
+   loses its last move - the goldens must differ. */
+static int drain, drain_red, drain_lost;
+static uint32_t drain_max, pk_win, pk_se, dr_slices, dr_empty;
+static void drain_in(SmMoves *mv, SmMoves *sl)
+{
+    sl->m = mv->m + mv->n;
+    sl->n = 0;
+    sl->max = mv->max - mv->n;
+    if (drain_max && drain_max < sl->max) sl->max = drain_max;
+}
+static int drain_out(SmMoves *mv, const SmMoves *sl, uint32_t *pk, int e)
+{
+    if (e == SM_E_MOVES) { fprintf(stderr, "sm_run: drain: a slice past %u moves (SM_E_MOVES)\n", sl->max); exit(1); }
+    if (sl->n > *pk) *pk = sl->n;
+    dr_slices++;
+    dr_empty += !sl->n;
+    mv->n += sl->n;
+    if (drain_red && !drain_lost && sl->n) { mv->n--; drain_lost = 1; }
+    return e;
+}
+static int win_step(SmWorld *w, SmWin *s, uint32_t b, SmMoves *mv, SwcArena *a)
+{
+    SmMoves sl;
+    if (!drain) return sm_window_step(w, s, b, mv, a);
+    drain_in(mv, &sl);
+    return drain_out(mv, &sl, &pk_win, sm_window_step(w, s, b, &sl, a));
+}
+static int se_step(SmWorld *w, SmSeasonEnd *s, uint32_t b, SmMoves *mv, SwcArena *a)
+{
+    SmMoves sl;
+    if (!drain) return sm_season_end_step(w, s, b, mv, a);
+    drain_in(mv, &sl);
+    return drain_out(mv, &sl, &pk_se, sm_season_end_step(w, s, b, &sl, a));
+}
 
 static int call(SmWorld *w, int what, uint32_t s, const SmTable *t, uint32_t nt, SmMoves *mv, SwcArena *a)
 {
+    SmMoves sl;
     mv->n = 0;
-    return what == 2 ? sm_season_end(w, t, nt, e_cset, e_cs, e_native, mv, a) : sm_window(w, what, 2 * s + (uint32_t)what, mv, a);
+    if (!drain)
+        return what == 2 ? sm_season_end(w, t, nt, e_cset, e_cs, e_native, e_divs, mv, a) : sm_window(w, what, 2 * s + (uint32_t)what, mv, a);
+    drain_in(mv, &sl);                           /* (one call = one slice) */
+    return drain_out(mv, &sl, what == 2 ? &pk_se : &pk_win, what == 2 ? sm_season_end(w, t, nt, e_cset, e_cs, e_native, e_divs, &sl, a)
+                                                                    : sm_window(w, what, 2 * s + (uint32_t)what, &sl, a));
 }
 
 /* SM_RUN_PIDMAP=V1:V2 (before sm_init; tests/market/sample/PIDMAP.W5 and PIDMAP-v2.W5, pidmap.py on the sample world):
@@ -619,13 +675,13 @@ static void wk_event(SmWorld *w, const Ev *e, SmMoves *mv, SwcArena *a, FILE *fm
     if (e->type == 'S') {
         if (e->upto > wt[k].nbuy) die("SMT2: a step past the buyers");
         while (wt[k].next < e->upto || w->open == 3) {
-            if ((r = sm_window_step(w, &wt[k], 1, mv, a)) != SM_MORE) { fprintf(stderr, "sm_run: weeks: a step: %d\n", r); exit(1); }
+            if ((r = win_step(w, &wt[k], 1, mv, a)) != SM_MORE) { fprintf(stderr, "sm_run: weeks: a step: %d\n", r); exit(1); }
             wk_steps++;
         }
         moves(fm, mv); wk_tot += mv->n;
         return;
     }
-    check(sm_window_step(w, &wt[k], 0, mv, a), "weeks: the close");
+    check(win_step(w, &wt[k], 0, mv, a), "weeks: the close");
     moves(fm, mv); wk_tot += mv->n;
     trace(ft, wt[k].kind ? "winter" : "summer", e->season, wk_tot - wt_mv0[k], w);
     off = (uint32_t)(wt[k].order - wk_order), n = wt[k].nbuy;   /* (the packed orders: the later runs shift down) */
@@ -690,7 +746,7 @@ static void open_test(SmWorld *w, SwcArena *a)
     }
     e1 = sm_compact(w, &d);
     e2 = sm_window_begin(w, &w2, 0, 1, 0, 0, a);
-    e3 = sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, a);
+    e3 = sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, 0, a);
     if ((w->open == 2 || w->open == 3) && w->np) e4 = sm_note_move(w, w->pl[0].pid, SM_FA, 0, w->pl[0].club, 0);
     if (w->open == 3 && w->human && sm_note_new(w, w->human - 1u, 1, 1970, 0, 100, 0) != SM_E_OPEN) e4 = -101;
     if (league) { SmLeague l2 = lg; l2.phase = 0; if (sm_league_begin(w, &l2, 0, 0) != SM_E_OPEN) e4 = -100; }
@@ -1340,7 +1396,7 @@ static void ageing_test(uint64_t seed)
             check(sm_init(&x.w, seed, (uint8_t)pr, 1, &x.a), "ageing test: sm_init");
             check(sm_window(&x.w, 0, 2, &x.mv, &x.a), "ageing test: a window");
             x.w.ageing = SM_AGEING_UNSET;
-            e = sm_season_end_begin(&x.w, &x.se, 0, 0, 0, x.w.season, 1, &x.a);
+            e = sm_season_end_begin(&x.w, &x.se, 0, 0, 0, x.w.season, 1, 0, &x.a);
             if (e != SM_E_ARG || x.w.open) die("ageing test: sm_season_end_begin took UNSET");
             x.w.ageing = (uint8_t)ag;
             x.mv.n = 0;
@@ -1380,7 +1436,7 @@ static void full_se(SmWorld *w, SmMoves *mv, SwcArena *a, int begin, const SmTab
         }
         w->cap = w->np + (uint32_t)(SM_YOUTH_MIN + SM_YOUTH_N - 1) * n - 1;
     }
-    e = begin ? sm_season_end_begin(w, &se, t, nt, e_cset, e_cs, e_native, a) : sm_season_end_step(w, &se, se_budget, mv, a);
+    e = begin ? sm_season_end_begin(w, &se, t, nt, e_cset, e_cs, e_native, e_divs, a) : sm_season_end_step(w, &se, se_budget, mv, a);
     sm_hash(w, &hp2, &hc2);
     if (e != SM_E_FULL || hp2 != hp || hc2 != hc || w->np != np || mv->n != nmv || a->used != used || w->next_pid != nx ||
         w->lst_np != lnp || w->season != season || memcmp(&keep_, &se, sizeof se)) {
@@ -1396,7 +1452,7 @@ static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, Swc
     int e, first = 1, first_more = 1;
     mv->n = 0;
     if (full) full_se(w, mv, a, 1, t, nt);
-    if ((e = sm_season_end_begin(w, &se, t, nt, e_cset, e_cs, e_native, a))) return e;
+    if ((e = sm_season_end_begin(w, &se, t, nt, e_cset, e_cs, e_native, e_divs, a))) return e;
     do {
         if (full && first) full_se(w, mv, a, 0, t, nt);
         first = 0;
@@ -1404,7 +1460,7 @@ static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, Swc
         {
             uint32_t p0 = se.phase, g0 = se.grp, n0 = se.next, m0 = mv->n;
             clock_t t0 = clock();
-            e = sm_season_end_step(w, &se, se_budget, mv, a);
+            e = se_step(w, &se, se_budget, mv, a);
             if (prof) fprintf(stderr, "prof se %u: %u/%u/%u .. %u/%u/%u moves %u %.3f ms\n", e_cs, p0, g0, n0, se.phase, se.grp,
                               se.next, mv->n - m0, (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC);
         }
@@ -1442,7 +1498,7 @@ static void seopen_test(SmWorld *w, SwcArena *a, const Ev *e)
                                                     close, promotions or not) */
     for (i = 0; i < w->nc; i++) lv0[i] = w->cl[i].level;
     m0 = mv.n;
-    check(sm_season_end_begin(w, &se, e->t, e->nt, e_cset, e_cs, e_native, a), "seopen test: sm_season_end_begin");
+    check(sm_season_end_begin(w, &se, e->t, e->nt, e_cset, e_cs, e_native, 0, a), "seopen test: sm_season_end_begin");
     if ((r = sm_season_end_step(w, &se, 1, &mv, a)) != SM_MORE || w->open != 2 || w->nwin != 1)
         { fprintf(stderr, "sm_run: seopen test: one slice: %d, open %u, nwin %u\n", r, w->open, w->nwin); exit(1); }
     mkt_test = 1;
@@ -1705,7 +1761,7 @@ static void loanrec_test(SmWorld *w, SwcArena *a)
            season end, NAME.MKT saved and read back after the roll: still there, the lender still closed; the close drops
            them all. Red twin SM_RUN_LNROLL_RED=1: the roll's compaction (the VOIDs dropped after the season end) FAILs */
         uint32_t s0 = w->season, mark = a->used;
-        check(sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, a), "loanrec test: the roll's begin");
+        check(sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, 0, a), "loanrec test: the roll's begin");
         while ((r = sm_season_end_step(w, &se, 0, &mv, a)) == SM_MORE) {}
         check(r, "loanrec test: the roll");
         if (w->season != s0 + 1u || w->open != 1 || w->nwin != 1) {
@@ -1747,11 +1803,11 @@ static void loanrec_test(SmWorld *w, SwcArena *a)
         for (i = 0; i <= w->nc; i++) rows[3 * i] = (uint16_t)(i % w->nc);
         t1.country = 0, t1.local = 0, t1.n = (uint16_t)(w->nc + 1u), t1.rows = rows;
         sm_hash(w, &hp, &hc);
-        e1 = sm_season_end_begin(w, &s2, &t1, 1, 0, w->season, 1, a);
+        e1 = sm_season_end_begin(w, &s2, &t1, 1, 0, w->season, 1, 0, a);
         {   /* (the world at SM_SEASON_MAX: cs = its season, refused for the season after it only) */
             uint32_t s0 = w->season;
             w->season = SM_SEASON_MAX;
-            e2 = sm_season_end_begin(w, &s2, 0, 0, 0, SM_SEASON_MAX, 1, a);
+            e2 = sm_season_end_begin(w, &s2, 0, 0, 0, SM_SEASON_MAX, 1, 0, a);
             if (w->season != SM_SEASON_MAX) die("loanrec test: cs SM_SEASON_MAX changed the season");
             w->season = s0;
         }
@@ -1762,7 +1818,7 @@ static void loanrec_test(SmWorld *w, SwcArena *a)
             exit(1);
         }
         t1.n = 1;
-        if ((e3 = sm_season_end_begin(w, &s2, &t1, 1, 0, w->season, 1, a)) != SM_OK) {
+        if ((e3 = sm_season_end_begin(w, &s2, &t1, 1, 0, w->season, 1, 0, a)) != SM_OK) {
             fprintf(stderr, "sm_run: loanrec test: the control (a table of 1 row): %d\n", e3);
             exit(1);
         }
@@ -1886,7 +1942,7 @@ static int sliced(SmWorld *w, int what, uint32_t s, SmMoves *mv, SwcArena *a, in
         {
             uint32_t n0 = win.next, m0 = mv->n;
             clock_t t0 = clock();
-            e = sm_window_step(w, &win, b, mv, a);
+            e = win_step(w, &win, b, mv, a);
             if (prof) fprintf(stderr, "prof w%u buyers %u..%u/%u moves %u %.3f ms\n", wno, n0, win.next, win.nbuy,
                               mv->n - m0, (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC);
         }
@@ -2001,7 +2057,7 @@ static void leg(SmWorld *w, int l, const uint8_t *cset, SwcArena *a)
         if (e == SM_MORE) {
             uint32_t hp, hc, hp2, hc2;
             sm_hash(w, &hp, &hc);
-            if (sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, a) != SM_E_OPEN) die("season end begin in a leg: SM_E_OPEN wanted");
+            if (sm_season_end_begin(w, &se, 0, 0, 0, w->season, 1, 0, a) != SM_E_OPEN) die("season end begin in a leg: SM_E_OPEN wanted");
             sm_hash(w, &hp2, &hc2);
             if (hp != hp2 || hc != hc2) die("season end begin in a leg changed the state");
             nopen++;
@@ -2068,6 +2124,41 @@ static void skills_dump(const char *tp, const char *op, const char *outp)
         || sm_q_skills(0, 1, 0, 0, r) != SM_E_ARG || sm_gen_pos(4, 0, cnt) != SM_E_ARG) die("skills: a bad call accepted");
     fclose(f);
     exit(0);
+}
+
+static void divs_read(SmWorld *w, uint32_t s, const SmTable *st, uint32_t snt, SwcArena *a)
+{
+    unsigned se, nc, i;
+    int d;
+    if (fscanf(divs_f, " E %u %u", &se, &nc) != 2 || se != s || nc != w->nc) die("SM_RUN_DIVS: a line's season / nc");
+    for (i = 0; i < nc; i++) {
+        if (fscanf(divs_f, "%d", &d) != 1 || d < -1 || d > 0xFFFE) die("SM_RUN_DIVS: a division");
+        divs_buf[i] = (uint16_t)d;
+        divs_moved += divs_buf[i] != (uint16_t)w->cl[i].div;
+    }
+    divs_n++;
+    e_divs = getenv("SM_RUN_DIVS_RED") && *getenv("SM_RUN_DIVS_RED") == '1' ? 0 : divs_buf;   /* (red twin: the divisions
+                                                    read and dropped - the promotions run; dv- must then differ) */
+    if (divs_test && divs_n == 1) {             /* the refusals: SM_E_DIVS, the state as it was */
+        uint32_t hp, hc, hp2, hc2, k, np = w->np, open = w->open, used = a->used, bad = 0;
+        uint16_t keep;
+        sm_hash(w, &hp, &hc);
+        for (k = 0; k < 2; k++) {
+            uint32_t c;
+            for (c = 0; c < w->nc && (k ? w->cl[c].lcountry < w->nco : w->cl[c].lcountry >= w->nco); c++) {}
+            if (c == w->nc) continue;            /* (k 1: a club with no league - the sample's pool) */
+            keep = divs_buf[c];
+            divs_buf[c] = k ? 0 : w->co[w->cl[c].lcountry].nd;   /* (a division past the country's / one for a
+                                                                       club with no league) */
+            if (sm_season_end_begin(w, &se_t, st, snt, e_cset, e_cs, e_native, divs_buf, a) != SM_E_DIVS) bad = 1;
+            divs_buf[c] = keep;
+            sm_hash(w, &hp2, &hc2);
+            if (bad || hp2 != hp || hc2 != hc || w->np != np || w->open != open || a->used != used)
+                die("divs test: a refused division changed the state, or was taken");
+            divs_tests++;
+        }
+        if (divs_tests < 2) die("divs test: no club with no league to try");
+    }
 }
 
 int main(int argc, char **argv)
@@ -2240,6 +2331,14 @@ int main(int argc, char **argv)
         fclose(f);
         if (!hum) hum = malloc(sizeof *hum);
     }
+    if (getenv("SM_RUN_DIVS") && *getenv("SM_RUN_DIVS")) {
+        if (!(divs_f = fopen(getenv("SM_RUN_DIVS"), "r")) || !(divs_buf = malloc(2u * nc + 2u))) die(getenv("SM_RUN_DIVS"));
+        divs_test = getenv("SM_RUN_DIVS_TEST") && *getenv("SM_RUN_DIVS_TEST") == '1';
+        se_t.smed = malloc(4u * (w.nkeys ? w.nkeys : 1u));
+    }
+    drain = getenv("SM_RUN_DRAIN") && *getenv("SM_RUN_DRAIN") == '1';
+    drain_red = drain && getenv("SM_RUN_DRAIN_RED") && *getenv("SM_RUN_DRAIN_RED") == '1';
+    drain_max = getenv("SM_RUN_DRAIN_MAX") ? (uint32_t)atoi(getenv("SM_RUN_DRAIN_MAX")) : 0u;
     se_budget = getenv("SM_RUN_SE_BUDGET") ? (uint32_t)atoi(getenv("SM_RUN_SE_BUDGET")) : budget;
     se.smed = malloc(4u * (w.nkeys ? w.nkeys : 1u));
     win.order = malloc(2u * nc);
@@ -2349,6 +2448,7 @@ int main(int argc, char **argv)
             memcpy(e_cset, e->cset, sizeof e_cset);
             e_cs = s;
             e_native = e->kind;
+            if (divs_f) divs_read(&w, s, st, snt, &a);
             step(&w, 2, s, st, snt, &mv, &a);
             wk_tot += mv.n;                      /* (row 13: a window's trace counts every move since its begin) */
             moves(fm, &mv); trace(ft, e->kind ? "season-end" : "country-end", s, mv.n, &w);
@@ -2404,6 +2504,11 @@ int main(int argc, char **argv)
     if (full_test) fprintf(stderr, ", %u SM_E_FULL calls kept the state (room max: window %u, season end %u)", nfull,
                            roommax[0], roommax[1]);
     if (full_test && nfullnew) fprintf(stderr, ", %u sm_note_new at cap kept it", nfullnew);
+    if (divs_f) fprintf(stderr, ", host divisions at %u season ends (%u clubs moved by them)%s", divs_n, divs_moved,
+                        divs_test ? ", 2 refusals (SM_E_DIVS) kept the state" : "");
+    if (drain) fprintf(stderr, ", drain: %u slices (%u empty), peak per slice window %u / season end %u moves (SM_MOVES_MAX "
+                       "%u%s)%s", dr_slices, dr_empty, pk_win, pk_se, SM_MOVES_MAX, drain_max ? ", out capped" : "",
+                       drain_red ? (drain_lost ? ", RED: one move lost" : ", RED: nothing to lose") : "");
     fprintf(stderr, "\n");
     return 0;
 }

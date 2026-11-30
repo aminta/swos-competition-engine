@@ -318,7 +318,8 @@ typedef struct {
 
 enum { SM_AGEING_UNSET = 0, SM_AGEING_NO = 1, SM_AGEING_SI = 2 };   /* SmWorld.ageing (ABI 7) */
 
-enum { SM_MORE = 1, SM_OK = 0, SM_E_ARG = -1, SM_E_NOMEM = -2, SM_E_FULL = -3, SM_E_MOVES = -4, SM_E_STATE = -5, SM_E_OPEN = -6 };
+enum { SM_MORE = 1, SM_OK = 0, SM_E_ARG = -1, SM_E_NOMEM = -2, SM_E_FULL = -3, SM_E_MOVES = -4, SM_E_STATE = -5, SM_E_OPEN = -6,
+       SM_E_DIVS = -7 };   /* (ABI 13: the host's divisions refused - sm_season_end_begin, nothing changed) */
 
 /* the loan record's one writer (loans 2b, MC 24/11 (c): the limits checked here, not only in comments): SM_E_ARG and
    *l untouched when a value does not fit its field - pid > SM_LN_PID_MAX, arg > SM_LN_ARG_MAX, a price not a multiple
@@ -418,12 +419,18 @@ const uint8_t *sm_game_rec(const SmWorld *w, uint32_t pid);
    are the only value that depends on the order of the ends. SM_E_ARG: a country twice, a table of a country not in
    cset, a bad cs; without c6 only native ends with cset NULL. */
 int  sm_season_end(SmWorld *w, const SmTable *t, uint32_t nt, const uint8_t *cset, uint32_t cs, int native,
-                   SmMoves *out, SwcArena *a);
+                   const uint16_t *divs, SmMoves *out, SwcArena *a);
 /* the same season end in slices: begin (everything that reads the tables: places, brands, promotions; SM_E_FULL as
    sm_season_end), then step until SM_OK, each step about `budget` units (SM_SE_W_*; one item at least; 0: all).
-   Any budgets give the moves and hashes of sm_season_end; the tables are not needed after the begin. */
+   Any budgets give the moves and hashes of sm_season_end; the tables are not needed after the begin.
+   divs (ABI 13, P1: driver 5.0, MC 27/11 -b 8): NULL - promotions from the tables (dv promoted / relegated) as before;
+   else the host's next division of every club (nc entries: the game's leaguesTableCopy after its season-end loop),
+   used INSTEAD of the promotions: a club of an ending country moves to divs[club] (a local division of its league
+   country; counts, level; a change of level marks its place SM_PLACE_UP / _DOWN as a promotion does), every other
+   club (no league country, a country not ending) must have its current division there (SM_NONE16: none). Any other
+   value: SM_E_DIVS, nothing changed. Places, streaks and brands still come from the tables. */
 int  sm_season_end_begin(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t nt, const uint8_t *cset,
-                         uint32_t cs, int native, SwcArena *a);
+                         uint32_t cs, int native, const uint16_t *divs, SwcArena *a);
 int  sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *out, SwcArena *a);
 /* the league driver: the divisions the host does not play (L->played[g] == 0, 2 clubs or more), a double round
    robin in two legs - leg 0 after the summer window, leg 1 after the winter one (the strengths are the leg begin's
@@ -568,7 +575,7 @@ int sm_htail_ok(const uint8_t *p, uint32_t n);    /* (ABI 12) 1: a host tail's T
    exe calls the market ONLY through this table (sm_abi, the image's first bytes), and the blob calls nothing in the
    exe: its data comes in as pointer arguments. SM_ABI_VERSION goes up with any change to the table or to a record
    the host shares (the sz_* fields let the loader check its own header against the blob's). */
-#define SM_ABI_VERSION 12u                /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
+#define SM_ABI_VERSION 13u                /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
                                              5: sm_init's season; 6: C6, the per-country season ends;
                                              7: item 3b's need slices (SmWin kn / nn / need, open 3), nnew, the
                                              ageing tri-state; NAME.MKT format 2;
@@ -584,7 +591,10 @@ int sm_htail_ok(const uint8_t *p, uint32_t n);    /* (ABI 12) 1: a host tail's T
                                              loan records 12 B;
                                              12: the host tail (MC 28/11): SmMktHost htail_len / htail_bad / htail,
                                              SmMkt hskip; NAME.MKT format 6, section HOSTX - format 5 read with no
-                                             tail) */
+                                             tail);
+                                             13: P1 (driver 5.0, MC 27/11 -b 8): season_end / season_end_begin take
+                                             the host's divisions (divs: one u16 a club, NULL = promote as before),
+                                             SM_E_DIVS) */
 typedef struct {
     uint32_t abi, size;                /* SM_ABI_VERSION, sizeof(SmAbi) */
     uint16_t sz[14];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
@@ -597,9 +607,9 @@ typedef struct {
     int  (*note_move)(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t from_seen, SmMoves *block);
     int  (*note_new)(SmWorld *w, uint32_t club, uint16_t nat, uint16_t born, uint8_t role, uint16_t q, uint32_t *pid);
     int  (*season_end)(SmWorld *w, const SmTable *t, uint32_t nt, const uint8_t *cset, uint32_t cs, int native,
-                       SmMoves *out, SwcArena *a);
+                       const uint16_t *divs, SmMoves *out, SwcArena *a);
     int  (*season_end_begin)(SmWorld *w, SmSeasonEnd *s, const SmTable *t, uint32_t nt, const uint8_t *cset,
-                             uint32_t cs, int native, SwcArena *a);
+                             uint32_t cs, int native, const uint16_t *divs, SwcArena *a);
     int  (*season_end_step)(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *out, SwcArena *a);
     int  (*league_begin)(SmWorld *w, SmLeague *L, int leg, const uint8_t *cset);
     int  (*league_step)(SmWorld *w, SmLeague *L, uint32_t budget, SwcArena *a);

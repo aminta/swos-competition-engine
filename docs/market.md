@@ -529,6 +529,60 @@ size, into a world that holds the shipped snapshot (sm_smw), a fresh arena and t
   every slice mode, NAME.MKT at every step (ln-wr: 6/6 caps refusals and loans unarmed at a mid-window end
   across save / load); sm_run checks the records' invariants and the caps at every trace point.
 
+## 5d. Driver 5.0, stage S1 (ABI 13): the host's divisions and the drain
+
+The 5.0 driver ends every country's season at the career's own season end (P1, Davide 27/11; MC 27/11 -b 8): the
+game simulates every division there (cseg_91D4D) and decides the next divisions itself (its play-offs, promedio,
+the Serie C / D regrouping). So the engine takes them instead of promoting by the tables:
+
+- `sm_season_end_begin(w, s, t, nt, cset, cs, native, divs, a)` and `sm_season_end(..., divs, out, a)`: `divs` NULL
+  = the promotions from the tables, as before (every golden byte-identical); else one u16 a club, the game's next
+  division (its leaguesTableCopy after the season-end loop). A club of an ending country moves to `divs[club]`
+  (the division counts, its level; a change of level marks its place `SM_PLACE_UP` / `_DOWN`, as a promotion
+  does: the loans' STAY_UP reads it). Every other club must be where it is (no league: `SM_NONE16`). Anything else:
+  `SM_E_DIVS` (-7), nothing changed. Places, streaks and brands still come from the tables.
+- Oracle: `oracle_i.HOST_DIVS` (the Mod's tools/cpumarket), `World.host_divs` (the same rule), and two test hosts
+  for `smw.py --divs`: `record` (the plain run, promote's divisions logged: files `dp-`, its goldens are the plain
+  ones) and `swap` (`p1_swap`: per country the last promoted club trades places with the best placed club left in
+  its old division, and two clubs trade divisions inside a level of two or more: files `dv-`, `golden-dv-`).
+  `divs-<tag>.txt` holds one line a season end (`E season nc` and the nc divisions, -1 none); `sm_run
+  SM_RUN_DIVS=` reads it.
+- Tests (sample): dp- calm / realistic and ln-dp- calm = the plain goldens byte for byte (the host's divisions
+  equal to the promotions change nothing); dv- calm / realistic and ln-dv- calm / realistic = golden-dv- (the
+  swaps: 240-260 clubs moved by the host over 20 season ends), in every slice mode of `make market-check`; at
+  the first season end two refused divisions (a division past the country's, one for a club with no league):
+  `SM_E_DIVS`, hashes, np, open and the arena unchanged. Red twin: dv- with the divisions read and dropped
+  (`SM_RUN_DIVS_RED=1`) FAILs.
+
+The drain (MC 27/11 -b 9, Q3): the exe gives every step a fresh `out` (n = 0) and appends what it got to its own
+log; the engine only appends to `out` and never reads an earlier slice's moves (`sm_note_move`'s `block` stays
+the host's whole unpublished log). `sm_run SM_RUN_DRAIN=1` does exactly that for every window, weeks and
+season-end step; the peaks per slice are on its last line, `SM_RUN_DRAIN_MAX=K` caps the slice's out at K entries
+(`SM_E_MOVES` ends the run: a passing run proves K). `make market-check`: drain at slices of 1 (+ FULLTEST), in
+random slices (fuzz), and capped at `SM_DRAIN_CAP` (512) with the exe's budgets (64 needs, season ends 4096
+units); red twin `SM_RUN_DRAIN_RED=1` (the first drain loses one move) FAILs.
+
+World 2026-27 (world5tm-43, 2,226 clubs, 60,680 players, seed 1, 20 seasons; the oracle's goldens, every run below
+exact with the drain), the largest slice in moves:
+
+| budget (window needs / season-end units) | calm | realistic | calm, loans | realistic, loans |
+|---|---|---|---|---|
+| 1 / 16384 | 27 / 2,100 | 16 / 2,956 | 26 / 3,002 | 16 / 5,161 |
+| 16 / 16384 | 27 / 2,100 | 23 / 2,956 | 26 / 3,002 | 23 / 5,161 |
+| 64 / 16384 | 30 / 2,100 | 59 / 2,956 | 33 / 3,002 | 64 / 5,161 |
+| 64 / 4096 | 30 / 1,741 | 59 / 2,315 | 33 / 2,728 | 64 / 4,734 |
+| 64 / 1024 | 30 / 1,024 | 59 / 1,024 | 33 / 2,701 | 64 / 4,734 |
+| one call (no slices) | 5,903 / 10,302 | 11,390 / 13,009 | 6,564 / 11,749 | 16,096 / 16,025 |
+
+- At the exe's budgets (64 / 4096) a slice fills at most 4,734 entries: 8,706 below `SM_MOVES_MAX` (13,440).
+- With loans the season end's floor is its loans phase (`SE_LOANS`): one item, every armed loan settled at once
+  (a LOAN_BUY / LOAN_END each, plus a release when the parent is over SM_SQUAD_MAX). Its bound is 2 x nln, so in
+  theory up to 2 x 8,192 (`SM_LOAN_MAX`), over `SM_MOVES_MAX`. Measured: 4,734.
+- One call per window or season end, as before the slices, needs more than `SM_MOVES_MAX` with loans on (16,096 /
+  16,025). The exe always slices.
+
+ABI 13 adds 532 B to MARKET.BIN (59,176 -> 59,708; 4,764 B left to `SM_BLOB_MAX`).
+
 ## 6. What it does not do (yet)
 
 - National teams, the human's loans (step 3), transfer fees spread over time, and wages as a separate account are
