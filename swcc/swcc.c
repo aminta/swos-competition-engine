@@ -746,6 +746,25 @@ static int band_source(C *c, JNode *sk, int ci, const char *path, int *kind, int
         snprintf(kb, sizeof kb, "prev.%s", dot + 1);
         if (!(*kind = stored_kind(kb))) { ERR(sk, path, "'stored': rank:...%s: kinds: final_overall", dot); return 0; }
     }
+    if (strchr(id, '/')) {                       /* row 55 (MC 30/11): "rank:<spec>/<comp>@<add>.<kind>" = competition <comp> of ANOTHER spec of
+                                                    the same NT build (the UNL 2028-29 league phase reads UNL 2026-27's record): league = 0x8000 |
+                                                    the string "<spec>/<comp>" (the adapter resolves it to that spec's plan index, or refuses); always
+                                                    an EARLIER edition (add < 0: the record exists only after the source edition's season end) */
+        char *sl = strchr(id, '/');
+        JNode *me = json_get(c->root, "id");
+        uint32_t off;
+        *sl = 0;
+        if (!id_ok(id, NULL) || !id_ok(sl + 1, NULL) || strchr(sl + 1, '/')) {
+            *sl = '/'; ERR(sk, path, "'stored': rank:%s: <spec>/<comp> are two ids", id); return 0; }
+        if (me && me->type == J_STR && !strcmp(me->str, id)) {
+            *sl = '/'; ERR(sk, path, "'stored': rank:%s: this spec's own competition: write rank:<comp>@<add>", id); return 0; }
+        *sl = '/';
+        if (a >= 0) { ERR(sk, path, "'stored': rank:%s@%+ld: another spec is read at an EARLIER edition only (add < 0)", id, a); return 0; }
+        if ((off = str_add(c, id)) >= 0x7FFF) { ERR(sk, path, "'stored': rank:%s: string table past 32 KB", id); return 0; }
+        *comp = (int)(0x8000u | off);
+        *add = (int)a;
+        return 1;
+    }
     if ((*comp = find_comp(c, id)) < 0) { ERR(sk, path, "'stored': rank:%s: no competition \"%s\" in this spec", id, id); return 0; }
     *add = (int)a;
     return 1;

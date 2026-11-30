@@ -102,6 +102,11 @@ Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/
   previous edition: league 0xFFFF, add = -period of its `template` (the competition's, else the spec's; none = refused).
   `"stored": "rank:<comp>@<add>.<kind>"` = competition `<comp>` of the spec, add a signed non-zero number of seasons (`+N` / `-N`, -127..127),
   e.g. `rank:nl@-1.final_overall`. The spec never names an edition.
+- Another spec's competition (row 55, MC 30/11: the UNL 2028-29 league phase reads UNL 2026-27's record):
+  `"stored": "rank:<spec>/<comp>@<add>.<kind>"`, e.g. `rank:nt.unl2627/nt.unl2627.ko@-2.final_overall`. `league` = 0x8000 | the string
+  table offset of `"<spec>/<comp>"` (the host's adapter resolves it to that spec's plan index, or refuses); always an EARLIER edition
+  (add < 0); this spec's own id is refused (write `rank:<comp>@<add>`). Reader: the offset starts a string with exactly one `/`, add < 0,
+  else `SWC_E_RANGE`. Editions are ABSOLUTE career seasons on the host (record = its first season, reader = its matchday 1's season).
 
 ## v6 club cups of entry seats (CI-C, engine_min 6)
 - COMP flag `SWC_CF_SEATS` 0x40: a club cup whose entrants are ENTRY SEATS 1..N (the host maps seat -> club, e.g. from last season's
