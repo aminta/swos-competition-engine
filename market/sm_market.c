@@ -2076,13 +2076,37 @@ out:
     return e;
 }
 
+/* MC 30/11 (driver 5.0 S1): every item of a season end has a bound on its moves - its units (SE_ITEM: the ageing's
+   player 1, a club's contract ends or money SM_SE_W_CLUB, a loan SM_SE_W_LOAN, the medians none) or, for the lists'
+   fills, SM_SE_FILL_LIMIT - so a slice of `budget` units appends at most max(budget, SM_SQUAD_CAP) + SM_SE_FILL_LIMIT
+   moves (docs/market.md 5d). SM_CHECKS builds check it after every item (SM_E_STATE); SM_RED_SEBOUND = its red twin
+   (a loan's bound 1, the units before the split: a loan's end + its parent's release FAILs it) */
+#if defined(SM_CHECKS) || defined(SM_RED_SEBOUND)
+#define SE_ITEM(b)  (ion = o->n, ib = (uint32_t)(b))
+#define SE_BOUND()  do { if (o->n - ion > ib) { e = SM_E_STATE; goto out; } } while (0)
+#else
+#define SE_ITEM(b)  ((void)0)
+#define SE_BOUND()  ((void)0)
+#endif
+#ifdef SM_RED_SEBOUND
+#define SE_LOAN_BOUND 1u
+#else
+#define SE_LOAN_BOUND SM_SE_W_LOAN
+#endif
+
 int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, SwcArena *a)
 {
     const SmProfile *pf;
     uint32_t mark, i, j, k, done = 0, cost;
+#if defined(SM_CHECKS) || defined(SM_RED_SEBOUND)
+    uint32_t ion, ib = 0;
+#endif
     int e = SM_OK;
     if (!w || !s || !o || !a || !s->smed) return SM_E_ARG;
     if (s->phase < SE_AGE || s->phase > SE_LOANS || w->open != 2) return SM_E_STATE;
+#if defined(SM_CHECKS) || defined(SM_RED_SEBOUND)
+    ion = o->n;                                  /* (outside any item: no move) */
+#endif
     pf = &sm_profiles[w->profile];
     if (w->cap - w->np < se_need(w, s)) return SM_E_FULL;   /* (the youngsters still to come, before any change) */
     mark = a->used;
@@ -2092,14 +2116,20 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
                                                     at this end; PLACE: final place < arg) or RIGHT taken (the player in
                                                     the borrower's XI and the cash): LOAN_BUY, the price paid, he stays;
                                                     else LOAN_END, back to the parent (over SM_SQUAD_MAX: its release).
-                                                    One item (MC: about nln units) */
-        uint32_t k = 0;
-        done += w->nln ? w->nln : 1u;
-        for (i = 0; i < w->nln; i++) {
+                                                    MC 30/11 (driver 5.0 S1): one item a loan, SM_SE_W_LOAN units (its
+                                                    moves: at most 2), sliced; s->next = the loans already gone through
+                                                    and kept - at every slice's end ln is compacted again (the settled
+                                                    ones out), so between two slices it is a valid table */
+        uint32_t k = s->next, nl = w->nln;
+        if (k > nl) { e = SM_E_STATE; goto out; }
+        for (i = k; i < nl; i++) {
             SmLoan l = w->ln[i];
             SmClub *b = &w->cl[l.borrower], *par = &w->cl[l.parent];
             uint32_t x = find_pid(w, SM_LN_PID(&l)), co = b->lcountry, kd = l.kind & SM_LK_KIND;
             int met = 0;
+            if (budget && done && done + SM_SE_W_LOAN > budget) break;
+            done += SM_SE_W_LOAN;
+            SE_ITEM(SE_LOAN_BOUND);
             if (!(l.kind & SM_LK_ARMED) || !(co < w->nco ? cset_has(s, co) : s->native)) { w->ln[k++] = l; continue; }
             if (kd == SM_LOAN_OBLIG_COND)
                 met = SM_LN_COND(&l) == SM_LC_STAY_UP ? !(b->place & SM_PLACE_DOWN)
@@ -2116,19 +2146,30 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
                 e = moves_add_s(o, w, s->cs, SM_K_LOAN_BUY, kd == SM_LOAN_RIGHT ? SM_R_RIGHT : SM_R_STAY_UP + SM_LN_COND(&l) - 1u,
                                 x, l.parent, l.borrower, SM_LN_PRICE(&l));
             } else {
-                if (par->n >= SM_SQUAD_CAP) { e = SM_E_STATE; goto out; }
+                if (par->n >= SM_SQUAD_CAP) { e = SM_E_STATE; break; }   /* (loan i kept: nothing moved) */
                 rem(w, b, x);
                 add(w, par, x);
                 w->pl[x].club = (int16_t)l.parent;
                 e = moves_add_s(o, w, s->cs, SM_K_LOAN_END, SM_R_RETURN, x, l.borrower, l.parent, 0);
                 if (!e && par->n > SM_SQUAD_MAX) e = release(w, par, o);
             }
-            if (e) { for (i++; i < w->nln; i++) w->ln[k++] = w->ln[i]; w->nln = k; goto out; }
+#if defined(SM_CHECKS) || defined(SM_RED_SEBOUND)
+            if (!e && o->n - ion > ib) e = SM_E_STATE;   /* (SE_BOUND, inside the loop: ln compacted below first) */
+#endif
+            if (e) { i++; break; }
         }
-        w->nln = k;
+        {   /* the loans not gone through yet follow the kept ones: ln valid again, nln the table's new size */
+            uint32_t j = k;
+            for (; i < nl; i++) w->ln[j++] = w->ln[i];
+            w->nln = j;
+        }
+        s->next = k;
+        if (e) goto out;
+        if (k < w->nln) { e = SM_MORE; goto out; }
         se_enter(w, s, 0);
     }
     for (;;) {
+        SE_BOUND();                              /* (the last item's moves within its bound) */
         if (s->phase == SE_AGE && s->next >= w->nc + (s->grp == SM_SE_NATIVE ? 1u : 0u)) {
             s->phase = SE_CONTRACT; s->next = 0;
             stream_s(&s->rng[0], w, s->cs, "cend", s->grp);
@@ -2163,6 +2204,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
                                                     youngster of the end), at most SM_SE_FILL_LIMIT in the end. Here,
                                                     after the lists' budget check: it runs once */
                 uint32_t nf = 0;
+                SE_ITEM(SM_SE_FILL_LIMIT);
                 for (i = 0; i < w->nc; i++) {
                     SmClub *c = &w->cl[i];
                     SwcRng gr;
@@ -2176,6 +2218,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
                     }
                 }
             }
+            SE_BOUND();
             if (w->lst) { if ((e = lists_build(w, w->lst, w->nl, a))) goto out; w->lst_np = w->np; }
             s->phase = 0;
             w->open = w->nwin ? 1u : 0u;         /* (row 13: the instances still open) */
@@ -2208,7 +2251,9 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             for (k = 0; k < nsub; k++) {
                 if (budget && done && done + 1u > budget) { e = SM_MORE; goto out; }
                 done++;
+                SE_ITEM(1);
                 if ((e = age_one(w, s, fa[k], o))) goto out;
+                SE_BOUND();
             }
             if (nsub < nfa) { e = SM_MORE; goto out; }
             swc_reset(a, mark);
@@ -2227,6 +2272,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
             cost = SM_SE_W_MEDIANS * (n ? n : 1u);
             if (budget && done && done + cost > budget) { e = SM_MORE; goto out; }
             done += cost;
+            SE_ITEM(0);
             key = swc_alloc(a, 2u * (n ? n : 1u));
             v = swc_alloc(a, 4u * (n ? n : 1u));
             if (!key || !v) { e = SM_E_NOMEM; goto out; }
@@ -2263,6 +2309,7 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
         } else cost = s->phase == SE_AGE ? (w->cl[i].n ? w->cl[i].n : 1u) : SM_SE_W_CLUB;
         if (budget && done && done + cost > budget) { e = SM_MORE; goto out; }
         done += cost;
+        SE_ITEM(cost);
         s->next++;
         if (s->phase == SE_AGE) {                /* ageing, retirements: its players in arrival order */
             SmClub *c = &w->cl[i];

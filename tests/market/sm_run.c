@@ -13,6 +13,7 @@
 #include <string.h>
 #include <time.h>
 #include "swosmarket.h"
+#include "sm_rules.h"                            /* (SM_SE_FILL_MAX: the season-end slice bound) */
 
 static unsigned char *buf;
 typedef struct {                                /* an SMT2 event: 'W' window / 'H' league half / 'E' season end; row 13:
@@ -1463,6 +1464,9 @@ static int sliced_se(SmWorld *w, const SmTable *t, uint32_t nt, SmMoves *mv, Swc
             e = se_step(w, &se, se_budget, mv, a);
             if (prof) fprintf(stderr, "prof se %u: %u/%u/%u .. %u/%u/%u moves %u %.3f ms\n", e_cs, p0, g0, n0, se.phase, se.grp,
                               se.next, mv->n - m0, (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC);
+            if (se_budget && (e == SM_OK || e == SM_MORE)   /* (MC 30/11: a slice's bound, docs/market.md 5d) */
+                && mv->n - m0 > (se_budget > SM_SQUAD_CAP ? se_budget : (uint32_t)SM_SQUAD_CAP) + SM_SE_FILL_MAX)
+                die("season end: a slice past max(budget, SM_SQUAD_CAP) + SM_SE_FILL_MAX moves");
         }
         if (e == SM_MORE && first_more) { first_more = 0; open_test(w, a); }
         if (e == SM_MORE && mkt_test) mkt_rt(w, a, mv, 0);

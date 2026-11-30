@@ -287,7 +287,8 @@ The winter window takes the same calls (kind 1). The season end has its own pair
 the tables are not needed after it) and `sm_season_end_step(budget)` through ageing and retirements,
 contract ends, the money medians (season + 1), youngsters and money, and the role lists. Its budget
 counts units (`SM_SE_W_*`: a player's ageing 1, a club's contract ends or money 48, the medians 24
-a club, the lists 1 a player; a step runs one item at least). Every draw there is a player's or a
+a club, the lists 1 a player, a loan of phase 6 2; a step runs one item at least; every item's moves within its
+units, section 5d). Every draw there is a player's or a
 club's own substream, so any slices give the same moves and hashes. Its state, `SmSeasonEnd`
 (phase, cursor, the squad-value medians), is one fixed save record `SM_SE_SAVE(nkeys)` = 8 +
 4·nkeys bytes (World 2026-27: 492 B). `w->open` says what is open between two slices (1 a window,
@@ -567,21 +568,30 @@ exact with the drain), the largest slice in moves:
 
 | budget (window needs / season-end units) | calm | realistic | calm, loans | realistic, loans |
 |---|---|---|---|---|
-| 1 / 16384 | 27 / 2,100 | 16 / 2,956 | 26 / 3,002 | 16 / 5,161 |
-| 16 / 16384 | 27 / 2,100 | 23 / 2,956 | 26 / 3,002 | 23 / 5,161 |
-| 64 / 16384 | 30 / 2,100 | 59 / 2,956 | 33 / 3,002 | 64 / 5,161 |
-| 64 / 4096 | 30 / 1,741 | 59 / 2,315 | 33 / 2,728 | 64 / 4,734 |
-| 64 / 1024 | 30 / 1,024 | 59 / 1,024 | 33 / 2,701 | 64 / 4,734 |
+| 1 / 16384 | 27 / 2,100 | 16 / 2,956 | 26 / 2,951 | 16 / 5,000 |
+| 16 / 16384 | 27 / 2,100 | 23 / 2,956 | 26 / 2,951 | 23 / 5,000 |
+| 64 / 16384 | 30 / 2,100 | 59 / 2,956 | 33 / 2,951 | 64 / 5,000 |
+| 64 / 4096 | 30 / 1,741 | 59 / 2,315 | 33 / 2,062 | 64 / 2,188 |
+| 64 / 1024 | 30 / 1,024 | 59 / 1,024 | 33 / 1,024 | 64 / 1,024 |
 | one call (no slices) | 5,903 / 10,302 | 11,390 / 13,009 | 6,564 / 11,749 | 16,096 / 16,025 |
 
-- At the exe's budgets (64 / 4096) a slice fills at most 4,734 entries: 8,706 below `SM_MOVES_MAX` (13,440).
-- With loans the season end's floor is its loans phase (`SE_LOANS`): one item, every armed loan settled at once
-  (a LOAN_BUY / LOAN_END each, plus a release when the parent is over SM_SQUAD_MAX). Its bound is 2 x nln, so in
-  theory up to 2 x 8,192 (`SM_LOAN_MAX`), over `SM_MOVES_MAX`. Measured: 4,734.
+- At the exe's budgets (64 / 4096) a slice fills at most 2,315 entries (realistic, no loans): 11,125 below
+  `SM_MOVES_MAX` (13,440).
+- The bound (MC 30/11): every season-end item has one on its moves - its units (`SE_ITEM`: a player's ageing 1, a
+  club's contract ends or money `SM_SE_W_CLUB` (a club: at most 32 moves), a loan `SM_SE_W_LOAN` = 2 (its LOAN_BUY /
+  LOAN_END, plus a release when the parent is over SM_SQUAD_MAX), the medians none) or, for the lists' fills,
+  `SM_SE_FILL_LIMIT`. A step runs items while they fit its budget (one at least), so a slice of `budget` units
+  appends at most max(budget, SM_SQUAD_CAP) + SM_SE_FILL_LIMIT moves: 4,352 at 4096, whatever the world or the
+  loans. SM_CHECKS builds check every item (`SM_E_STATE`), `sm_run` every slice; red twin `SM_RED_SEBOUND` (a loan's
+  bound 1 unit, as before the split: a loan's end with its parent's release) FAILs 16 of the 18 ln- sample runs.
+- The loans phase (`SE_LOANS`, 6) is sliced a loan at a time (S1's first version settled every armed loan in one
+  item: 2 x nln moves, in theory 2 x 8,192 = 16,384 > `SM_MOVES_MAX`). `SmSeasonEnd.next` = the loans gone through
+  and kept; ln is compacted at every slice's end, so NAME.MKT between two slices holds a valid table (the load
+  checks next <= nln in phase 6). Moves and hashes are the one call's in any slices (the goldens unchanged).
 - One call per window or season end, as before the slices, needs more than `SM_MOVES_MAX` with loans on (16,096 /
   16,025). The exe always slices.
 
-ABI 13 adds 532 B to MARKET.BIN (59,176 -> 59,708; 4,764 B left to `SM_BLOB_MAX`).
+ABI 13 adds 644 B to MARKET.BIN (59,176 -> 59,820, the loans' split +112 of it; 4,652 B left to `SM_BLOB_MAX`).
 
 ## 6. What it does not do (yet)
 

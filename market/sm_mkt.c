@@ -261,7 +261,7 @@ __attribute__((noinline)) static int done(SmMkt *s)                             
     case PH_SEH:
         pack(s->b, rec, f_se, NF(f_se), 1);
         return b[0] > 6 || b[1] > 1 || b[6] || b[7] || (s->se->grp != SM_SE_NATIVE && s->se->grp >= w->nco)
-               || s->se->next > (uint32_t)w->nc + 1u ? SM_E_ARG : SM_OK;
+               || s->se->next > (b[0] == 6 ? w->nln : (uint32_t)w->nc + 1u) ? SM_E_ARG : SM_OK;   /* (6: kept loans) */
     case PH_LGH:
         pack(s->b, rec, f_lg, NF(f_lg), 1);
         if (b[0] > 1 || b[1] > 1 || b[2] || b[3] || b[6] || b[7] || s->lg->next > w->ndv) return SM_E_ARG;

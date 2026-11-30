@@ -18,18 +18,22 @@ $(OUT)/sm_run_red_nohtail: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H)
 	$(CC) -std=c99 -O1 -g -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -DSM_RED_NOHTAIL -Imarket -Iformat -o $@ \
 	    tests/market/sm_run.c $(MARKET) $(FORMAT)
 
+$(OUT)/sm_run_red_sebound: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
+	$(CC) -std=c99 -O1 -g -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -DSM_RED_SEBOUND -Imarket -Iformat -o $@ \
+	    tests/market/sm_run.c $(MARKET) $(FORMAT)
+
 $(OUT)/market_i486/%.o: market/%.c $(MARKET_H) | $(OUT)
 	@mkdir -p $(OUT)/market_i486
 	$(CC) $(I486) -Imarket -Iformat -c -o $@ $<
 
 # the exe's drain (driver 5.0 S1, MC 27/11 -b 9): the out a slice gets at the exe's budgets (windows SM_WIN_BUDGET
 # needs, season ends 4096 units). The sample's largest slice is 508 moves (a season end; windows 75), so a cap of
-# 512 passes and proves the drain path; World 2026-27 (world5tm-43, 20 seasons): 64 / 4734 (docs/market.md 5d)
+# 512 passes and proves the drain path; World 2026-27 (world5tm-43, 20 seasons): 64 / 2315, loans 2188 (docs/market.md 5d)
 SM_DRAIN_BUDGET    ?= 64
 SM_DRAIN_SE_BUDGET ?= 4096
 SM_DRAIN_CAP       ?= 512
 
-market: $(OUT)/sm_run $(OUT)/sm_run_red_lnroom $(OUT)/sm_run_red_nohtail $(MARKET_I486)
+market: $(OUT)/sm_run $(OUT)/sm_run_red_lnroom $(OUT)/sm_run_red_nohtail $(OUT)/sm_run_red_sebound $(MARKET_I486)
 
 market-check: market $(OUT)/swc_i486.o
 	@sh tests/market/expect.sh --selftest
@@ -49,6 +53,7 @@ market-check: market $(OUT)/swc_i486.o
 	@SM_RUN_DRAIN=1 SM_RUN_DRAIN_MAX=$(SM_DRAIN_CAP) SM_RUN_BUDGET=$(SM_DRAIN_BUDGET) SM_RUN_SE_BUDGET=$(SM_DRAIN_SE_BUDGET) ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' 'market (drain into an out of $(SM_DRAIN_CAP) entries: windows in slices of $(SM_DRAIN_BUDGET), season ends of $(SM_DRAIN_SE_BUDGET)):' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-draincap
 	@if SM_CHECK_ONLY=calm-s1 SM_RUN_DRAIN=1 SM_RUN_DRAIN_RED=1 SM_RUN_BUDGET=7 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-drainred >/dev/null 2>&1; then echo "FAIL market drain red twin (a drain loses one move) PASSED"; exit 1; else echo "market drain red twin (the first drain loses one move): FAILs, as it must"; fi
 	@if SM_CHECK_ONLY=dv- SM_RUN_DIVS_RED=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-divsred >/dev/null 2>&1; then echo "FAIL market divs red twin (the host's divisions dropped) PASSED"; exit 1; else echo "market divs red twin (dv-: the host's divisions read and dropped, the promotions run): FAILs, as it must"; fi
+	@if SM_CHECK_ONLY=ln- ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run_red_sebound tests/market/sample $(OUT)/market-seboundred >/dev/null 2>&1; then echo "FAIL market season-end bound red twin (a loan's bound 1) PASSED"; exit 1; else echo "market season-end bound red twin (SM_RED_SEBOUND, ln-: a loan's bound 1 unit, its end + the parent's release FAIL it): FAILs, as it must"; fi
 	@ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market need cursors' '' sh tests/market/needcur.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-needcur
 	@SM_RUN_NNEW_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: nnew test' 'market nnew test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
 	@SM_RUN_GAME_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: game test' 'market game test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1

@@ -269,12 +269,14 @@ typedef struct {
    C6: the countries of cset in index order, then (native) the native group, each a group with phases 1-4 on its
    own substreams (seed, cs, purpose, the country index; the native group 0xFFFF); then 5. */
 typedef struct {
-    uint8_t  phase;                    /* 0: none open; 1 ageing, 2 contract ends, 3 money medians, 4 money, 5 lists */
+    uint8_t  phase;                    /* 0: none open; 1 ageing, 2 contract ends, 3 money medians, 4 money, 5 lists,
+                                          6 the loans' settle (first, 4.3) */
     uint8_t  native;                   /* 1: a native end (after the groups: drift, season + 1) */
     uint16_t cs;                       /* the career season it belongs to (season, or season - 1 after the native) */
     uint16_t grp;                      /* the group: a league country index, SM_SE_NATIVE */
     uint16_t pad;
-    uint32_t next;                     /* the next club (1, 2, 4; 1: nc = the native group's free agents) */
+    uint32_t next;                     /* the next club (1, 2, 4; 1: nc = the native group's free agents); 6: the
+                                          loans gone through and kept (ln[0, next)), the rest still to settle */
     SwcRng   rng[2];                   /* the group's streams where the last slice left them: 1 age, 2 cend, 4 ycnt
                                           + mkpl */
     uint8_t  cset[SM_MKT_NCO / 8];     /* the countries ending (a bit a league country index) */
@@ -287,6 +289,7 @@ typedef struct {
 #define SM_SE_W_CLUB            48     /* season-end units: a player's ageing 1, a club's contracts or money this */
 #define SM_SE_W_MEDIANS         24     /* (x clubs) */
 #define SM_SE_W_LISTS           1      /* (x players) */
+#define SM_SE_W_LOAN            2      /* (a loan of phase 6: its LOAN_BUY / LOAN_END + the parent's release; MC 30/11) */
 #define SM_SE_BUDGET            16384  /* units a slice (docs/market.md section 5: <= ~1 s at 13400 cycles) */
 /* the league driver's season (sm_league_begin / _step / _tables): the leagues the host does not play, host-owned and
    saved with the world (SM_LG_SAVE(nc) bytes) - it lives from the first leg's begin to the season's tables. C6: each
@@ -594,7 +597,8 @@ int sm_htail_ok(const uint8_t *p, uint32_t n);    /* (ABI 12) 1: a host tail's T
                                              tail);
                                              13: P1 (driver 5.0, MC 27/11 -b 8): season_end / season_end_begin take
                                              the host's divisions (divs: one u16 a club, NULL = promote as before),
-                                             SM_E_DIVS) */
+                                             SM_E_DIVS; phase 6 sliced a loan at a time, SM_SE_W_LOAN, SmSeasonEnd
+                                             .next = the kept loans - MC 30/11) */
 typedef struct {
     uint32_t abi, size;                /* SM_ABI_VERSION, sizeof(SmAbi) */
     uint16_t sz[14];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
