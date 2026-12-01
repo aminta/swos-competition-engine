@@ -129,3 +129,10 @@ Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/
   order (seed k). A later round names seed k with an RPAIR side (selector of that row, order k).
 - engine_min is 6 only for a spec that uses them; below v6 the row / the rank_lo 3 is `SWC_E_RESERVED`. Every other spec is byte-identical. Shares
   the ONE v6 bump with CI-C (SWC_VERSION 6, no second bump).
+
+## v7 KOEN BEST skip (BSKIP, engine_min 7, MC 01/12 item 47)
+- KOEN `BEST` `rank_hi` = s: the first s of the ordered list (best first for `rank_lo` 1, worst first for 2) are passed over, the next `count`
+  taken. s = 0 is every older spec (byte-identical). The UNL 2028-29 shape: the best 3rd of League A (BEST pos 3, count 1) and the 2nd-best
+  3rd (BEST pos 3, count 1, s 1) in two selectors (two pots). s + count <= the teams at those positions (swcc refuses; the exe's builder
+  refuses at build when not). An engine_min < 7 header with `rank_hi` != 0 on BEST is `SWC_E_RESERVED`; s + count > 64 is `SWC_E_RANGE`.
+- swcc: the BEST selector's `"skip": s` (1..63; `n` == `count` as before). No skip on any other selector (unknown member).

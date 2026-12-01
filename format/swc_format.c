@@ -301,7 +301,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             if (s->stages[i].type != SWC_ST_GROUPS || s->stages[i].legs != 1 || !(s->comps[s->stages[i].comp].flags & SWC_CF_NATIONS)) return SWC_E_RANGE;
         }   /* the sections need engine_min 3 */
     {
-        uint32_t nrk = 0, nstg = s->nstages, v4 = s->h.engine_min >= SWC_VERSION_NT4;
+        uint32_t nrk = 0, nstg = s->nstages, v4 = s->h.engine_min >= SWC_VERSION_NT4, v7 = s->h.engine_min >= SWC_VERSION_BSKIP;
         for (i = 0; i < s->nnrnk; i++) if (s->nrnk[i].kind == SWC_NRNK_HEAD) nrk++;
         for (i = 0; i < s->nrounds; i++) {                             /* PATHS (engine_min 4): single legs, round 1 = half of round 0 */
             const SwcRound *r = &s->rounds[i];
@@ -333,7 +333,8 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                 if (k->from >= nrk || k->league >= s->ncomps || k->rank_lo < 1 || k->rank_hi < k->rank_lo) return SWC_E_RANGE;
             } else if (k->kind == SWC_KOEN_BEST) {
                 if (k->from >= nstg || k->league >= nrk || k->rank_lo < 1 || k->rank_lo > 2 || !k->pos_mask || k->count < 1) return SWC_E_RANGE;
-                if (k->rank_hi) return SWC_E_RESERVED;
+                if (k->rank_hi && !v7) return SWC_E_RESERVED;          /* BSKIP (engine_min 7): rank_hi = the s skipped */
+                if (k->rank_hi + k->count > 64) return SWC_E_RANGE;
             } else if (k->kind == SWC_KOEN_WIN) {                      /* GAP-1 (engine_min 4) */
                 if (!v4) return SWC_E_RESERVED;
                 if (k->from > 5 || k->rank_lo < 1 || k->rank_hi < k->rank_lo || k->count != k->rank_hi - k->rank_lo + 1) return SWC_E_RANGE;

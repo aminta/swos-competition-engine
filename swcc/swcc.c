@@ -71,7 +71,7 @@ typedef struct {
     /* output */
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot, ngdr;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
-    int nslots, nt_used, ko_used, v4_used, v5_used, v6_used;
+    int nslots, nt_used, ko_used, v4_used, v5_used, v6_used, v7_used;
     int paths_late;                     /* CI-C: the round being compiled is a neutral_drawn final (PATHS on a later round) */
     unsigned char rbye_n[1024];         /* GAP-7: the ranked byes of stage k (global index; its round 0 RBYE), 0 none */
     int cur_seats;                      /* CI-C: the current competition's entry seats (participants.seats), 0 = not a SEATS cup */
@@ -1281,7 +1281,13 @@ static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur
                 for (; st0; st0 = st0->next) { JNode *id = json_get(st0, "id"); if (id && id->type == J_STR && !strcmp(id->str, colon + 1)) { JNode *gr = json_get(st0, "groups"); ng2 = gr && gr->type == J_NUM ? (int)gr->num : 1; } }
                 if (!ng2 || src_stage < 0) { ERR(from, p2, "selector %d: no stage \"%s\" in %s", si, colon + 1, cid); bad = 1; }
                 else if (n > (long)np3 * ng2) { ERR(cnt, p2, "selector %d: only %d teams at those positions, count says %ld", si, np3 * ng2, n); bad = 1; }
-                if (rix2 >= 0 && take2 && np2 && src_stage >= 0) put_koen(c, cur_stage, SWC_KOEN_BEST, np2, src_stage, rix2, take2, 0, (int)n, si);
+                {   JNode *sk = json_get(s, "skip");                 /* BSKIP (engine_min 7, MC 01/12 item 47): the first `skip` of the ordered list passed over */
+                    long sv = 0;
+                    if (sk && (sk->type != J_NUM || sk->num < 1 || sk->num > 63 || (double)(long)sk->num != sk->num)) { ERR(sk, p2, "selector %d: skip (1..63) = how many of the ordered list are passed over", si); bad = 1; }
+                    else if (sk) sv = (long)sk->num;
+                    if (sv && ng2 && src_stage >= 0 && sv + n > (long)np3 * ng2) { ERR(sk, p2, "selector %d: only %d teams at those positions, skip %ld + count %ld", si, np3 * ng2, sv, n); bad = 1; }
+                    if (rix2 >= 0 && take2 && np2 && src_stage >= 0) { put_koen(c, cur_stage, SWC_KOEN_BEST, np2, src_stage, rix2, take2, (int)sv, (int)n, si); if (sv) c->v7_used = 1; }
+                }
             } else
             if (!gp) ERR(s, p2, "selector %d: a stage selector needs group_pos (a number or a list)", si);
             else {
@@ -2724,7 +2730,7 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
     h = out.p;
     SWC_BE_WRITE_U32(h, SWC_MAGIC);
     SWC_BE_WRITE_U16(h + 4, SWC_FORMAT);
-    SWC_BE_WRITE_U16(h + 6, c->v6_used ? SWC_VERSION_CI : c->v5_used ? SWC_VERSION_NT5 : c->v4_used ? SWC_VERSION_NT4 : c->ko_used ? SWC_VERSION_NT3 : c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
+    SWC_BE_WRITE_U16(h + 6, c->v7_used ? SWC_VERSION_BSKIP : c->v6_used ? SWC_VERSION_CI : c->v5_used ? SWC_VERSION_NT5 : c->v4_used ? SWC_VERSION_NT4 : c->ko_used ? SWC_VERSION_NT3 : c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
     SWC_BE_WRITE_U32(h + 8, 0);
     SWC_BE_WRITE_U16(h + 12, world);
     SWC_BE_WRITE_U16(h + 14, ns);

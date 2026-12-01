@@ -14,7 +14,8 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0006          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION        0x0007          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION_BSKIP  0x0007          /* engine_min of a spec with a KOEN BEST skip (rank_hi = s > 0: UNL 2028-29 QF, the 2nd-best 3rd of League A; MC 01/12 item 47) */
 #define SWC_VERSION_CI     0x0006          /* engine_min of a spec with a SEATS club cup (CI-C, MC 27/11): SWC_CF_SEATS, KOEN FIXED from = a seat, ROUN home LOWEST 6 / LOWEST2 7, PATHS on a later 1-tie round (the drawn nominal home) */
 #define SWC_VERSION_NT5    0x0005          /* engine_min of a spec that uses GAP-10 shapes: STAG SWC_SF_POTPAIRS, KOEN BAND, NPOT SWC_POT_STORED (UNL 2028-29) */
 #define SWC_VERSION_NT4    0x0004          /* engine_min of a spec that uses KOEN sel bits 3..7, KODR RPOT, ROUN pairing PATHS or NGDR on a knockout stage (WC26 play-offs) */
@@ -214,6 +215,8 @@ enum { SWC_STORED_FINAL_OVERALL = 1 };          /* "final_overall": the UNL fina
 #define SWC_STORED_MAX           1
 #define SWC_STORED_FINAL_OVERALL_N 54           /* places of a FINAL_OVERALL ranking */
 /* BEST: the n best (rank_lo 1) / worst (2) teams at group position(s) pos_mask of stage `from`, ordered by ranking number `league`;
+   rank_hi = s (engine_min 7, BSKIP; 0 = none, every older spec): the first s of that ordered list skipped, the next n taken (s + n <= the teams at
+   those positions: refused at build when not);
    FIXED: ONE row per nation, from = NT registry slot, rank_lo = its order (1-based), league 0xFFFF;
    RESULT: the winners (rank_lo 1) / losers (2) of stage `from`, ordered by ranking number `league`. `sel` = the selector's index in its stage (0..7);
    a selector's teams are ordered 1..count (the ranked pairing's slots).
