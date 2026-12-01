@@ -642,6 +642,14 @@ C6-era schedule's.)
 
 The oracle's P1 mode (`run_weeks(p1=True)`, `p1_plan`): the groups from `cal.winh` of the homes (the exe's data),
 a home without windows never opens (no default windows), every country at the native end (the pack-less too).
+Its leagues (the game's stand-in; the engine plays none) follow one rule from WINH (MC 01/12, item 59 (1b); mod
+d53a8c1): a country's leg 0 is played at the week before its home's winter window begins in the frame (p1_plan's
+placement), within [S, S + 94]; a country with no winter window, or no WINH home, at S + 47. Leg 1 is at the native
+end. So the first half is played with the squad from before the January window, as in the game (World 2026-27,
+S 56: 80 countries at S + 39, the others at S + 35 .. S + 93). Until 01/12 every leg 0 was at S + 47, after the
+default January window (S + 40 .. S + 43): both legs used the post-winter squads (the S3 giants gap). The p1- goldens
+are the rule's (only their tables, the oracle's league events, changed; the engine is the same). The World 2026-27
+table above is the S + 47 oracle's (7aa9dc8): exact then, the same engine.
 The season-end budget's bound (MC 30/11, S1 ack): a slice appends at most max(budget, SM_SQUAD_CAP) + SM_SE_FILL_MAX
 moves, so `SM_SE_BUDGET` (now 4096, the exe's: 16384 before) + SM_SE_FILL_MAX <= SM_MOVES_MAX is a static assert
 (sm_week.c; red twin: `-DSM_SE_BUDGET=16384` refused at build) and sm_week refuses a season-end slice of more than
