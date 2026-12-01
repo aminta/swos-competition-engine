@@ -659,7 +659,13 @@ static int nations_count(C *c, const char *comp_id)
     if (k < 0) return -1;
     p = json_get(c->comps[k], "participants");
     n = p && p->type == J_OBJ ? json_get(p, "nations") : NULL;
-    return n && n->type == J_ARR ? n->n : -1;
+    if (n && n->type == J_ARR) return n->n;
+    n = p && p->type == J_OBJ ? json_get(p, "from") : NULL;         /* a stored ranking's band (GAP-10 (b), row 54 MC 01/12: UNL 2028-29's leagues): */
+    if (n && n->type == J_STR && !strcmp(n->str, "rank_band")) {    /* its places count (swcc checks count == places at the participants) */
+        n = json_get(p, "count");
+        return n && n->type == J_NUM && n->num > 0 ? (int)n->num : -1;
+    }
+    return -1;
 }
 
 static int places_range(const char *s, int *a, int *b)       /* "5-8" or "7" */
