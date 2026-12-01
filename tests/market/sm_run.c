@@ -645,6 +645,7 @@ static uint32_t win_room;
 static SmWin wt[SM_WIN_OPEN_MAX];
 static uint32_t wt_n, wt_mv0[SM_WIN_OPEN_MAX], wk_tot, wk_steps;
 static uint16_t *wk_order;
+static uint32_t *wk_key;                         /* (P1, item 68: the buyers' keys, packed as wk_order) */
 
 static uint32_t wk_find(uint32_t g)
 {
@@ -664,7 +665,7 @@ static void wk_event(SmWorld *w, const Ev *e, SmMoves *mv, SwcArena *a, FILE *fm
         for (k = 0; k < wt_n; k++) off += wt[k].nbuy;
         k = wt_n;
         memset(&wt[k], 0, sizeof wt[k]);
-        wt[k].order = wk_order + off, wt[k].cap = win.cap, wt[k].need = win.need;
+        wt[k].order = wk_order + off, wt[k].key = wk_key + off, wt[k].cap = win.cap, wt[k].need = win.need;
         if (e->wno != 2u * e->season + e->kind) die("SMT2: a window number");
         check(sm_window_begin(w, &wt[k], e->kind, e->wno, e->cset, e->g, a), "weeks: sm_window_begin");
         if (off + wt[k].nbuy > w->nc) die("weeks: the packed orders past nc (groups not disjoint?)");
@@ -686,11 +687,12 @@ static void wk_event(SmWorld *w, const Ev *e, SmMoves *mv, SwcArena *a, FILE *fm
     moves(fm, mv); wk_tot += mv->n;
     trace(ft, wt[k].kind ? "winter" : "summer", e->season, wk_tot - wt_mv0[k], w);
     off = (uint32_t)(wt[k].order - wk_order), n = wt[k].nbuy;   /* (the packed orders: the later runs shift down) */
-    for (r = (int)(k + 1); r < (int)wt_n; r++) wt[r].order -= n;
+    for (r = (int)(k + 1); r < (int)wt_n; r++) wt[r].order -= n, wt[r].key -= n;
     {
         uint32_t end = 0, j;
         for (j = 0; j < wt_n; j++) end += wt[j].nbuy;
         memmove(wk_order + off, wk_order + off + n, 2u * (end - off - n));
+        memmove(wk_key + off, wk_key + off + n, 4u * (end - off - n));
     }
     memmove(&wt[k], &wt[k + 1], (wt_n - k - 1) * sizeof wt[0]);
     memmove(&wt_mv0[k], &wt_mv0[k + 1], (wt_n - k - 1) * sizeof wt_mv0[0]);
@@ -792,7 +794,7 @@ typedef struct { SmWorld w; SwcArena a; SmWin win[SM_WIN_OPEN_MAX]; SmSeasonEnd 
 
 static void mw_free(MWorld *x)
 {
-    free(x->mem); free(x->a.base); free(x->w.game); free(x->w.ln); free(x->win[0].order); free(x->win[0].cap); free(x->win[0].need); free(x->se.smed); free(x->lg.row);
+    free(x->mem); free(x->a.base); free(x->w.game); free(x->w.ln); free(x->win[0].order); free(x->win[0].key); free(x->win[0].cap); free(x->win[0].need); free(x->se.smed); free(x->lg.row);
     free(x->lg.str); free(x->mv.m);
     memset(x, 0, sizeof *x);
 }
@@ -814,11 +816,12 @@ static int mkt_read(MWorld *x, const unsigned char *b, size_t n, size_t chunk, u
     x->w.ln_cap = SM_LOAN_MAX;                   /* (4.3: the host's loans table, as the exe's) */
     if (!(x->w.ln = malloc(sizeof(SmLoan) * SM_LOAN_MAX))) die("memory");
     if (swc_init(&x->a, x->a.base, arena)) die("arena");
-    x->win[0].order = malloc(2u * x->w.nc + 2); x->win[0].cap = malloc(4u * x->w.nkeys + 4);
+    x->win[0].order = malloc(2u * x->w.nc + 2); x->win[0].key = malloc(4u * x->w.nc + 4);
+    x->win[0].cap = malloc(4u * x->w.nkeys + 4);
     x->win[0].need = malloc(4u * SM_NEED_MAX); x->se.smed = malloc(4u * x->w.nkeys + 4);
     x->lg.row = malloc(8u * x->w.nc + 2); x->lg.str = malloc(2u * x->w.nc + 2);
     x->mv.max = mvmax; x->mv.m = malloc((size_t)mvmax * sizeof(SmMove) + 1);
-    if (!x->win[0].order || !x->win[0].cap || !x->win[0].need || !x->se.smed || !x->lg.row || !x->lg.str || !x->mv.m) die("memory");
+    if (!x->win[0].order || !x->win[0].key || !x->win[0].cap || !x->win[0].need || !x->se.smed || !x->lg.row || !x->lg.str || !x->mv.m) die("memory");
     if (!b) return SM_OK;                        /* (b NULL: the fresh world from the snapshot only) */
     if ((e = sm_mkt_begin(&mk, &x->w, x->win, &x->se, &x->lg, &x->mv, &x->h, &x->a))) return e;
     for (at = 0; at < n; at += chunk)
@@ -883,6 +886,39 @@ static int mkt_to3(const MBuf *m, MBuf *o)
     return 1;
 }
 
+static void mkt_strip7(const MBuf *m, MBuf *o)
+{   /* 5.0 item 68: format 6 of a format-7 file - each open record's keys cut (+119 0): the old-format twins' base, and
+       what their loaded worlds' saves (keys made from the order) are compared by */
+    uint32_t nwin = m->b[118], ws = 128, i, at, cut = 0, from;
+    for (i = 0; i < 5; i++) ws += rd32(m->b + 76 + 4 * i);
+    o->n = m->n;
+    if (!(o->b = malloc(m->n))) die("memory");
+    at = from = ws;
+    if (m->b[119])
+        for (i = 0; i < nwin; i++) {             /* (head 72, order 2 x nbuy, keys 4 x nbuy) */
+            uint32_t nb = m->b[from + 2] | m->b[from + 3] << 8, r = SM_WIN_HEAD4 + 2u * nb;
+            memcpy(o->b + at, m->b + from, r);
+            at += r, from += r + 4u * nb, cut += 4u * nb;
+        }
+    memcpy(o->b, m->b, ws);
+    memcpy(o->b + at, m->b + from, m->n - from);
+    o->n = m->n - cut;
+    o->b[4] = 6, o->b[119] = 0;
+    wr32(o->b + 96, rd32(m->b + 96) - cut);
+    wr32(o->b + 8, rd32(m->b + 8) - cut);
+    mkt_fix_fnv(o->b, o->n);
+}
+
+static int mkt_same7(const MBuf *a, const MBuf *b6)
+{   /* a's format-6 cut equal to b6 */
+    MBuf c = { 0, 0, 0, -1 };
+    int r;
+    mkt_strip7(a, &c);
+    r = c.n == b6->n && !memcmp(c.b, b6->b, c.n);
+    free(c.b);
+    return r;
+}
+
 static uint32_t mkt_every = 1, mkt_calls, mkt_f3, mkt_f4, mkt_t5, mkt_tbad;
 static void mkt_tail_twins(const MBuf *m1, const SmMktHost *h, const SmWorld *w, const SwcArena *a, const SmMoves *mv, size_t chunk);
 
@@ -891,7 +927,7 @@ static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
     static MWorld cur;                          /* (the last loaded world: freed when the next one replaces it) */
     static const size_t chunks[4] = { 4096, 7, 0, 1 };
     MWorld x;
-    MBuf m1 = { 0, 0, 0, -1 }, m2 = { 0, 0, 0, -1 };
+    MBuf m1 = { 0, 0, 0, -1 }, m2 = { 0, 0, 0, -1 }, m6 = { 0, 0, 0, -1 };
     SmMktHost h;
     uint32_t hp, hc, hp2, hc2, k = mkt_n++;
     size_t chunk;
@@ -933,39 +969,40 @@ static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
     x.lg.played = lg.played;
     check(sm_mkt_save(&x.w, x.win, &x.se, &x.lg, &x.mv, &x.h, mput, &m2), "sm_mkt_save (loaded)");
     if (m2.n != m1.n || memcmp(m1.b, m2.b, m1.n)) die("mkt test: the loaded world saves other bytes");
+    mkt_strip7(&m1, &m6);                        /* (item 68: the old formats' twins from the file with no keys) */
     {   /* the format-3 twin: the same world read from ABI 8's file saves the same format-4 bytes */
         MBuf m3 = { 0, 0, 0, -1 }, m4 = { 0, 0, 0, -1 };
         MWorld y;
-        if (mkt_to3(&m1, &m3)) {
+        if (mkt_to3(&m6, &m3)) {
             if ((e = mkt_read(&y, m3.b, m3.n, chunk ? chunk : m3.n, a->size, mv->max))) {
                 fprintf(stderr, "sm_run: mkt test %u: the format-3 twin refused (%d)\n", k, e);
                 exit(1);
             }
             y.lg.played = lg.played;
             check(sm_mkt_save(&y.w, y.win, &y.se, &y.lg, &y.mv, &y.h, mput, &m4), "sm_mkt_save (format 3 loaded)");
-            if (m4.n != m1.n || memcmp(m1.b, m4.b, m1.n)) die("mkt test: the format-3 twin saves other bytes");
+            if (!mkt_same7(&m4, &m6)) die("mkt test: the format-3 twin saves other bytes");
             mkt_f3++;
             mw_free(&y); free(m3.b); free(m4.b);
         }
     }
-    mkt_tail_twins(&m1, &h, w, a, mv, chunk);
+    mkt_tail_twins(&m6, &h, w, a, mv, chunk);
     if (!w->nln && !h.htail_len) {   /* loans 2b, MC 24/11 deviation 4: the same file as format 4 (ABI 9 / 10, the loans' bytes +120 / +124
                         0 and no section) loads with zero loans and the switch off; the loans-off world saves the same
                         format-5 bytes again */
         MBuf m4 = { 0, 0, 0, -1 }, m5 = { 0, 0, 0, -1 };
         MWorld y;
-        if (!(m4.b = malloc(m1.n))) die("memory");
-        memcpy(m4.b, m1.b, m1.n), m4.n = m1.n;
+        if (!(m4.b = malloc(m6.n))) die("memory");
+        memcpy(m4.b, m6.b, m6.n), m4.n = m6.n;
         m4.b[4] = 4, m4.b[124] = 0;
         mkt_fix_fnv(m4.b, m4.n);
         if ((e = mkt_read(&y, m4.b, m4.n, chunk ? chunk : m4.n, a->size, mv->max)) || y.w.nln || y.w.loans) {
             fprintf(stderr, "sm_run: mkt test %u: the format-4 twin: %d, nln %u, loans %u\n", k, e, y.w.nln, y.w.loans);
             exit(1);
         }
-        if (!m1.b[124]) {
+        if (!m6.b[124]) {
             y.lg.played = lg.played;
             check(sm_mkt_save(&y.w, y.win, &y.se, &y.lg, &y.mv, &y.h, mput, &m5), "sm_mkt_save (format 4 loaded)");
-            if (m5.n != m1.n || memcmp(m1.b, m5.b, m1.n)) die("mkt test: the format-4 twin saves other bytes");
+            if (!mkt_same7(&m5, &m6)) die("mkt test: the format-4 twin saves other bytes");
             free(m5.b);
         }
         mkt_f4++;
@@ -977,14 +1014,14 @@ static void mkt_rt(SmWorld *w, SwcArena *a, SmMoves *mv, int force)
     if (wk_order) {                              /* (row 13: the loaded instances - their orders packed in x's array) */
         uint32_t j;
         if (x.w.nwin != wt_n) die("mkt test: the loaded world's nwin");
-        wk_order = x.win[0].order;
+        wk_order = x.win[0].order, wk_key = x.win[0].key;
         for (j = 0; j < wt_n; j++) wt[j] = x.win[j];
     }
     free(mv->m); *mv = x.mv;                     /* (the moves so far: the block log, read back) */
     x.mv.m = 0;
     if (k) { cur.mv.m = 0; mw_free(&cur); }      /* (the first time: main's own arrays - left) */
     cur = x;
-    free(m1.b); free(m2.b);
+    free(m1.b); free(m2.b); free(m6.b);
 }
 
 static void mkt_tail_twins(const MBuf *m1, const SmMktHost *h, const SmWorld *w, const SwcArena *a, const SmMoves *mv, size_t chunk)
@@ -1043,10 +1080,17 @@ static void mkt_refusals(const SmWorld *w, const SmMoves *mv, const MBuf *m, uin
         mw_free(&x); bad++; } while (0)
     BAD("tag", n, b[0] ^= 1, 1);
     BAD("format 1 (ABI 6)", n, b[4] = 1, 1);
-    BAD("format 7", n, b[4] = 7, 1);
+    BAD("format 8", n, b[4] = 8, 1);
     BAD("format 5 with a tail size (+126)", n, (b[4] = 5, b[126] = b[126] ? b[126] : 1), 1);
     BAD("reserved byte +125", n, b[125] = 1, 1);
-    BAD("reserved byte +119", n, b[119] = 1, 1);
+    BAD("keys byte +119 = 2", n, b[119] = 2, 1);
+    BAD("keys byte +119 in format 6", n, (b[4] = 6, b[119] = 1), 1);
+    if (m->b[119]) {                             /* (format 7: the first open record's keys out of order) */
+        uint32_t ws = 128, i, nb;
+        for (i = 0; i < 5; i++) ws += rd32(m->b + 76 + 4 * i);
+        nb = m->b[ws + 2] | m->b[ws + 3] << 8;
+        if (nb >= 2) BAD("keys increasing", n, wr32(b + ws + SM_WIN_HEAD4 + 2u * nb + 4u, rd32(b + ws + SM_WIN_HEAD4 + 2u * nb) + 1u), 1);
+    }
     BAD("format 4 with loans (+120)", n, (b[4] = 4, b[120] = b[120] ? b[120] : 1), 1);
     BAD("the loans switch 2", n, b[124] = 2, 1);
     BAD("nwin past SM_WIN_OPEN_MAX", n, b[118] = (uint8_t)(SM_WIN_OPEN_MAX + 1u), 1);
@@ -1282,7 +1326,7 @@ static void game_test(SmWorld *w, SwcArena *a)
     mkt_host(&h, 0);
     if (w->c6) memcpy(h.c6_season, w->c6, w->nco);
     check(sm_mkt_save(w, &win, &se, &lg, &mv, &h, mput, &m), "game test: save");
-    GT(m.b[4] == 6 && m.b[116] == 3 && !m.b[117], "the header's format / ngame");
+    GT(m.b[4] == 7 && m.b[116] == 3 && !m.b[117], "the header's format / ngame");
     check(mkt_read(&x, m.b, m.n, 7, a->size, mv.max), "game test: load");
     {
         uint32_t hp, hc, hp2, hc2;
@@ -1330,7 +1374,7 @@ static void game_test(SmWorld *w, SwcArena *a)
         for (k = 0; k < w->np; k++) w->pl[k].flags &= (uint8_t)~SM_F_GAME;
         w->ngame = 0;
         check(sm_mkt_save(w, &win, &se, &lg, &mv, &h, mput, &m2), "game test: save (no store)");
-        GT(m2.b[4] == 6 && !m2.b[116], "ngame 0");
+        GT(m2.b[4] == 7 && !m2.b[116], "ngame 0");
         {   /* (ABI 8's format 3 first, then its format 2) */
             MBuf m3 = { 0, 0, 0, -1 };
             GT(mkt_to3(&m2, &m3), "a format-3 twin");
@@ -1373,7 +1417,7 @@ static void game_test(SmWorld *w, SwcArena *a)
     GT(!memcmp(sm_game_rec(w, pid[0]), rec[0], 38), "the store after the window");
 #undef GT
     fprintf(stderr, "sm_run: game test (sm_note_game / sm_note_gone / sm_game_rec, the store full and reused, a window, "
-            "NAME.MKT format 6 round trip (host tail) + format 5 / 3 / 2 read + 5 refusals): %u checks ok\n", nb);
+            "NAME.MKT format 7 round trip (host tail) + format 5 / 3 / 2 read + 5 refusals): %u checks ok\n", nb);
     exit(0);
 }
 
@@ -1488,11 +1532,11 @@ static void seopen_test(SmWorld *w, SwcArena *a, const Ev *e)
     int16_t *cap0;
     uint16_t *lv0;
     mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
-    if (!mv.m || !(wk_order = malloc(2u * w->nc + 2))) die("memory");
+    if (!mv.m || !(wk_order = malloc(2u * w->nc + 2)) || !(wk_key = malloc(4u * w->nc + 4))) die("memory");
     if (!lg.row && (!(lg.row = calloc(4u * w->nc + 1, 2)) || !(lg.str = calloc(w->nc + 1u, 2)))) die("memory");
     if (!se.smed && !(se.smed = malloc(4u * (w->nkeys ? w->nkeys : 1u)))) die("memory");
     memset(&wt[0], 0, sizeof wt[0]);
-    wt[0].order = wk_order, wt[0].cap = win.cap, wt[0].need = win.need;
+    wt[0].order = wk_order, wt[0].key = wk_key, wt[0].cap = win.cap, wt[0].need = win.need;
     check(sm_window_begin(w, &wt[0], 0, 2u * w->season, cs, 0, a), "seopen test: the group's begin");
     wt_n = 1;
     memcpy(e_cset, e->cset, sizeof e_cset);
@@ -1720,12 +1764,12 @@ static void loanrec_test(SmWorld *w, SwcArena *a)
     free(w2.pl); free(w2.cl); free(tab);
     mv.n = 0;
     /* (3) the open instance's tombstones through NAME.MKT */
-    if (!(wk_order = malloc(2u * w->nc + 2))) die("memory");
+    if (!(wk_order = malloc(2u * w->nc + 2)) || !(wk_key = malloc(4u * w->nc + 4))) die("memory");
     if (!lg.row && (!(lg.row = calloc(4u * w->nc + 1, 2)) || !(lg.str = calloc(w->nc + 1u, 2)))) die("memory");
     if (!se.smed && !(se.smed = malloc(4u * (w->nkeys ? w->nkeys : 1u)))) die("memory");
     w->loans = 1;
     memset(&wt[0], 0, sizeof wt[0]);
-    wt[0].order = wk_order, wt[0].cap = win.cap, wt[0].need = win.need;
+    wt[0].order = wk_order, wt[0].key = wk_key, wt[0].cap = win.cap, wt[0].need = win.need;
     check(sm_window_begin(w, &wt[0], 0, 2u * w->season, cs, 0, a), "loanrec test: the group's begin");
     wt_n = 1;
     for (i = 0; i < w->nc && cc == 0xFFFFFFFFu; i++) {
@@ -2194,8 +2238,9 @@ static void p1_run(SmWorld *w, SwcArena *a, SmMoves *mv, Ev *ev, uint32_t nev, u
     uint32_t s, t, iev = 0, k;
     int r;
     if (!wk_order && !(wk_order = malloc(2u * w->nc + 2))) die("memory");
+    if (!wk_key && !(wk_key = malloc(4u * w->nc + 4))) die("memory");
     memset(wt, 0, sizeof wt);
-    wt[0].order = wk_order, wt[0].cap = win.cap, wt[0].need = win.need;
+    wt[0].order = wk_order, wt[0].key = wk_key, wt[0].cap = win.cap, wt[0].need = win.need;
     if (getenv("SM_RUN_P1_TEST") && *getenv("SM_RUN_P1_TEST") == '1') {   /* the refusals: SM_E_ARG, nothing changed */
         unsigned char *bad = malloc(4u * p1_nh + 4u);
         SmDrv d0;
@@ -2281,7 +2326,7 @@ static void p1_run(SmWorld *w, SwcArena *a, SmMoves *mv, Ev *ev, uint32_t nev, u
             if (native) trace(ft, "season-end", s, se_mv, w);
             if (mkt_test) {                      /* (the exe's save / load between two weeks) */
                 mkt_rt(w, a, mv, 0);
-                if (!w->nwin) wt[0].order = wk_order, wt[0].cap = win.cap, wt[0].need = win.need;
+                if (!w->nwin) wt[0].order = wk_order, wt[0].key = wk_key, wt[0].cap = win.cap, wt[0].need = win.need;
             }
             {                                    /* (the exe's load: SmDrv from WINH, S and the cursor only) */
                 uint32_t wk = drv.wk;
@@ -2478,7 +2523,8 @@ int main(int argc, char **argv)
     win.order = malloc(2u * nc);
     win.cap = malloc(4u * (w.nkeys ? w.nkeys : 1u));
     win.need = malloc(4u * SM_NEED_MAX);
-    if (!win.order || !win.cap || !win.need) die("memory");
+    win.key = malloc(4u * nc + 4u);              /* (item 68: the host keeps the buyers' keys - NAME.MKT format 7) */
+    if (!win.order || !win.cap || !win.need || !win.key) die("memory");
     w.next_pid = w.np;
     if (!plain && !(w.lst = calloc(w.cap, sizeof *w.lst))) die("memory");
     if ((mkt_test || getenv("SM_RUN_MKT_OUT")) && !lg.row && (!(lg.row = calloc(4u * nc + 1, 2)) || !(lg.str = calloc(nc + 1u, 2)))) die("memory");
@@ -2559,7 +2605,7 @@ int main(int argc, char **argv)
         s = e->season;
         if (s >= start + seasons) break;
         if (e->type == 'G' || e->type == 'S' || e->type == 'X') {
-            if (!wk_order && !(wk_order = malloc(2u * w.nc + 2))) die("memory");
+            if (!wk_order && (!(wk_order = malloc(2u * w.nc + 2)) || !(wk_key = malloc(4u * w.nc + 4)))) die("memory");
             if (hum || league) die("weeks: no test humans, no league driver (the oracle's float legs)");
             wk_event(&w, e, &mv, &a, fm, ft);   /* (budget / fuzz: the old windows' slices - S steps by one unit) */
             if (mkt_test) mkt_rt(&w, &a, &mv, 1);   /* (NAME.MKT after every event: inside every overlap) */

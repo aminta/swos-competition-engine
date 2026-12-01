@@ -1363,7 +1363,10 @@ int sm_window_begin(SmWorld *w, SmWin *s, int kind, uint32_t wno, const uint8_t 
         order[i] = i;
     }
     hsort(order, nbuy, cmp_buyer, buy);
-    for (i = 0; i < nbuy; i++) s->order[i] = (uint16_t)buy[order[i]].idx;
+    for (i = 0; i < nbuy; i++) {
+        s->order[i] = (uint16_t)buy[order[i]].idx;
+        if (s->key) s->key[i] = buy[order[i]].khi ? 0xFFFFFFFFu : buy[order[i]].klo;   /* (item 68: u32 saturated) */
+    }
     s->phase = 1; s->kind = (uint8_t)kind; s->nbuy = (uint16_t)nbuy; s->next = 0; s->kn = s->nn = 0; s->wno = wno;
     for (i = 0; i < SM_NEED_MAX; i++) { s->need[i].role = s->need[i].why = 0; s->need[i].lo = 0; }   /* (open 3 refused) */
     w->nnew = 0;
@@ -1504,6 +1507,7 @@ int sm_window(SmWorld *w, int kind, uint32_t wno, SmMoves *o, SwcArena *a)
     s.order = swc_alloc(a, 2u * (w->nc ? w->nc : 1u));
     s.cap = swc_alloc(a, 4u * (w->nkeys ? w->nkeys : 1u));
     s.need = swc_alloc(a, 4u * SM_NEED_MAX);
+    s.key = 0;                                   /* (no joint order: the keys not kept) */
     if (!s.order || !s.cap || !s.need) { swc_reset(a, mark); return SM_E_NOMEM; }
     e = sm_window_begin(w, &s, kind, wno, 0, 0, a);
     if (!e) e = sm_window_step(w, &s, 0, o, a);

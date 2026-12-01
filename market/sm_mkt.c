@@ -1,10 +1,10 @@
-/* NAME.MKT format 6 (ABI 12: + the host tail HOSTX; formats 2..5 still read - see MK_FORMAT), the market's save (the Mod's sidecar next to a career's .CAR; MC 13/11 Q1: the engine's one format):
+/* NAME.MKT format 7 (5.0 P1 item 68: + the open records' buyer keys; formats 2..6 still read - see MK_FORMAT), the market's save (the Mod's sidecar next to a career's .CAR; MC 13/11 Q1: the engine's one format):
    sm_mkt_save writes it through the caller's put(), sm_mkt_begin / feed / end read it as a stream (chunks of any
    size, as SMW1). The Mod's exe (tools/mkthook.c, through MARKET.BIN's table), the host runner (tests/market/
    sm_run.c, SM_RUN_MKT_TEST) and the Mod's tools/cpumarket/mkt.py use these and nothing else. Freestanding.
 
    Layout (little-endian, docs/market.md "NAME.MKT"): a 128-B header, 9 sections, the FNV-1a of every byte before it.
-     header  +0 'SMK1'  +4 u16 format (6; 2..5 read, 1 refused: MK_FORMAT)  +6 u16 rules (SM_RULES_VERSION)  +8 u32 the file's size
+     header  +0 'SMK1'  +4 u16 format (7; 2..6 read, 1 refused: MK_FORMAT)  +6 u16 rules (SM_RULES_VERSION)  +8 u32 the file's size
              +12 u32 the .CAR's FNV-1a (pairing)  +16 u32 SmLeague.played's FNV-1a (host)  +20 u8 world  +21 u8 the
              'MK' byte's copy  +22 u8 profile  +23 u8 open  +24 u8 lg_open  +25 u8 ageing  +26 u16 nkeys  +28 u16 nc
              +30 u16 human  +32 u16 human2  +34 u16 start_year  +36 u32 season  +40 next_pid  +44 np  +48 freed
@@ -12,7 +12,8 @@
              +112 u8 mode (SM_MKT_MODE_FULL 0: the full state; MC 14/11, reserved for a later form)  +113 0
              +114 u16 nnew (SmWorld: sm_note_new's players in the open window; <= np, 0 unless open 1 / 3)
              +116 u16 ngame (format 3+: the game-origin store's entries, <= SmWorld.game_cap; format 2: 0)
-             +118 u8 nwin (format 4+)  +119 0  +120 u32 nln  +124 u8 loans (format 5+)  +125 0
+             +118 u8 nwin (format 4+)  +119 u8 keys (format 7: 1 = each open record's order is
+             followed by its buyers' keys, u32 x nbuy, non-increasing; 0 = none, as formats <= 6)  +120 u32 nln  +124 u8 loans (format 5+)  +125 0
              +126 u16 htail_len (format 6: HOSTX's size, <= SM_MKT_HTAIL)
              (ageing +25: SM_AGEING_NO 1 / SI 2; 0 refused. open +23: 0..3)
      sections  hpid: 32 x u32 (host: the human squad's record -> pid)   c6: u8 x 256 per country the career season
@@ -31,14 +32,17 @@
 #include "swosmarket.h"
 
 #define MK_MAGIC 0x314B4D53u                                    /* 'SMK1' */
-#define MK_FORMAT 6u                                            /* (ABI 7: 1 -> 2, format 1 refused; ABI 8: 2 -> 3,
+#define MK_FORMAT 7u                                            /* (ABI 7: 1 -> 2, format 1 refused; ABI 8: 2 -> 3,
                                                                    format 2 read - its +116 is 0: no game section;
                                                                    ABI 9: 3 -> 4, row 13's open window records,
                                                                    format 3 read as one every-club record;
                                                                    4.3 loans: 4 -> 5, the loans table, format 4 read
                                                                    with none and the switch off; ABI 12: 5 -> 6, the
-                                                                   host tail HOSTX, format 5 read with none) */
-enum { PH_HEAD, PH_HPID, PH_C6S, PH_C6Y, PH_LVB, PH_LVY, PH_PL, PH_CLH, PH_CLP, PH_WINH, PH_WINO, PH_WINC, PH_WINN, PH_SEH,
+                                                                   host tail HOSTX, format 5 read with none; 5.0 P1
+                                                                   item 68: 6 -> 7, the open records' buyer keys (+119
+                                                                   1: present), formats <= 6 read with keys made from
+                                                                   each record's order) */
+enum { PH_HEAD, PH_HPID, PH_C6S, PH_C6Y, PH_LVB, PH_LVY, PH_PL, PH_CLH, PH_CLP, PH_WINH, PH_WINO, PH_WINK, PH_WINC, PH_WINN, PH_SEH,
        PH_SES, PH_LGH, PH_LGR, PH_LGS, PH_LOG, PH_GAME, PH_LOAN, PH_HTAIL, PH_FNV, PH_DONE, PH_BAD };
 
 __attribute__((noinline)) static uint32_t rd(const uint8_t *p)        /* u32 LE */
@@ -146,6 +150,7 @@ __attribute__((noinline)) static uint8_t *region(SmMkt *s, uint32_t *n)         
     case PH_CLP:  p = (uint8_t *)c->players, *n = 4u * c->n; break;
     case PH_WINH: p = s->b, *n = s->f4 ? SM_WIN_HEAD4 : SM_WIN_HEAD; break;
     case PH_WINO: p = (uint8_t *)s->win[s->k].order, *n = 2u * (s->f4 ? s->win[s->k].nbuy : w->nc); break;
+    case PH_WINK: p = (uint8_t *)s->win[s->k].key, *n = s->keys ? 4u * s->win[s->k].nbuy : 0u; break;
     case PH_WINC: p = (uint8_t *)s->win->cap, *n = 4u * w->nkeys; break;
     case PH_WINN: p = (uint8_t *)s->win->need, *n = 4u * SM_NEED_MAX; break;
     case PH_SEH:  p = s->b, *n = SM_SE_HEAD; break;
@@ -176,14 +181,18 @@ __attribute__((noinline)) static int head(SmMkt *s)
     const uint8_t *b = s->b;
     void *rec[5] = { w, s->h, s->win, s->se, s->lg };
     uint32_t i, z[9], sum = 132, np = rd(b + 44), nlog = rd(b + 52), ng = b[116] | (uint32_t)b[117] << 8;
-    s->f4 = rd(b + 4) == (MK_FORMAT | SM_RULES_VERSION << 16) ? 3u : rd(b + 4) == (5u | SM_RULES_VERSION << 16) ? 2u
-            : rd(b + 4) == (4u | SM_RULES_VERSION << 16);   /* (2: format 5, the loans; 3: format 6, the host tail) */
+    s->f4 = rd(b + 4) == (MK_FORMAT | SM_RULES_VERSION << 16) ? 4u : rd(b + 4) == (6u | SM_RULES_VERSION << 16) ? 3u
+            : rd(b + 4) == (5u | SM_RULES_VERSION << 16) ? 2u
+            : rd(b + 4) == (4u | SM_RULES_VERSION << 16);   /* (2: format 5, the loans; 3: format 6, the host tail;
+                                                               4: format 7, the buyer keys) */
     if (b[112] != SM_MKT_MODE_FULL) return SM_E_ARG;              /* (a later form: not this reader's) */
     for (i = 113; i < 128; i++)                  /* (+114..117 always; +118 format 4; +120..124 format 5; +126..127
-                                                    format 6; +113 / +119 / +125 never) */
+                                                    format 6; +119 format 7; +113 / +125 never) */
         if (b[i] && !((i >= 114 && i <= 117) || (s->f4 && i == 118) || (s->f4 >= 2 && i >= 120 && i <= 124)
-                      || (s->f4 == 3 && i >= 126)))
+                      || (s->f4 >= 3 && i >= 126) || (s->f4 == 4 && i == 119)))
             return SM_E_ARG;
+    s->keys = b[119];                            /* (format 7: the keys - a host without SmWin.key cannot hold them) */
+    if (s->keys > 1 || (s->keys && !s->win->key)) return SM_E_ARG;
     if (rd(b) != MK_MAGIC || (!s->f4 && rd(b + 4) != (3u | SM_RULES_VERSION << 16)
                               && (rd(b + 4) != (2u | SM_RULES_VERSION << 16) || ng))
         || pack(s->b, rec, f_head, NF(f_head), 1))
@@ -209,6 +218,7 @@ __attribute__((noinline)) static int head(SmMkt *s)
     if (s->f4) {                                 /* (format 4: the open records' orders, sized as they come; w->nwin
                                                     from +118) */
         if (w->nwin > SM_WIN_OPEN_MAX) return SM_E_ARG;   /* (the size itself: PH_WINN, against the orders read) */
+        if (s->keys && !w->nwin) return SM_E_ARG;          /* (+119 only with open records) */
         z[5] = s->z[5];
     }
     for (i = 0; i < 9; i++) { if (s->z[i] != z[i]) return SM_E_ARG; sum += z[i]; }
@@ -246,10 +256,19 @@ __attribute__((noinline)) static int done(SmMkt *s)                             
         if (!s->f4) for (j = SM_WIN_HEAD; j < SM_WIN_HEAD4; j++) s->b[j] = 0;
         pack(s->b, rec, f_win, NF(f_win), 1);
         wk->order = s->win->order + s->oo, wk->cap = s->win->cap, wk->need = s->win->need;
+        wk->key = s->win->key ? s->win->key + s->oo : 0;
         s->oo = (uint16_t)(s->oo + wk->nbuy);
         return (s->f4 && b[0] != 1) || b[0] > 1 || b[1] > 1 || b[10] || b[11] || b[34] > 1 || b[35] || rd(b + 68)
                || s->oo > w->nc || wk->next > wk->nbuy || wk->nn > SM_NEED_MAX || wk->kn > wk->nn
                || (wk->nn && wk->kn == wk->nn) ? SM_E_ARG : SM_OK;
+    case PH_WINK:                                /* (format 7: non-increasing - the record's order; older files or
+                                                    none in the file: made from the order, nbuy - i) */
+        if (!wk->key || wk->phase != 1) return SM_OK;
+        for (j = 0; j < wk->nbuy; j++) {
+            if (!s->keys) wk->key[j] = (uint32_t)(wk->nbuy - j);
+            else if (j && wk->key[j] > wk->key[j - 1]) return SM_E_ARG;
+        }
+        return SM_OK;
     case PH_WINN:
         {   /* (the needs in use: the half-done buyer's, one record at most - sm_mkt_end checks that) */
             uint32_t i, nn = 0;
@@ -257,7 +276,7 @@ __attribute__((noinline)) static int done(SmMkt *s)                             
             for (j = 0; j < nn; j++)
                 if (s->win->need[j].role >= SM_ROLES || (s->win->need[j].why & 0x7F) > SM_R_UPGRADE) return SM_E_ARG;
         }
-        return s->f4 && SM_WIN_SAVE4(w->nwin, s->oo, w->nkeys) != s->z[5] ? SM_E_ARG : SM_OK;
+        return s->f4 && SM_WIN_SAVE7(w->nwin, s->oo, w->nkeys, s->keys) != s->z[5] ? SM_E_ARG : SM_OK;
     case PH_SEH:
         pack(s->b, rec, f_se, NF(f_se), 1);
         return b[0] > 6 || b[1] > 1 || b[6] || b[7] || (s->se->grp != SM_SE_NATIVE && s->se->grp >= w->nco)
@@ -292,7 +311,7 @@ __attribute__((noinline)) static void next(SmMkt *s)                            
     s->off = 0;
     if (s->ph == PH_CLH) { s->ph = PH_CLP; return; }
     if (s->ph == PH_CLP) { s->ph = ++s->i < s->w->nc ? PH_CLH : PH_WINH; goto win; }
-    if (s->ph == PH_WINO && s->f4 && ++s->k < s->w->nwin) { s->ph = PH_WINH; return; }   /* (format 4: the next record) */
+    if (s->ph == PH_WINK && s->f4 && ++s->k < s->w->nwin) { s->ph = PH_WINH; return; }   /* (format 4: the next record) */
     if (s->ph == PH_HTAIL && s->hskip) return;                  /* (format 6: the next skipped chunk) */
     s->ph++;
     if (s->ph == PH_CLH && !s->w->nc) s->ph = PH_WINH;
@@ -312,17 +331,18 @@ int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const
         || (w->ngame && !w->game) || w->nwin > SM_WIN_OPEN_MAX || (w->nln && !w->ln) || h->htail_len > SM_MKT_HTAIL)
         return SM_E_ARG;
     for (i = 0, n = 0; i < w->nwin; i++) {       /* (row 13: the host's open records first, each with its order) */
-        if (win[i].phase != 1 || !win[i].order) return SM_E_ARG;
+        if (win[i].phase != 1 || !win[i].order || (win->key && !win[i].key)) return SM_E_ARG;
         n += win[i].nbuy;
     }
     for (i = 0; i < sizeof s; i++) ((uint8_t *)&s)[i] = 0;
-    s.f4 = 3;
+    s.f4 = 4;
+    s.keys = win->key && w->nwin;                /* (format 7: +119 - the host's keys, when it keeps them) */
     s.w = (SmWorld *)w, s.h = (SmMktHost *)h, s.win = (SmWin *)win, s.se = (SmSeasonEnd *)se, s.lg = (SmLeague *)lg;
     s.log = (SmMoves *)log;
     void *rec[5] = { s.w, s.h, s.win, s.se, s.lg };
     for (i = 0, clubs = 32u * w->nc; i < w->nc; i++) clubs += 4u * w->cl[i].n;
     sizes(w, clubs, log->n, s.z);
-    s.z[5] = SM_WIN_SAVE4(w->nwin, n, w->nkeys);
+    s.z[5] = SM_WIN_SAVE7(w->nwin, n, w->nkeys, s.keys);
     for (i = 0; i < 9; i++) wr(s.b + 76 + 4 * i, s.z[i]), total += s.z[i];
     total += SM_GAME_REC * w->ngame + (uint32_t)sizeof(SmLoan) * w->nln + h->htail_len;
 #ifdef SM_RED_NOHTAIL
@@ -330,7 +350,7 @@ int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const
 #endif
     wr(s.b, MK_MAGIC), wr(s.b + 4, MK_FORMAT | SM_RULES_VERSION << 16), wr(s.b + 8, total), wr(s.b + 52, log->n);
     s.b[112] = SM_MKT_MODE_FULL;                                 /* (the form: the full state, MC 14/11) */
-    s.b[116] = (uint8_t)w->ngame, s.b[117] = (uint8_t)(w->ngame >> 8);   /* (format 3: the game section's entries;
+    s.b[116] = (uint8_t)w->ngame, s.b[117] = (uint8_t)(w->ngame >> 8), s.b[119] = s.keys;   /* (format 3: the game section's entries;
                                                                             +118 nwin: f_head) */
     pack(s.b, rec, f_head, NF(f_head), 0);
 #ifdef SM_RED_NOHTAIL

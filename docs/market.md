@@ -510,6 +510,14 @@ size, into a world that holds the shipped snapshot (sm_smw), a fresh arena and t
   stream). Format 5 is read with no tail. Refused: format 5 with +126 set, +125 / +119 / +113 set, format 7. The
   writer refuses a `htail_len` past 512. SM_RED_NOHTAIL (red twin): a writer that drops HOSTX - the reload differs
   from the continuous run.
+- Format 7 (5.0 P1, MC 01/12 item 68): header +119 u8 `keys`; 1 = each open record's order is followed by its
+  buyers' keys (u32 x nbuy, the begin's key `income x (205 + below(103))` saturated at 2^32 - 1, non-increasing: the
+  record's own order). The writer sets it when the host keeps `SmWin.key` (sm_week's joint order needs the keys after
+  a load: an instance stays open across saves and the roll, where income changes). Formats <= 6, or +119 0, are read
+  with keys made from each record's order (nbuy - i: the instance's own order kept; across instances, the joint order
+  then falls to the club index). Refused: +119 past 1, +119 with no open record, +119 below format 7, keys that
+  increase within a record, a host without `SmWin.key` reading a file with keys, format 8. Each open record grows by
+  4 x nbuy B; the host's key array is 4 x nc B (World 2026-27: 8,904 B), packed as `order`.
 
 ## 5c. Loans (4.3, engine step 2: oracle_i's loans, CPU-CPU)
 
@@ -603,11 +611,13 @@ Mod's `oracle_i.run_weeks(p1=True)`. Two entries:
   start, at a load the next week to run (1 + (t - S) for week t; 97 when the season's weeks are all run). No group
   table (MC's "<= 64 groups" assumed it; World 2026-27 has 103 distinct groups, 53 open at most): the homes with clubs
   whose (B, E) of one kind are equal form a group, g = the smallest of them, and an open instance's group comes back
-  from its g's WINH bytes and its kind. So the plan is pure f(WINH, S): `SmDrv` (52 B on the i486) is never saved; NAME.MKT is
-  unchanged (the open SmWin records, c6, season).
+  from its g's WINH bytes and its kind. So the plan is pure f(WINH, S): `SmDrv` (52 B on the i486) is never saved; NAME.MKT
+  keeps what it had (the open SmWin records, c6, season) plus, since item 68, the open buyers' keys (format 7, 5b).
 - `sm_week(w, d, wt, se, T, native, t, nt, divs, budget, out, a)`: T = 96 x season + week. At each week end, in
-  run_weeks' order: (2) the open instances (table order = begin order = (b, g)) step to `share(nbuy, T - b, W)`
-  buyers, those with T >= e close (the table and its packed orders shift down); (4) the groups beginning at the
+  run_weeks' order: (2) the due buyers of every open instance in ONE joint order (MC 01/12 item 68, below), each
+  instance due to `share(nbuy, T - b, W)` buyers (all of them at its last week, T >= e); (2') the instances with
+  T >= e close, in table order = begin order = (b, g) (the table and its packed orders and keys shift down); (4)
+  the groups beginning at the
   next week begin, by g (wno = 2 x season + kind; none at the frame's first week in season 1). Before the season's
   first week: the groups beginning there. The native call: the weeks not run yet, the season end of every league
   country (`sm_season_end_begin` with the host's tables and divisions, native 1), season + 1, the next season's
@@ -615,6 +625,19 @@ Mod's `oracle_i.run_weeks(p1=True)`. Two entries:
   needs (never past a share boundary: a buyer costs >= 1 need), a close slice, a begin, a season-end slice of
   <= budget units - then `SM_MORE`; `d->ev` = 'G' / 'X' (kind, g, wno) for the host's log. No league legs and no
   per-country ends: under P1 the game plays its leagues and every country ends at N.
+
+The joint order (MC 01/12 item 68, option (2) GO; until then each instance stepped to its share in table order,
+instance after instance). Which windows are open per country is the real calendar (the per-group instances stay);
+the order in which buyers act inside one week is not: stepping groups one after another gave the earlier groups
+first pick, an engine artifact (the S3 giants gap: with every home forced into one group, `CPUM_P1_ONEGROUP`, D and
+C came back to the reference). So in a week the due buyers of all open instances form one order, by (-key, club
+index, table index) - the buyer key of the begin (`SmWin.key`, u32 saturated; the oracle the same, `KEY32`), a
+merge of the instances' own orders: each instance keeps its order, its draws (stream `winG`), its cap and arrivals,
+and each buyer acts only in his own group's instance, inside its open window. A slice runs the head of heads and the
+instance's next due buyers still before every other head (budget in needs, >= 1 a buyer, so never past the next
+head); a buyer half done (open 3) ends first. The closes come after the week's buyers. Red twin `SM_RED_SEQ` (the
+old order, instance after instance, a close in its place): reproduces the pre-68 goldens exactly and FAILs the
+p1v- runs; the oracle's `CPUM_P1_SEQ` (TEST switch) the same.
 
 Tests (sample, `make market-check`, every slice mode): `tables-p1<v><S>-` from the Mod's `smw.py --weeks aaa[:S]
 --p1 --divs record|swap` - p1- (S 56, the career's own: promote's divisions given back), p1v- (p1_swap's), p1v4- /
@@ -624,7 +647,7 @@ p1v8- / p1v14- (the frames from weeks 4, 8, 14: windows across the roll), calm a
 (1,940 times a run), after the NAME.MKT round trip in the mkt mode; drain at slices of 1 and capped. Refusals
 (`SM_RUN_P1_TEST`): sm_drv_plan S 96, cursor 98, a home without WINH, half a pair, a week 96; sm_week before / past
 the frame, N without se, native 2, a W call inside N - 10 x SM_E_ARG, nothing changed. Red twin `SM_RED_SHARE` (the
-share rounded down) FAILs the p1v- runs.
+share rounded down) FAILs the p1v- runs; `SM_RED_SEQ` (the pre-68 order) too.
 
 World 2026-27 (the release data world5tm-43rv-rd: 2,226 clubs, 91 homes, 103 window groups; career Italy, S 61;
 seed 1, 20 seasons, p1_swap's divisions; the oracle on the server, `sm_run` with the exe's drain: windows 64 needs,

@@ -110,7 +110,7 @@ static int begin_one(SmWorld *w, SmDrv *d, SmWin *wt, uint32_t k, SwcArena *a)
             cset[j >> 3] |= (uint8_t)(1u << (j & 7u));
     for (j = 0; j < n; j++) off += wt[j].nbuy;
     if (n) {                                      /* (the shared arrays: wt[0]'s; the orders packed in begin order) */
-        x->order = wt[0].order + off, x->cap = wt[0].cap, x->need = wt[0].need;
+        x->order = wt[0].order + off, x->key = wt[0].key + off, x->cap = wt[0].cap, x->need = wt[0].need;
     }
     if (off > w->nc) return SM_E_STATE;
     r = sm_window_begin(w, x, (int)kind, 2u * w->season + kind, cset, h, a);
@@ -125,12 +125,25 @@ static void close_one(SmWorld *w, SmWin *wt, uint32_t k)
        engine's count, already one less) */
     uint32_t j, n = w->nwin + 1u, nb = wt[k].nbuy, end = 0;
     uint16_t *o = wt[k].order;
+    uint32_t *y = wt[k].key;
     for (j = k; j < n; j++) end += wt[j].nbuy;
-    for (j = 0; j + nb < end; j++) o[j] = o[j + nb];
-    for (j = k + 1u; j < n; j++) wt[j].order -= nb;
+    for (j = 0; j + nb < end; j++) o[j] = o[j + nb], y[j] = y[j + nb];
+    for (j = k + 1u; j < n; j++) wt[j].order -= nb, wt[j].key -= nb;
     for (j = k; j + 1u < n; j++) wt[j] = wt[j + 1u];
-    if (k + 1u == n && k) wt[k].order = wt[0].order;   /* (a free slot keeps valid shared pointers) */
+    if (k + 1u == n && k) wt[k].order = wt[0].order, wt[k].key = wt[0].key;   /* (a free slot keeps valid shared
+                                                                                 pointers) */
 }
+
+#ifndef SM_RED_SEQ
+/* item 68: instance j's buyer i before instance k's buyer m in the joint order - (-key, club, table index) */
+static int head_before(const SmWin *wt, uint32_t j, uint32_t i, uint32_t k, uint32_t m)
+{
+    uint32_t a = wt[j].key[i], b = wt[k].key[m];
+    if (a != b) return a > b;
+    if (wt[j].order[i] != wt[k].order[m]) return wt[j].order[i] < wt[k].order[m];
+    return j < k;
+}
+#endif
 
 int sm_week(SmWorld *w, SmDrv *d, SmWin *wt, SmSeasonEnd *se, uint32_t T, int native, const SmTable *t, uint32_t nt,
             const uint16_t *divs, uint32_t budget, SmMoves *out, SwcArena *a)
@@ -138,7 +151,7 @@ int sm_week(SmWorld *w, SmDrv *d, SmWin *wt, SmSeasonEnd *se, uint32_t T, int na
     uint32_t S, tw, target;
     int r;
     if (!w || !d || !wt || !out || !a || (native && !se) || native < 0 || native > 1 || (!native && d->nat)) return SM_E_ARG;
-    if (!wt[0].order || !wt[0].cap || !wt[0].need || w->nwin > SM_WIN_OPEN_MAX) return SM_E_ARG;
+    if (!wt[0].order || !wt[0].key || !wt[0].cap || !wt[0].need || w->nwin > SM_WIN_OPEN_MAX) return SM_E_ARG;
     S = d->S;
     d->ev = 0;
     if (!native) {                                /* (the target week: 1 + (t - S); a week already run: nothing) */
@@ -148,7 +161,9 @@ int sm_week(SmWorld *w, SmDrv *d, SmWin *wt, SmSeasonEnd *se, uint32_t T, int na
     if (d->nat == 1) goto native_end;
     while (d->wk <= target && d->wk < WK_DONE) {
         tw = S + d->wk - 1u;                      /* (the frame week; wk 0: "S - 1", the begins only) */
-        if (d->st == 0) {                         /* (2) the open instances */
+#ifdef SM_RED_SEQ
+        if (d->st == 0) {                         /* (red twin, item 68: the old order - instance after instance in table
+                                                     order, each to its share, a close in its place) */
             uint32_t TT = 96u * w->season + tw;
             if (!d->wk) d->k = w->nwin;
             while (d->k < w->nwin) {
@@ -156,11 +171,7 @@ int sm_week(SmWorld *w, SmDrv *d, SmWin *wt, SmSeasonEnd *se, uint32_t T, int na
                 uint32_t b, e, up, lim;
                 if ((r = win_be(d, x, &b, &e))) return r;
                 if (TT < e) {
-#ifndef SM_RED_SHARE
-                    up = (x->nbuy * (TT - b + 1u) + (e - b + 1u) - 1u) / (e - b + 1u);   /* share(nbuy, T - b, W) */
-#else
-                    up = (x->nbuy * (TT - b + 1u)) / (e - b + 1u);   /* (red twin: the share rounded down) */
-#endif
+                    up = (x->nbuy * (TT - b + 1u) + (e - b + 1u) - 1u) / (e - b + 1u);
                     if (x->next >= up && !x->nn) { d->k++; continue; }
                     lim = x->nn ? (uint32_t)(x->nn - x->kn) : up - x->next;
                     if (budget && budget < lim) lim = budget;
@@ -168,13 +179,68 @@ int sm_week(SmWorld *w, SmDrv *d, SmWin *wt, SmSeasonEnd *se, uint32_t T, int na
                     return r < 0 ? r : SM_MORE;
                 }
                 r = sm_window_step(w, x, budget, out, a);
-                if (r) return r;                  /* (SM_MORE: the close goes on; < 0 an error) */
+                if (r) return r;
+                d->ev = 'X', d->ev_kind = x->kind, d->ev_g = x->g, d->ev_wno = x->wno;
+                close_one(w, wt, d->k);
+                return SM_MORE;
+            }
+            d->st = 1, d->k = 0;
+        }
+#else
+        if (d->st == 0 && !d->wk) d->st = 1, d->k = 0;   /* (wk 0: "S - 1", the begins only) */
+        if (d->st == 0) {                         /* (2) the due buyers of every open instance, ONE joint order */
+            uint32_t TT = 96u * w->season + tw, j, best = 0, nh = 0, run;
+            uint32_t up[SM_WIN_OPEN_MAX];
+            for (j = 0; j < w->nwin; j++) {       /* (each instance's due buyers by its own window: share, all at e) */
+                uint32_t b, e;
+                SmWin *x = &wt[j];
+                if ((r = win_be(d, x, &b, &e))) return r;
+                if (TT >= e) up[j] = x->nbuy;
+#ifndef SM_RED_SHARE
+                else up[j] = (x->nbuy * (TT - b + 1u) + (e - b + 1u) - 1u) / (e - b + 1u);   /* share(nbuy, T - b, W) */
+#else
+                else up[j] = (x->nbuy * (TT - b + 1u)) / (e - b + 1u);   /* (red twin: the share rounded down) */
+#endif
+                if (x->nn) { best = j, nh = 1; break; }   /* (a buyer half done: his turn ends first - he was the head) */
+                if (x->next >= up[j]) continue;
+                if (!nh || head_before(wt, j, x->next, best, wt[best].next)) best = j;
+                nh++;
+            }
+            if (nh) {                             /* MC 01/12 item 68: the head of heads by (-key, club, table order);
+                                                     a slice runs it and the instance's next due buyers still before
+                                                     every other head (budget in needs: >= 1 a buyer, so <= run of them) */
+                SmWin *x = &wt[best];
+                uint32_t lim;
+                if (x->nn) lim = (uint32_t)(x->nn - x->kn);
+                else {
+                    for (run = 1; x->next + run < up[best]; run++) {
+                        for (j = 0; j < w->nwin; j++)
+                            if (j != best && wt[j].next < up[j] && head_before(wt, j, wt[j].next, best, x->next + run)) break;
+                        if (j < w->nwin) break;
+                    }
+                    lim = run;
+                }
+                if (budget && budget < lim) lim = budget;
+                r = sm_window_step(w, x, lim, out, a);
+                return r < 0 ? r : SM_MORE;
+            }
+            d->st = 2, d->k = 0;
+        }
+        if (d->st == 2) {                         /* (2') the instances at their end close, in table order = (b, g) */
+            while (d->k < w->nwin) {
+                SmWin *x = &wt[d->k];
+                uint32_t b, e;
+                if ((r = win_be(d, x, &b, &e))) return r;
+                if (96u * w->season + tw < e) { d->k++; continue; }
+                r = sm_window_step(w, x, budget, out, a);
+                if (r) return r;                  /* (SM_MORE: the close goes on - its fills; < 0 an error) */
                 d->ev = 'X', d->ev_kind = x->kind, d->ev_g = x->g, d->ev_wno = x->wno;
                 close_one(w, wt, d->k);           /* (d->k: the next instance shifted into it) */
                 return SM_MORE;
             }
             d->st = 1, d->k = 0;
         }
+#endif
         if (d->wk < WK_DONE - 1u) {               /* (4) the next week's begins (none after the frame's last week) */
             uint32_t fb = tw + 1u;
             int32_t k = (w->season == 1u && fb == S) ? -1 : next_begin(d, fb, d->k);

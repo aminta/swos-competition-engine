@@ -250,6 +250,9 @@ typedef struct {
     SmNeed   *need;                    /* host: SM_NEED_MAX entries - the buyer's needs, as his turn began (item
                                           3b: a slice is one need, SM_WIN_IDLE) */
     uint16_t *order;                   /* host: nc entries - the buyers' clubs in their order */
+    uint32_t *key;                     /* host (5.0 P1, MC 01/12 item 68): nc entries packed as order - each buyer's
+                                          key, u32 saturated (sm_week's joint order across the open instances); 0:
+                                          none kept (sm_window, the --weeks runs) */
     int16_t  *cap;                     /* host: 2 x nkeys - per level key, the starters' lower quartile and 95th
                                           percentile at the window's start */
     uint16_t g;                        /* row 13: the group's id - its smallest home; the draws: stream "winG",
@@ -319,6 +322,9 @@ typedef struct {
 #define SM_WIN_SAVE(nc, nkeys)  (SM_WIN_HEAD + 2u * (nc) + 4u * (nkeys) + 4u * SM_NEED_MAX)   /* (format 3's record) */
 #define SM_WIN_HEAD4            72u    /* format 4 (ABI 9): the head + g grp pad cset[32] (+36), padded to 72 */
 #define SM_WIN_SAVE4(nwin, nbuy_sum, nkeys) (SM_WIN_HEAD4 * (nwin) + 2u * (nbuy_sum) + 4u * (nkeys) + 4u * SM_NEED_MAX)
+#define SM_WIN_SAVE7(nwin, nbuy_sum, nkeys, k) (SM_WIN_SAVE4(nwin, nbuy_sum, nkeys) + ((k) ? 4u * (nbuy_sum) : 0u))
+                                       /* (format 7, MC 01/12 item 68: + each open record's keys, u32 x nbuy, after its
+                                          order - when +119 says so: a host with SmWin.key) */
 #define SM_WIN_BUDGET           64     /* needs a slice (item 3b: the unit is one need of a buyer, no longer a buyer;
                                           docs/market.md section 5) */
 #define SM_WIN_IDLE             1      /* the idle slice: one need (MC 15/11: <= 40 ms at 13400 cycles) */
@@ -335,7 +341,7 @@ typedef struct {
     uint16_t nh;
     uint8_t  S;                        /* the career frame's first week (week of the year, 0..95) */
     uint8_t  wk;                       /* the next to run: 0 the season's fb = S begins, 1 + (t - S) week t, 97 done */
-    uint8_t  st;                       /* within the week: 0 the open instances' steps / closes, 1 the begins */
+    uint8_t  st;                       /* within the week: 0 the due buyers' joint steps, 2 the closes, 1 the begins */
     uint8_t  nat;                      /* the native end: 0 none, 1 its season end open, 2 ended (the begins next) */
     uint16_t k;                        /* the cursor: the instance (st 0), 2 x home + kind (st 1) */
     uint8_t  ev, ev_kind;              /* the last call's event: 0, 'G' a begin, 'X' a close - its kind, g, wno */
@@ -595,6 +601,7 @@ typedef struct {
     uint8_t k, f4;                     /* (row 13: the open record being read / written; the file is format 4) */
     uint16_t oo;                       /* (format 4: the packed order's entries so far) */
     uint16_t hskip;                    /* (format 6: a tail too long for htail, still to skip) */
+    uint8_t  keys;                     /* (format 7, item 68: the open records carry their buyers' keys - +119) */
 } SmMkt;
 int sm_mkt_save(const SmWorld *w, const SmWin *win, const SmSeasonEnd *se, const SmLeague *lg, const SmMoves *log,
                 const SmMktHost *h, SmPut put, void *ctx);
