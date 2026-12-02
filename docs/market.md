@@ -649,6 +649,12 @@ p1v8- / p1v14- (the frames from weeks 4, 8, 14: windows across the roll), calm a
 the frame, N without se, native 2, a W call inside N - 10 x SM_E_ARG, nothing changed. Red twin `SM_RED_SHARE` (the
 share rounded down) FAILs the p1v- runs; `SM_RED_SEQ` (the pre-68 order) too.
 
+Open instances against the cursor (MC 119): before any change sm_week checks every open instance's begin b <= the
+cursor's week (+ 1 inside its begins); one begun later - a cursor set back past it, e.g. a save's plan without the
+host's floor - returns SM_E_STATE, nothing written (else share()'s T - b would wrap: a step past its window, or a run
+loop of 2^32). `SM_RUN_P1_TEST=2`: season 1 to the first open window, the cursor back to week S, SM_E_STATE and
+nothing changed; red twin `SM_RED_BGUARD` (no check) FAILs it, under a 60 s alarm.
+
 World 2026-27 (the release data world5tm-43rv-rd: 2,226 clubs, 91 homes, 103 window groups; career Italy, S 61;
 seed 1, 20 seasons, p1_swap's divisions; the oracle on the server, `sm_run` with the exe's drain: windows 64 needs,
 season ends 4096 units): moves and hashes exact in all four runs, the engine's begins / closes = the oracle's:

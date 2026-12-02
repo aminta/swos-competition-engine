@@ -30,6 +30,10 @@ $(OUT)/sm_run_red_seq: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $
 	$(CC) -std=c99 -O1 -g -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -DSM_RED_SEQ -Imarket -Iformat -o $@ \
 	    tests/market/sm_run.c $(MARKET) $(FORMAT)
 
+$(OUT)/sm_run_red_bguard: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
+	$(CC) -std=c99 -O1 -g -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -DSM_RED_BGUARD -Imarket -Iformat -o $@ \
+	    tests/market/sm_run.c $(MARKET) $(FORMAT)
+
 $(OUT)/market_i486/%.o: market/%.c $(MARKET_H) | $(OUT)
 	@mkdir -p $(OUT)/market_i486
 	$(CC) $(I486) -Imarket -Iformat -c -o $@ $<
@@ -43,7 +47,7 @@ SM_DRAIN_CAP       ?= 512
 
 market: $(OUT)/sm_run $(OUT)/sm_run_red_lnroom $(OUT)/sm_run_red_nohtail $(OUT)/sm_run_red_sebound $(MARKET_I486)
 
-market-check: market $(OUT)/swc_i486.o $(OUT)/sm_run_red_share $(OUT)/sm_run_red_seq
+market-check: market $(OUT)/swc_i486.o $(OUT)/sm_run_red_share $(OUT)/sm_run_red_seq $(OUT)/sm_run_red_bguard
 	@sh tests/market/expect.sh --selftest
 	@SM_RUN_FULLTEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market:' '' sh tests/market/check.sh $(OUT)/sm_run tests/market/sample $(OUT)/market
 	@SM_RUN_PIDMAP=tests/market/sample/PIDMAP.W5:tests/market/sample/PIDMAP-v2.W5 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: pidmap' 'market pidmap' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
@@ -66,6 +70,8 @@ market-check: market $(OUT)/swc_i486.o $(OUT)/sm_run_red_share $(OUT)/sm_run_red
 	@if SM_CHECK_ONLY=p1v- ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run_red_share tests/market/sample $(OUT)/market-sharered >/dev/null 2>&1; then echo "FAIL market sm_week red twin (the share rounded down) PASSED"; exit 1; else echo "market sm_week red twin (SM_RED_SHARE, p1v-: a window's share rounded down): FAILs, as it must"; fi
 	@if SM_CHECK_ONLY=p1v ASAN_OPTIONS=detect_leaks=0 sh tests/market/check.sh $(OUT)/sm_run_red_seq tests/market/sample $(OUT)/market-seqred >/dev/null 2>&1; then echo "FAIL market sm_week red twin (the old sequential order) PASSED"; exit 1; else echo "market sm_week red twin (SM_RED_SEQ, p1v-: the instances one after another, MC 01/12 item 68's old order): FAILs, as it must"; fi
 	@SM_RUN_P1_TEST=1 SM_RUN_P1=tests/market/sample/winh-p1-calm-s1.bin:56 SM_RUN_DIVS=tests/market/sample/divs-p1-calm-s1.txt ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: P1 refusals' 'market P1 refusals' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-p1-calm-s1.smt calm 1 /dev/null /dev/null 1
+	@SM_RUN_P1_TEST=2 SM_RUN_P1=tests/market/sample/winh-p1-calm-s1.bin:56 SM_RUN_DIVS=tests/market/sample/divs-p1-calm-s1.txt ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: P1 rewind' 'market P1 rewind' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-p1-calm-s1.smt calm 1 /dev/null /dev/null 1
+	@if SM_RUN_P1_TEST=2 SM_RUN_P1=tests/market/sample/winh-p1-calm-s1.bin:56 SM_RUN_DIVS=tests/market/sample/divs-p1-calm-s1.txt ASAN_OPTIONS=detect_leaks=0 perl -e 'alarm 60; exec @ARGV' $(OUT)/sm_run_red_bguard tests/market/sample/world.smw tests/market/sample/tables-p1-calm-s1.smt calm 1 /dev/null /dev/null 1 >/dev/null 2>&1; then echo "FAIL market P1 rewind red twin (no begin guard) PASSED"; exit 1; else echo "market P1 rewind red twin (SM_RED_BGUARD: no begin guard - share()'s T - b wraps, the step runs past its window or never ends; killed at 60 s): FAILs, as it must"; fi
 	@ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'market need cursors' '' sh tests/market/needcur.sh $(OUT)/sm_run tests/market/sample $(OUT)/market-needcur
 	@SM_RUN_NNEW_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: nnew test' 'market nnew test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
 	@SM_RUN_GAME_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: game test' 'market game test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1

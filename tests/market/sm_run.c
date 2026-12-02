@@ -2277,6 +2277,31 @@ static void p1_run(SmWorld *w, SwcArena *a, SmMoves *mv, Ev *ev, uint32_t nev, u
         free(bad);
         exit(0);
     }
+    if (getenv("SM_RUN_P1_TEST") && *getenv("SM_RUN_P1_TEST") == '2') {   /* MC 119: a cursor set back past an open
+                                                                              instance's begin: SM_E_STATE, nothing changed */
+        SmDrv d0;
+        uint32_t hp, hc, hp2, hc2, used, nw, T = 0;
+        check(sm_drv_plan(&drv, w, p1_winh, p1_nh, p1_S, 0), "sm_drv_plan");
+        for (t = p1_S; t < p1_S + 95u && !w->nwin; t++) {       /* (season 1: weeks until a window is open - its
+                                                                   begin past S, none at fb = S in a career's first) */
+            T = 96u * w->season + t;
+            mv->n = 0;
+            while ((r = p1_call(w, T, 0, 0, 0, mv, a)) == SM_MORE) mv->n = 0;
+            check(r, "sm_week");
+        }
+        if (!w->nwin || drv.st) die("P1 rewind: no window open");
+        check(sm_drv_plan(&drv, w, p1_winh, p1_nh, p1_S, 1), "sm_drv_plan");   /* (the cursor back to week S) */
+        d0 = drv, nw = w->nwin, used = a->used, mv->n = 0;
+        sm_hash(w, &hp, &hc);
+        r = p1_call(w, 96u * w->season + p1_S, 0, 0, 0, mv, a);
+        sm_hash(w, &hp2, &hc2);
+        if (r != SM_E_STATE || hp != hp2 || hc != hc2 || mv->n || w->nwin != nw || a->used != used
+            || memcmp(&drv, &d0, sizeof drv))
+            die("P1 rewind: a cursor set back past an open window's begin accepted or the state changed");
+        fprintf(stderr, "sm_run: P1 rewind (MC 119: the cursor back to week %u, %u window(s) begun at week %u's end): "
+                "SM_E_STATE, nothing changed\n", p1_S, nw, T - 96u * w->season);
+        exit(0);
+    }
     check(sm_drv_plan(&drv, w, p1_winh, p1_nh, p1_S, 0), "sm_drv_plan");
     for (s = start; s < start + seasons; s++) {
         Ev *en;

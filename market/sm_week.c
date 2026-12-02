@@ -153,6 +153,16 @@ int sm_week(SmWorld *w, SmDrv *d, SmWin *wt, SmSeasonEnd *se, uint32_t T, int na
     if (!w || !d || !wt || !out || !a || (native && !se) || native < 0 || native > 1 || (!native && d->nat)) return SM_E_ARG;
     if (!wt[0].order || !wt[0].key || !wt[0].cap || !wt[0].need || w->nwin > SM_WIN_OPEN_MAX) return SM_E_ARG;
     S = d->S;
+#ifndef SM_RED_BGUARD
+    if (d->nat != 1) {                            /* MC 119: every open instance begun by the cursor's week TT (by TT + 1
+                                                     in its begins, st 1): one begun later (a cursor set back past its
+                                                     begin - a save's plan without its floor) would wrap share()'s T - b;
+                                                     SM_E_STATE, nothing written */
+        uint32_t j, b, e, TT = 96u * w->season + S + (d->wk < WK_DONE ? d->wk : 96u) - 1u + (d->st == 1u);
+        for (j = 0; j < w->nwin; j++)
+            if ((r = win_be(d, &wt[j], &b, &e)) || b > TT) return r ? r : SM_E_STATE;
+    }
+#endif
     d->ev = 0;
     if (!native) {                                /* (the target week: 1 + (t - S); a week already run: nothing) */
         if (T < 96u * w->season + S || T > 96u * w->season + S + 95u) return SM_E_ARG;
