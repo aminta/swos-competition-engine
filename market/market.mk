@@ -14,6 +14,10 @@ $(OUT)/sm_run_red_lnroom: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) 
 	$(CC) -std=c99 -O1 -g -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -DSM_RED_LNROOM -Imarket -Iformat -o $@ \
 	    tests/market/sm_run.c $(MARKET) $(FORMAT)
 
+$(OUT)/sm_run_red_hlguard: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
+	$(CC) -std=c99 -O1 -g -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -DSM_RED_HLGUARD -Imarket -Iformat -o $@ \
+	    tests/market/sm_run.c $(MARKET) $(FORMAT)
+
 $(OUT)/sm_run_red_nohtail: tests/market/sm_run.c $(MARKET) $(FORMAT) $(MARKET_H) | $(OUT)
 	$(CC) -std=c99 -O1 -g -Wno-missing-field-initializers $(SANITIZE) -DSM_CHECKS -DSM_RED_NOHTAIL -Imarket -Iformat -o $@ \
 	    tests/market/sm_run.c $(MARKET) $(FORMAT)
@@ -45,7 +49,7 @@ SM_DRAIN_BUDGET    ?= 64
 SM_DRAIN_SE_BUDGET ?= 4096
 SM_DRAIN_CAP       ?= 512
 
-market: $(OUT)/sm_run $(OUT)/sm_run_red_lnroom $(OUT)/sm_run_red_nohtail $(OUT)/sm_run_red_sebound $(MARKET_I486)
+market: $(OUT)/sm_run $(OUT)/sm_run_red_lnroom $(OUT)/sm_run_red_hlguard $(OUT)/sm_run_red_nohtail $(OUT)/sm_run_red_sebound $(MARKET_I486)
 
 market-check: market $(OUT)/swc_i486.o $(OUT)/sm_run_red_share $(OUT)/sm_run_red_seq $(OUT)/sm_run_red_bguard
 	@sh tests/market/expect.sh --selftest
@@ -77,6 +81,8 @@ market-check: market $(OUT)/swc_i486.o $(OUT)/sm_run_red_share $(OUT)/sm_run_red
 	@SM_RUN_GAME_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: game test' 'market game test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
 	@SM_RUN_LOANREC_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: loanrec test' 'market loanrec test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
 	@SM_RUN_LOANFIFA_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: loanfifa test' 'market loanfifa test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
+	@SM_RUN_HLOAN_TEST=1 ASAN_OPTIONS=detect_leaks=0 sh tests/market/expect.sh 'sm_run: hloan test' 'market hloan test' $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1
+	@if SM_RUN_HLOAN_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run_red_hlguard tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 >/dev/null 2>&1; then echo "FAIL market hloan red twin (no human-loan guard) PASSED"; exit 1; else echo "market hloan red twin (SM_RED_HLGUARD: sm_note_move sells a human loan): FAILs, as it must"; fi
 	@if SM_RUN_LNTOMB_RED=1 SM_RUN_LOANREC_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 >/dev/null 2>&1; then echo "FAIL market loanrec red twin (tombstones dropped at save) PASSED"; exit 1; else echo "market loanrec red twin (the open instance's tombstones dropped at save): FAILs, as it must"; fi
 	@if SM_RUN_LNROLL_RED=1 SM_RUN_LOANREC_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 >/dev/null 2>&1; then echo "FAIL market loanrec red twin (tombstones compacted at the roll) PASSED"; exit 1; else echo "market loanrec red twin (the tombstones compacted at the roll, not the close): FAILs, as it must"; fi
 	@if SM_RUN_LOANREC_TEST=1 ASAN_OPTIONS=detect_leaks=0 $(OUT)/sm_run_red_lnroom tests/market/sample/world.smw tests/market/sample/tables-calm-s1.smt calm 1 /dev/null /dev/null 1 >/dev/null 2>&1; then echo "FAIL market loanrec red twin (no ln_cap check) PASSED"; exit 1; else echo "market loanrec red twin (SM_RED_LNROOM: no ln_cap check): FAILs, as it must"; fi

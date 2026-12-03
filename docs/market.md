@@ -689,7 +689,30 @@ ABI 14 adds 2,136 B to MARKET.BIN (59,820 -> 61,956; 2,524 B left to `SM_BLOB_MA
 Note: the row-13 wk- / wr- goldens (23/11) predate cal.py's 4.3 windows (03a3728, 26/11); they replay their own
 G / S / X events, so they still test the instances, but the current oracle's --weeks runs no longer reproduce them.
 
+## 5f. Driver 5.0, stage S5a (ABI 15): the human borrows (`sm_loan`)
+
+One entry (MC 152; design mercato-human-loans-s5.md, S5a only - S5b the human lends, and RIGHT, are later):
+`sm_loan(w, pid, to, from_seen, kind, cond, arg, fee, price, min)`. The CPU club that has the player answers as it
+answers a CPU borrower: 3 not to be lent (not at from_seen, a free agent, at a human club, on loan, the table full or
+loans off); 1 it keeps him (its minima - squad, the role >= SM_LOAN_ROLE_KEEP, outfielders -, its XI or best 16,
+loan_ok with no instance limit: the human's XI weaker than its own, not a top-half rival of its top flight); 2 the
+FIFA caps (the pair's 3 live loans, its 6 out / the human's 6 in unless club-trained and <= 21: SM_LK_YOUNG); 4 the
+offer under its minima (fee < loan_try's fee, OBLIG_COND price < loan_try's price). `min` != NULL is the quote: the
+two minima out, the answer, nothing changed. min == NULL and 0: the deal - STRAIGHT, or OBLIG_COND on STAY_UP / PLACE
+arg (place < arg); he moves as sm_note_move's move with the fee (no chain undo: the host deals on the published
+squads; no sold_starters for the lender), on loan (SM_FA_LOAN), his record SM_LK_HUMAN | SM_LK_ARMED at the table's
+end - armed at once, so it settles at the human club's next season end in phase 6 exactly as a CPU loan (OBLIG_COND
+met: SM_K_LOAN_BUY, the human pays; else SM_K_LOAN_END, back to the lender). While he is on loan sm_note_move
+refuses to move him (SM_E_STATE: sold, released, sent to the B team). Human records are outside the lenders'
+instance limit (ln_ctx counts unarmed records only). NAME.MKT format unchanged (the kind bits were already saved).
+`SM_RUN_HLOAN_TEST` (market-check): the refusals with the world's hashes unchanged, both deals, the guard, the
+season end's LOAN_END + LOAN_BUY; red twin `SM_RED_HLGUARD` (no guard) FAILs.
+
+ABI 15 adds 244 B to MARKET.BIN (62,168 -> 62,412; 1,076 B left to `SM_BLOB_MAX`): sm_loan + the guard are ~1,160 B
+of i486 code, paid for by `noinline` on four small helpers (find_pid, is_human, age_y, xi_sum: -870 B across the
+callers that inlined them).
+
 ## 6. What it does not do (yet)
 
-- National teams, the human's loans (step 3), transfer fees spread over time, and wages as a separate account are
+- National teams, the human's loans (S5a: borrowing done; lending and RIGHT later), transfer fees spread over time, and wages as a separate account are
   later rule versions; `SM_RULES_VERSION` names the one implemented.

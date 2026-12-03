@@ -108,9 +108,10 @@ enum { SM_LC_NONE, SM_LC_STAY_UP, SM_LC_PLACE, SM_LC_EUROPE };
 #define SM_LK_YOUNG  16u               /* <= SM_LOAN_AGE_FREE at the deal: outside the caps for the whole loan */
 #define SM_LK_VOID   32u               /* undone (sm_note_move) or ended (retired, gone) while its instance is open: kept
                                           till the close only for the lender's instance limit (the oracle's win.lent) */
-#define SM_LK_HUMAN  64u               /* (step 3: a human deal) */
-#define SM_LK_ARMED  128u              /* its window instance closed: it settles at the borrower's next season end
-                                          (MC 22/11 Q-L1) */
+#define SM_LK_HUMAN  64u               /* a human deal (5.0 S5a: sm_loan; ARMED at once, outside the lenders'
+                                          instance limit; sm_note_move refuses to move him) */
+#define SM_LK_ARMED  128u              /* its window instance closed (or a human deal): it settles at the borrower's
+                                          next season end (MC 22/11 Q-L1) */
 #define SM_LOAN_MAX  8192u             /* the exe's table (MC 24/11 (c)): 403c20 S4 / S56 realistic / calm ln-wr peaks
                                           2,338 / 5,341 / 2,806 / 5,634 records (p99 5,555); a full table makes no new
                                           loan (ln_full counts the refusals). In SM_MEM_SUM: SM_LOAN_MEM */
@@ -411,6 +412,27 @@ int  sm_loan_caps(const SmWorld *w, uint32_t pi, uint32_t s, uint32_t c, SwcAren
    buyer's arrivals and (if he was not listed) the seller's sold_starters back - and their entries become SM_K_VOID
    (not to be shown). Not there and no such moves: SM_E_STATE, nothing changed. SM_E_OPEN in a season end. */
 int  sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t from_seen, SmMoves *block);
+/* 5.0 S5a (ABI 15, MC 151 / 152; mercato-human-loans-s5.md): the human BORROWS player pid from CPU club from_seen
+   (the club the game shows him at) into human club `to`: kind SM_LOAN_STRAIGHT (cond / arg / price 0) or
+   SM_LOAN_OBLIG_COND (cond SM_LC_STAY_UP arg 0, or SM_LC_PLACE arg 1..SM_LN_ARG_MAX: met when place < arg; price,
+   a multiple of 4, paid by `to` at its season end if met); RIGHT: S5b / 5.0.x. fee as sm_note_move's price (paid
+   now, cash units). The CPU club's answer, nothing changed unless 0:
+     3 not to be lent - not at from_seen, a free agent, at a human club, on loan; the table full or loans off;
+     1 it keeps him - its minima as a CPU loan's (squad, the role >= SM_LOAN_ROLE_KEEP, outfielders), its XI or best
+       SM_LOAN_KEEP_BEST, loan_ok (the human's XI weaker than its own; not a top-half rival of its top flight);
+     2 the FIFA caps - the pair's SM_LOAN_PAIR_MAX live loans, its 6 out / the human's 6 in unless club-trained and
+       <= SM_LOAN_AGE_FREE (then SM_LK_YOUNG: outside them for the whole loan);
+     4 under its minima: fee < min[0] or (OBLIG_COND) price < min[1];
+     0 done (min == NULL): he joins `to` as sm_note_move's move (no chain: the host deals on the published squads;
+       no sold_starters for the lender, no SmMove - the host logs it); his record SM_LK_HUMAN | SM_LK_ARMED settles
+       at the human club's next season end as a CPU loan's: OBLIG_COND met SM_K_LOAN_BUY (the price paid), else
+       SM_K_LOAN_END (back to from_seen). sm_note_move refuses to move him (SM_E_STATE) while on loan.
+   min != NULL: the quote - min[0] the minimum fee (0 if <= SM_LOAN_AGE_FREE), min[1] the minimum buy price (a
+   multiple of 4), the CPU loans' formulas, filled for any answer >= 0; the answer 0 / 1 / 2 / 3 (fee / price not
+   read); nothing changed. SM_E_ARG: a bad kind / cond / arg / fee, no such pid, `to` not a human club; SM_E_OPEN /
+   SM_E_STATE: as sm_note_move (nothing changed). */
+int  sm_loan(SmWorld *w, uint32_t pid, uint32_t to, int32_t from_seen, uint32_t kind, uint32_t cond, uint32_t arg,
+             int32_t fee, int32_t price, int32_t *min);
 /* a player the game made itself in a human club (`human` or `human2`): a trialist signed, bteam's replacement in the
    B record (MC 12/11). He takes pid next_pid (*pid out), joins the club last in its arrival order, flags SM_F_GEN;
    no draw, no SmMove (the host logs it), noted in the week order with sm_note_move. SM_E_ARG: not a human club or a
@@ -617,7 +639,7 @@ int sm_htail_ok(const uint8_t *p, uint32_t n);    /* (ABI 12) 1: a host tail's T
    exe calls the market ONLY through this table (sm_abi, the image's first bytes), and the blob calls nothing in the
    exe: its data comes in as pointer arguments. SM_ABI_VERSION goes up with any change to the table or to a record
    the host shares (the sz_* fields let the loader check its own header against the blob's). */
-#define SM_ABI_VERSION 14u                /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
+#define SM_ABI_VERSION 15u                /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
                                              5: sm_init's season; 6: C6, the per-country season ends;
                                              7: item 3b's need slices (SmWin kn / nn / need, open 3), nnew, the
                                              ageing tri-state; NAME.MKT format 2;
@@ -638,7 +660,9 @@ int sm_htail_ok(const uint8_t *p, uint32_t n);    /* (ABI 12) 1: a host tail's T
                                              the host's divisions (divs: one u16 a club, NULL = promote as before),
                                              SM_E_DIVS; phase 6 sliced a loan at a time, SM_SE_W_LOAN, SmSeasonEnd
                                              .next = the kept loans - MC 30/11;
-                                             14: the window driver (5.0 S2): SmDrv, sm_drv_plan, sm_week - sizes 15) */
+                                             14: the window driver (5.0 S2): SmDrv, sm_drv_plan, sm_week - sizes 15;
+                                             15: 5.0 S5a human loans: loan (sm_loan); SM_LK_HUMAN deals - NAME.MKT
+                                             format kept) */
 typedef struct {
     uint32_t abi, size;                /* SM_ABI_VERSION, sizeof(SmAbi) */
     uint16_t sz[15];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
@@ -687,6 +711,8 @@ typedef struct {
     int  (*drv_plan)(SmDrv *d, const SmWorld *w, const uint8_t *winh, uint32_t nh, uint32_t S, uint32_t wk);
     int  (*week)(SmWorld *w, SmDrv *d, SmWin *wt, SmSeasonEnd *se, uint32_t T, int native, const SmTable *t,
                  uint32_t nt, const uint16_t *divs, uint32_t budget, SmMoves *out, SwcArena *a);
+    int  (*loan)(SmWorld *w, uint32_t pid, uint32_t to, int32_t from_seen, uint32_t kind, uint32_t cond, uint32_t arg,
+                 int32_t fee, int32_t price, int32_t *min);
 } SmAbi;
 #define SM_ABI_SIZES { sizeof(SmWorld), sizeof(SmPlayer), sizeof(SmClub), sizeof(SmMove), sizeof(SmMoves), \
                        sizeof(SmWin), sizeof(SmSeasonEnd), sizeof(SmLeague), sizeof(SmTable), sizeof(SmPidMap), \
