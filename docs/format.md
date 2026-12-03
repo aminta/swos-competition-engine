@@ -108,6 +108,8 @@ Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/
   (add < 0); this spec's own id is refused (write `rank:<comp>@<add>`). Reader: the offset starts a string with exactly one `/`, add < 0,
   else `SWC_E_RANGE`. Editions are ABSOLUTE career seasons on the host (record = its first season, reader = its matchday 1's season).
 
+- COMP flag `SWC_CF_PROVISIONAL` 0x20 (spec `"provisional": true`): the competition's format is provisional. Data for the host's format pages; the reader and the engine never act on it.
+
 ## v6 club cups of entry seats (CI-C, engine_min 6)
 - COMP flag `SWC_CF_SEATS` 0x40: a club cup whose entrants are ENTRY SEATS 1..N (the host maps seat -> club, e.g. from last season's
   tables). Never with `SWC_CF_NATIONS`; `nentr` 0. Its seats enter as KOEN `FIXED` rows: `from` = seat, `rank_lo` = its order in the

@@ -196,6 +196,10 @@ typedef struct { uint16_t comp, source; } SwcSource;
    the lower seat hosts leg 2) on its rounds only; pairing PATHS on a later round of one single match after a 2-tie round = the final's
    drawn nominal home (home NEUTRAL). */
 #define SWC_CF_SEATS 0x40
+/* PROVISIONAL (WCQ 2030 row 55, MC 169 / 171): SwcComp.flags bit 5 = the competition's format is provisional (no regulations published
+   for it: the previous cycle's format stands in); spec "provisional": true. DATA for the host's format pages only: no reader acts on it, the
+   reader and the mod's adapters ignore the bit (twin test in the mod: flipping it changes no adapted byte). Any competition kind. */
+#define SWC_CF_PROVISIONAL 0x20
 enum { SWC_HOME_LOWEST = 6, SWC_HOME_LOWEST2 = 7 };
 typedef struct { uint16_t comp, host_first, nhost, guest_first, nguest, pad; } SwcNatComp;
 

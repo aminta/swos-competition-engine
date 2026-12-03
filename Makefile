@@ -60,6 +60,7 @@ test: $(OUT)/test_format $(OUT)/swcc $(OUT)/swc_i486.o $(RULES_I486) $(OUT)/spec
 	$(OUT)/swcc compile tests/specs/nt-ok/nt-po.json -o $(OUT)/ntpo.swc --nt-registry tests/specs/nt-registry.json >/dev/null
 	$(OUT)/test_format $(OUT)/sample.swc $(OUT)/nt.swc $(OUT)/ntko.swc $(OUT)/ntpo.swc
 	sh tests/run_specs.sh $(OUT)/swcc
+	python3 tests/prov_check.py $(OUT)/swcc
 	python3 tests/contract/check.py tests/contract/*/*.json
 	@if nm $(OUT)/swc_i486.o | grep -q ' U '; then echo "i486 object has undefined symbols:"; nm $(OUT)/swc_i486.o | grep ' U '; exit 1; fi
 	@echo "i486 object: no undefined symbols"

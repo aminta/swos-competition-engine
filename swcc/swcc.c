@@ -2639,6 +2639,8 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
     } else WARN(cp, path, "no 'modes': the competition is offered in no game mode (every world should be playable in all modes)");
     if ((v = json_get(cp, "_note"))) (void)v;
     if ((v = json_get(cp, "template"))) template_check(c, v, path);
+    if ((v = opt(c, cp, "provisional", J_BOOL, path)) && v->type == J_BOOL && v->b)
+        rec.flags |= SWC_CF_PROVISIONAL;                            /* (format pages only: SWC_CF_PROVISIONAL, no reader acts on it) */
     nt_members(c, cp, ci, &rec, path, all_st + first_stage, *nall - first_stage);
     unknown_keys(c, cp, path);
     bput(&c->comp, &rec, sizeof rec);
