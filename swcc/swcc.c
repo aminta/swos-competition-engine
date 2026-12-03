@@ -1110,16 +1110,50 @@ static void put_window(C *c, int stage, int conf, int lo, int hi, int sel, const
     c->v4_used = 1;
 }
 
+/* MC 269 (a): a selector's `from` may be an ARRAY of sources of ONE kind - one selector index si, one KOEN row per source, a count per source (the WC groups take 48 teams from 10
+   stages in 3 selectors, the 8-selector limit stays). Each element is a stage selector object {from: "comp:stage", group_pos | take .. | result .., count, ref}; the outer object holds
+   the array, the TOTAL count (= the sum, for the pairing / pot readers) and an optional ref (checked). Kinds: group positions (group_pos, with or without take: POS and BEST rows may share one si) | results; mixed = refused by name.
+   Returns 0 (not an array form), 1 (ok) or -1 (refused, `*bad` set). */
+static int nt_sel_array(C *c, JNode *os, int si, const char *p2, int *bad)
+{
+    JNode *fa = os->type == J_OBJ ? json_get(os, "from") : NULL, *e, *ct;
+    int kind = -1, k, sum = 0, ok = 1;
+    if (!fa || fa->type != J_ARR) return 0;
+    if (!fa->n) { ERR(fa, p2, "selector %d: from is a non-empty list of sources", si); *bad = 1; return -1; }
+    for (e = fa->child; e; e = e->next) {
+        JNode *ef, *cn;
+        static const char *const NOT[] = { "seats", "nations", "nations_rank", "window", "rank", "where", "exclude_positions", "fill" };
+        int i;
+        if (e->type != J_OBJ) { ERR(e, p2, "selector %d: a source of the list is an object {from: \"competition:stage\", group_pos | take | result, count, ref}", si); ok = 0; continue; }
+        ef = json_get(e, "from"); cn = json_get(e, "count");
+        if (!ef || ef->type != J_STR || !strchr(ef->str, ':') || !strncmp(ef->str, "rank:", 5)) { ERR(ef ? ef : e, p2, "selector %d: a listed source is \"competition:stage\" (never a ranking: rank: / nations / seats / window stay one selector each)", si); ok = 0; continue; }
+        for (i = 0; i < (int)(sizeof NOT / sizeof *NOT); i++) if (json_get(e, NOT[i])) { ERR(e, p2, "selector %d: '%s' is not allowed in a list of sources", si, NOT[i]); ok = 0; }
+        if (!cn || cn->type != J_NUM || cn->num < 1 || cn->num > 64) { ERR(cn ? cn : e, p2, "selector %d: each listed source has its own count (1..64)", si); ok = 0; }
+        else sum += (int)cn->num;
+        k = json_get(e, "result") ? 1 : 0;
+        if (kind >= 0 && k != kind) { ERR(e, p2, "selector %d: the sources of ONE selector are of one kind (group positions or results), not both", si); ok = 0; }
+        else kind = k;
+    }
+    ct = json_get(os, "count");
+    if (json_get(os, "ref")) ref_check(c, json_get(os, "ref"), p2, "entrants selector");        /* (the outer ref, optional: checked like a source's) */
+    if (!ct || ct->type != J_NUM || (int)ct->num != sum) { ERR(ct ? ct : os, p2, "selector %d: count says %d, the listed sources add up to %d", si, ct && ct->type == J_NUM ? (int)ct->num : -1, sum); ok = 0; }
+    if (!ok) { *bad = 1; return -1; }
+    return 1;
+}
+
 /* the array form of a stage's `entrants`: selectors over group positions / the interim overall ranking; encodes KOEN rows */
 static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur_stage)
 {
-    JNode *s;
+    JNode *s, *os;
     int si = 0, total = 0, bad = 0;
     char p2[400];
     pathf(p2, sizeof p2, "%s.entrants", sp);
     if (en->n > 8) ERR(en, p2, "at most 8 selectors per stage");
     if (!stage_teams) stage_teams = 0;
-    for (s = en->child; s; s = s->next, si++) {
+    for (os = en->child; os; os = os->next, si++) {
+      int arr = nt_sel_array(c, os, si, p2, &bad);                 /* MC 269 (a): from is a list of sources: the body below runs once per source (one si) */
+      if (arr < 0) continue;
+      for (s = arr ? json_get(os, "from")->child : os; s; s = arr ? s->next : NULL) {
         JNode *from, *cnt, *rk, *wh, *gp;
         long n = 0;
         if (s->type != J_OBJ) { ERR(s, p2, "a selector is an object {from, count, ...}"); bad = 1; continue; }
@@ -1334,6 +1368,8 @@ static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur
         }
         ref_check(c, json_get(s, "ref"), p2, "entrants selector");
         unknown_keys(c, s, p2);
+      }
+      if (arr) unknown_keys(c, os, p2);
     }
     if (!bad && stage_teams && total != stage_teams) ERR(en, p2, "selectors take %d teams, the stage has %d", total, stage_teams);
     return total;
