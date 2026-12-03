@@ -708,9 +708,13 @@ instance limit (ln_ctx counts unarmed records only). NAME.MKT format unchanged (
 `SM_RUN_HLOAN_TEST` (market-check): the refusals with the world's hashes unchanged, both deals, the guard, the
 season end's LOAN_END + LOAN_BUY; red twin `SM_RED_HLGUARD` (no guard) FAILs.
 
-ABI 15 adds 244 B to MARKET.BIN (62,168 -> 62,412; 1,076 B left to `SM_BLOB_MAX`): sm_loan + the guard are ~1,160 B
-of i486 code, paid for by `noinline` on four small helpers (find_pid, is_human, age_y, xi_sum: -870 B across the
-callers that inlined them).
+ABI 15 adds 208 B to MARKET.BIN (62,168 -> 62,376; 1,112 B left to `SM_BLOB_MAX`; relocations 249 -> 251): sm_loan +
+the guard are ~1,160 B of i486 code, paid for by `noinline` on four small helpers (find_pid, is_human, age_y,
+xi_sum) - except is_human's test in the candidate loops (find, loan_try: `human_i`, always inline), the only one the
+486 bench felt (MC 163 gate, +5 % at most). The bench (World 2026-27 realistic seed 1, season 2, np 61,717, cycles
+fixed 26800; 7fdf6b8 -> this): summer 27,713 -> 27,702 ms, winter 4,858 -> 4,899 ms (+0.8 %), season end 3,184 ->
+3,200 ms (+0.5 %), league 520 ms both, exact. With all four as calls (f87dde1): summer +10.3 %, winter +9.0 %; each
+helper inline again alone: only is_human brings them back (find_pid / xi_sum / age_y: no change).
 
 ## 6. What it does not do (yet)
 

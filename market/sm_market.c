@@ -16,11 +16,14 @@ const char *const sm_reason_names[SM_R_N] = { "need", "upgrade", "role-min", "sq
                                               "stay-up", "place", "return" };
 
 /* ---- primitives ------------------------------------------------------------------------------------------------ */
-/* SM_CF_HUMAN: the human's club (w->human = its index + 1) and its B team (w->human2), skipped as actors */
-__attribute__((noinline)) static int is_human(const SmWorld *w, uint32_t club)
+/* SM_CF_HUMAN: the human's club (w->human = its index + 1) and its B team (w->human2), skipped as actors. human_i
+   inline in the candidate loops (find, loan_try: the 486 bench's hot path, MC 163), is_human a call elsewhere */
+__attribute__((always_inline)) static inline int human_i(const SmWorld *w, uint32_t club)
 {
     return (w->human && club == w->human - 1u) || (w->human2 && club == w->human2 - 1u);
 }
+
+__attribute__((noinline)) static int is_human(const SmWorld *w, uint32_t club) { return human_i(w, club); }
 
 static void stream_s(SwcRng *r, const SmWorld *w, uint32_t season, const char *purpose, uint32_t id)
 {
@@ -868,7 +871,7 @@ static int find(SmWorld *w, SwcRng *rng, SmClub *c, int role, int32_t lo, int32_
         int32_t q = p->q, price;
         int home;
         if (q < bq[home_first ? H : A]) continue;   /* (below every best that counts: enters none) */
-        if (p->club == SM_RETIRED || p->club == me || (p->flags & SM_F_MOVED) || (p->club >= 0 && is_human(w, (uint32_t)p->club))
+        if (p->club == SM_RETIRED || p->club == me || (p->flags & SM_F_MOVED) || (p->club >= 0 && human_i(w, (uint32_t)p->club))
             || on_loan(p)) continue;             /* (4.3: a loaned player is never sold - no loan of a loan) */
         if (p->club == SM_FA) {
             price = val(w, p) * SM_PRICE_FREE256 >> 8;
@@ -1148,7 +1151,7 @@ static int loan_try(SmWorld *w, SmWin *win, LnCtx *x, SmClub *c, int role, int32
         uint32_t pi = lst[idx[i]];
         const SmPlayer *p = &w->pl[pi];
         const SmClub *s;
-        if (p->club < 0 || p->club == me || (p->flags & SM_F_MOVED) || is_human(w, (uint32_t)p->club) || on_loan(p))
+        if (p->club < 0 || p->club == me || (p->flags & SM_F_MOVED) || human_i(w, (uint32_t)p->club) || on_loan(p))
             continue;
         s = &w->cl[p->club];
         if (lend_min(s, role) || loan_keep(w, s, pi) || !loan_ok(w, x->lent[p->club], s, c, xc))
