@@ -191,6 +191,15 @@ static const SwcKodr *rbye_of(const SwcSpec *s, uint32_t r)
     return 0;
 }
 
+/* row 55 / POF: league = 0x8000 | the offset of a string "<spec>/<comp>" (exactly one '/') and add (pos_mask) < 0: 1 ok */
+static int xspec_ok(const SwcSpec *s, uint32_t league, uint8_t add)
+{
+    uint32_t o = league & 0x7FFFu, sl = 0;
+    if (o >= s->nstrs || (o && s->strs[o - 1]) || (int8_t)add >= 0) return 0;
+    for (; s->strs[o]; o++) sl += s->strs[o] == '/';           /* (freestanding: no strchr; the table ends with a NUL) */
+    return sl == 1;
+}
+
 SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
 {
     const uint8_t *b = (const uint8_t *)bin;
@@ -324,6 +333,13 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
             if (k->stage >= nstg || k->kind > SWC_KOEN_BAND) return SWC_E_RANGE;
             if (k->sel > 7) {                                          /* EXCL / FILL (engine_min 4): RANK, `from` = a GROUPS stage */
                 if (!v4 || k->kind != SWC_KOEN_RANK || !SWC_KOEN_EXCL(k->sel)) return SWC_E_RESERVED;
+                if (k->league != 0xFFFF && k->league & 0x8000u) {      /* POF (engine_min 8): another spec's stored final_overall, winners only */
+                    if (s->h.engine_min < SWC_VERSION_POF || k->sel & SWC_KOEN_F_FILL) return SWC_E_RESERVED;
+                    if (k->from >= nstg || s->stages[k->from].type != SWC_ST_GROUPS || !xspec_ok(s, k->league, k->pos_mask) || k->rank_lo < 1 ||
+                        k->rank_hi < k->rank_lo || k->rank_hi > SWC_STORED_FINAL_OVERALL_N || k->count < 1 || k->count > k->rank_hi - k->rank_lo + 1)
+                        return SWC_E_RANGE;
+                    continue;
+                }
                 if (k->from >= nstg || s->stages[k->from].type != SWC_ST_GROUPS || k->league >= s->ncomps || k->rank_lo < 1 ||
                     k->rank_hi < k->rank_lo || k->count < 1) return SWC_E_RANGE;
             } else if (k->kind == SWC_KOEN_POS) {
@@ -352,10 +368,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                     k->count != k->rank_hi - k->rank_lo + 1) return SWC_E_RANGE;
                 if (k->league != 0xFFFF && k->league & 0x8000u) {        /* row 55: another spec's comp, the string "<spec>/<comp>" (swcc), an
                                                                     EARLIER edition only (add < 0) */
-                    uint32_t o = k->league & 0x7FFFu, sl = 0;
-                    if (o >= s->nstrs || (o && s->strs[o - 1]) || (int8_t)k->pos_mask >= 0) return SWC_E_RANGE;
-                    for (; s->strs[o]; o++) sl += s->strs[o] == '/';   /* (freestanding: no strchr; the table ends with a NUL) */
-                    if (sl != 1) return SWC_E_RANGE;
+                    if (!xspec_ok(s, k->league, k->pos_mask)) return SWC_E_RANGE;
                 } else if ((k->league != 0xFFFF && k->league >= s->ncomps) || !k->pos_mask) return SWC_E_RANGE;   /* (GAP-10 (a), MC 30/11: the source comp
                                                                     0xFFFF = this one, else a comp of the spec; pos_mask = the add, signed seasons, never 0) */
             } else if (k->kind == SWC_KOEN_FIXED) {

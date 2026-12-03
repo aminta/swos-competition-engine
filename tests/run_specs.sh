@@ -45,6 +45,10 @@ for f in tests/specs/nt-bskip/*.json; do                              # KOEN BES
   if ! "$SWCC" compile "$f" -o "$TMP/bs.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/bs.swc" >/dev/null; then
     echo "FAIL (nt-bskip, should be valid): $f"; cat "$TMP/err"; fail=1; fi
 done
+for f in tests/specs/nt-pof/*.json; do                                # stored KOEN RANK EXCL (POF, engine_min 8, MC 236 / 240): compiles with the registry + opens (reader checks); kept out of nt-ok (the host gates' toy world has no stored record)
+  if ! "$SWCC" compile "$f" -o "$TMP/pof.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/pof.swc" >/dev/null; then
+    echo "FAIL (nt-pof, should be valid): $f"; cat "$TMP/err"; fail=1; fi
+done
 for f in tests/specs/nt-bad/*.json; do
   exp=$(sed -n 's/.*"_expect": "\(.*\)".*/\1/p' "$f" | sed 's/\\"/"/g')
   if "$SWCC" validate "$f" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err"; then echo "FAIL (nt, should be refused): $f"; fail=1
@@ -60,6 +64,7 @@ python3 tests/specs/club-ci/make_coppaitalia.py --check || fail=1   # the compil
 python3 tests/club_ci_bad.py "$SWCC" || fail=1      # CI-C: the cup compiles (engine_min 6) + its swcc / reader red twins
 python3 tests/rbye_bad.py "$SWCC" || fail=1        # GAP-7: KODR RBYE reader red twins (engine_min 6)
 python3 tests/bskip_bad.py "$SWCC" || fail=1       # BSKIP: KOEN BEST skip, engine_min 7 + reader red twins
+python3 tests/pof_bad.py "$SWCC" || fail=1         # POF: stored KOEN RANK EXCL, engine_min 8 + reader red twins
 for p in packs/*/world.json; do                     # packs: compile + the dump equals tests/golden/<pack>.dump
   n=$(basename "$(dirname "$p")")
   if ! "$SWCC" compile "$p" -o "$TMP/$n.swc" >/dev/null 2>"$TMP/err"; then echo "FAIL (pack): $p"; cat "$TMP/err"; fail=1; continue; fi

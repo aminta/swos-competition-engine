@@ -138,3 +138,22 @@ Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/
   3rd (BEST pos 3, count 1, s 1) in two selectors (two pots). s + count <= the teams at those positions (swcc refuses; the exe's builder
   refuses at build when not). An engine_min < 7 header with `rank_hi` != 0 on BEST is `SWC_E_RESERVED`; s + count > 64 is `SWC_E_RANGE`.
 - swcc: the BEST selector's `"skip": s` (1..63; `n` == `count` as before). No skip on any other selector (unknown member).
+
+## v8 stored RANK EXCL (POF, engine_min 8, MC 236 / 240)
+- The WC 2034 UEFA play-off rule (FIFA WC26 UEFA preliminary competition pt 3, the 2026 shape): the 4 best-ranked UNL group winners, by the
+  EARLIER UNL edition's final overall ranking, that did not finish in the first two of their qualifying group.
+- KOEN `RANK` with EXCL bits (`sel` bits 4..7) and `league` & 0x8000 (`league` != 0xFFFF): the walk is a STORED final_overall of another
+  spec's competition, not the interim ranking. `league` = 0x8000 | the string table offset of `"<spec>/<comp>"` (exactly one `/`, as KOEN
+  BAND row 55), `pos_mask` = add (a signed byte, < 0: an earlier edition), `from` = the GROUPS stage of the exclusion (this spec),
+  `rank_lo`..`rank_hi` = the places walked (1..54), `count` = how many are taken (1..hi - lo + 1). The stored kind is FINAL_OVERALL.
+- Only the record's GROUP WINNERS are walked: the slots with bit 15 (`SWC_STORED_F_WINNER`, written by the UNL writer from its profile; the
+  nation is `slot & 0x7FFF`). A winner at group positions `SWC_KOEN_EXCL(sel)` of `from`, or one the stage already took, is skipped; the
+  first `count` left are taken in ranking order. Fewer is refused at build, never filled (`SWC_KOEN_F_FILL` here = `SWC_E_RESERVED`). A record
+  with no bit 15 at all (written before engine_min 8) is refused by name on the host, never read as "no winners".
+- Reader: below v8 -> `SWC_E_RESERVED`; FILL -> `SWC_E_RESERVED`; add >= 0, the string not `<spec>/<comp>`, `from` not GROUPS, `rank_hi` > 54
+  or `count` past the window -> `SWC_E_RANGE`. engine_min is 8 only for a spec that uses it; every other spec is byte-identical (nt-po's
+  interim RANK EXCL stays engine_min 4).
+- swcc: a world `rankings` entry `{"id", "stored": "rank:<spec>/<comp>@<add>.final_overall"}` (another spec only, add < 0; `{id, stored}`
+  only; after every computed ranking, since it has no NRNK rows: the ranking numbers stay the HEAD order; it orders nothing, so `order_by` /
+  `pots.from` refuse it). The selector `{"from": "rank:<that id>", "where": {"group_pos": 1}, "rank": "lo-hi", "count": n,
+  "exclude_positions": {"from": "<comp>:<groups stage>", "group_pos": [1, 2]}}`; no `fill`, no `where.league`.

@@ -71,7 +71,7 @@ typedef struct {
     /* output */
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot, ngdr;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
-    int nslots, nt_used, ko_used, v4_used, v5_used, v6_used, v7_used;
+    int nslots, nt_used, ko_used, v4_used, v5_used, v6_used, v7_used, v8_used;
     int paths_late;                     /* CI-C: the round being compiled is a neutral_drawn final (PATHS on a later round) */
     unsigned char rbye_n[1024];         /* GAP-7: the ranked byes of stage k (global index; its round 0 RBYE), 0 none */
     int cur_seats;                      /* CI-C: the current competition's entry seats (participants.seats), 0 = not a SEATS cup */
@@ -775,12 +775,19 @@ static int band_source(C *c, JNode *sk, int ci, const char *path, int *kind, int
     *add = (int)a;
     return 1;
 }
+/* POF: a stored ranking's "rank:<spec>/<comp>@..." names this spec itself (1) */
+static int stored_self(C *c, const char *s)
+{
+    JNode *me = json_get(c->root, "id");
+    const char *sl = strchr(s, '/');
+    return sl && me && me->type == J_STR && strlen(me->str) == (size_t)(sl - (s + 5)) && !strncmp(s + 5, me->str, (size_t)(sl - (s + 5)));
+}
 static int ranking_index(C *c, const char *id)
 {
     JNode *rs = json_get(c->root, "rankings"), *q;
     int i = 0;
-    for (q = rs && rs->type == J_ARR ? rs->child : NULL; q; q = q->next, i++) { JNode *x = json_get(q, "id"); if (x && x->type == J_STR && !strcmp(x->str, id)) return i; }
-    return -1;
+    for (q = rs && rs->type == J_ARR ? rs->child : NULL; q; q = q->next, i++) { JNode *x = json_get(q, "id"); if (x && x->type == J_STR && !strcmp(x->str, id)) return json_get(q, "stored") ? -1 : i; }
+    return -1;                                   /* (a stored ranking (POF) is no comparator / pot source: only a RANK EXCL selector reads it) */
 }
 static void put_kodr(C *c, int round, int kind, int idx, int a, int b, int cc)
 {
@@ -1226,6 +1233,24 @@ static int nt_entrants(C *c, JNode *en, const char *sp, int stage_teams, int cur
             }
             if (fl && (fl->type != J_BOOL || !ex)) ERR(fl, p2, "selector %d: fill is true, beside exclude_positions (the best others complete the count)", si);
             fill = fl && fl->type == J_BOOL && fl->b;
+            if (json_get(rkm, "stored")) {                   /* POF (engine_min 8, MC 236 / 240): the group winners of another spec's stored final_overall */
+                JNode *sto = json_get(rkm, "stored"), *gpos = wh && wh->type == J_OBJ ? json_get(wh, "group_pos") : NULL;
+                int kind = 0, comp = 0, add = 0, sb = 0;
+                if (!ex) { ERR(s, p2, "selector %d: a stored ranking (\"%s\") is read with exclude_positions (its group winners outside those positions)", si, from->str + 5); sb = 1; }
+                if (fill) { ERR(fl, p2, "selector %d: no fill on a stored ranking (fewer winners than count is refused, never completed)", si); sb = 1; }
+                if (!wh || wh->type != J_OBJ || json_get(wh, "league") || !gpos || gpos->type != J_NUM || gpos->num != 1) {
+                    ERR(wh ? wh : s, p2, "selector %d: a stored ranking keeps its group winners only: 'where' is {\"group_pos\": 1}", si); sb = 1; }
+                if (wh && wh->type == J_OBJ) unknown_keys(c, wh, p2);
+                if (b > SWC_STORED_FINAL_OVERALL_N) { ERR(rk, p2, "selector %d: rank %s: the stored ranking has %d places", si, rk->str, SWC_STORED_FINAL_OVERALL_N); sb = 1; }
+                else if (b - a + 1 < n) { ERR(rk, p2, "selector %d: rank %s has %d places, fewer than count %ld", si, rk->str, b - a + 1, n); sb = 1; }
+                if (sto->type != J_STR || strncmp(sto->str, "rank:", 5) || !strchr(sto->str, '/') || stored_self(c, sto->str) || !band_source(c, sto, c->cur_ci, p2, &kind, &comp, &add))
+                    sb = 1;                                  /* (the ranking's own error names the source) */
+                if (!sb && exs >= 0 && exm) { put_koen(c, cur_stage, SWC_KOEN_RANK, add & 0xFF, exs, comp, a, b, (int)n, si | exm << 4); c->v4_used = c->v8_used = 1; }
+                bad |= sb;
+                ref_check(c, json_get(s, "ref"), p2, "entrants selector");
+                unknown_keys(c, s, p2);
+                continue;
+            }
             if (!ex && b - a + 1 != n) { ERR(rk, p2, "selector %d: rank %s has %d places, count says %ld", si, rk->str, b - a + 1, n); bad = 1; }
             if (ex && b - a + 1 < n) { ERR(rk, p2, "selector %d: rank %s has %d places, fewer than count %ld", si, rk->str, b - a + 1, n); bad = 1; }
             if (wh && wh->type == J_OBJ) {
@@ -1362,15 +1387,29 @@ static int bsrc_count(C *c, JNode *src, int *kind, int *ref, int *pmask, int *dm
 static void nt_rankings(C *c)
 {
     JNode *rs = opt(c, c->root, "rankings", J_ARR, ""), *r;
-    int ri = 0;
+    int ri = 0, nstored = 0;
     for (r = rs ? rs->child : NULL; r; r = r->next, ri++) {
         char p2[300];
-        JNode *id, *ind, *it, *fo, *l;
+        JNode *id, *ind, *it, *fo, *l, *sto;
         int interim_total = 0, headdone = 0;
         pathf(p2, sizeof p2, "rankings[%d]", ri);
         if (r->type != J_OBJ) { ERR(r, p2, "a ranking is an object"); continue; }
         id = need(c, r, "id", J_STR, p2);
         if (!c->nt_used) ERR(r, p2, "rankings belong to a spec with nations competitions");
+        if ((sto = json_get(r, "stored"))) {               /* POF (engine_min 8, MC 240): another spec's stored record, read by a RANK EXCL selector only;
+                                                              no NRNK rows, so after every computed ranking (the ranking numbers stay the HEAD order) */
+            int kind = 0, comp = 0, add = 0;
+            nstored++;
+            if (sto->type != J_STR || strncmp(sto->str, "rank:", 5) || !strchr(sto->str, '/'))
+                ERR(sto, p2, "stored: \"rank:<spec>/<comp>@<add>.<kind>\" (another spec's stored ranking, an earlier edition; e.g. rank:nt.unl/nt.unl.a@-1.final_overall)");
+            else if (stored_self(c, sto->str)) ERR(sto, p2, "stored: %s names this spec: a stored ranking reads ANOTHER spec's record (this spec's own rankings are computed)", sto->str);
+            else band_source(c, sto, 0, p2, &kind, &comp, &add);
+            if (json_get(r, "individual") || json_get(r, "interim_overall") || json_get(r, "final_overall"))
+                ERR(r, p2, "a stored ranking is {id, stored} only (its rules are the source spec's)");
+            unknown_keys(c, r, p2);
+            continue;
+        }
+        if (nstored) ERR(r, p2, "the stored rankings come after every computed ranking");
         ind = need(c, r, "individual", J_OBJ, p2);
         if (ind) {
             JNode *cr = need(c, ind, "criteria", J_ARR, p2), *ex = opt(c, ind, "exclude_vs_last", J_OBJ, p2), *q;
@@ -2738,7 +2777,7 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
     h = out.p;
     SWC_BE_WRITE_U32(h, SWC_MAGIC);
     SWC_BE_WRITE_U16(h + 4, SWC_FORMAT);
-    SWC_BE_WRITE_U16(h + 6, c->v7_used ? SWC_VERSION_BSKIP : c->v6_used ? SWC_VERSION_CI : c->v5_used ? SWC_VERSION_NT5 : c->v4_used ? SWC_VERSION_NT4 : c->ko_used ? SWC_VERSION_NT3 : c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
+    SWC_BE_WRITE_U16(h + 6, c->v8_used ? SWC_VERSION_POF : c->v7_used ? SWC_VERSION_BSKIP : c->v6_used ? SWC_VERSION_CI : c->v5_used ? SWC_VERSION_NT5 : c->v4_used ? SWC_VERSION_NT4 : c->ko_used ? SWC_VERSION_NT3 : c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
     SWC_BE_WRITE_U32(h + 8, 0);
     SWC_BE_WRITE_U16(h + 12, world);
     SWC_BE_WRITE_U16(h + 14, ns);

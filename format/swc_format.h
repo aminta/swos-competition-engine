@@ -14,7 +14,8 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0007          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION        0x0008          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION_POF    0x0008          /* engine_min of a spec with a STORED KOEN RANK EXCL (WCQ 2034 UEFA play-off: the 4 best UNL group winners of the earlier UNL edition's final_overall outside the top 2; MC 236 / 240) */
 #define SWC_VERSION_BSKIP  0x0007          /* engine_min of a spec with a KOEN BEST skip (rank_hi = s > 0: UNL 2028-29 QF, the 2nd-best 3rd of League A; MC 01/12 item 47) */
 #define SWC_VERSION_CI     0x0006          /* engine_min of a spec with a SEATS club cup (CI-C, MC 27/11): SWC_CF_SEATS, KOEN FIXED from = a seat, ROUN home LOWEST 6 / LOWEST2 7, PATHS on a later 1-tie round (the drawn nominal home) */
 #define SWC_VERSION_NT5    0x0005          /* engine_min of a spec that uses GAP-10 shapes: STAG SWC_SF_POTPAIRS, KOEN BAND, NPOT SWC_POT_STORED (UNL 2028-29) */
@@ -254,6 +255,16 @@ enum { SWC_KODR_TPAIR = 6 };
    d = 0. */
 enum { SWC_KODR_RBYE = 7 };
 #define SWC_RBYE_F_PATHS 1
+/* STORED RANK EXCL (POF, engine_min 8, MC 236 / 240; FIFA WC26 UEFA preliminary competition: "the four best-ranked UNL group winners, based on
+   the UNL overall ranking, that finished outside the first two of their qualifying group"): KOEN RANK with EXCL bits and league & 0x8000
+   (league != 0xFFFF) = the walk is NOT the interim ranking but the STORED final_overall of another spec's competition, as KOEN BAND row 55:
+   league = 0x8000 | the string table offset of "<spec>/<comp>" (exactly one '/'), pos_mask = add (signed seasons, < 0: an earlier edition).
+   Only that record's GROUP WINNERS are taken: the slots the writer marked with bit 15 (SWC_STORED_F_WINNER; slot = value & 0x7FFF). The walk
+   covers places rank_lo..rank_hi (1..54); a winner at group positions SWC_KOEN_EXCL(sel) of the GROUPS stage `from` (this spec) is skipped,
+   and so is a nation already taken by the stage; the first `count` (<= hi - lo + 1) are taken in ranking order. Fewer = refused at build
+   (never a fill: FILL is reserved here). A record without any bit 15 (written before engine_min 8) is refused by the host, never read as
+   "no winners". The stored kind is always FINAL_OVERALL (the only kind with group winners). */
+#define SWC_STORED_F_WINNER 0x8000u            /* a stored ranking slot: bit 15 = the nation won its group (POF); slots are < 0x8000 */
 #define SWC_KOEN_F_FILL  8                     /* KOEN sel bit 3 */
 #define SWC_KOEN_EXCL(sel) ((sel) >> 4)        /* KOEN sel bits 4..7: excluded group positions 1..4 */
 #define SWC_PAIR_PATHS   5                     /* SwcRound.pairing: swcc PAIRS "draw", "seeded", "bracket", "fixed", "ranked", "paths" */
