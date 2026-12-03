@@ -423,7 +423,8 @@ int  sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t f
        SM_LOAN_KEEP_BEST, loan_ok (the human's XI weaker than its own; not a top-half rival of its top flight);
      2 the FIFA caps - the pair's SM_LOAN_PAIR_MAX live loans, its 6 out / the human's 6 in unless club-trained and
        <= SM_LOAN_AGE_FREE (then SM_LK_YOUNG: outside them for the whole loan);
-     4 under its minima: fee < min[0] or (OBLIG_COND, RIGHT) price < min[1];
+     4 under its minima: fee + the bonus's worth (ABI 17: bonus / bamount, sm_bonus_worth; 0, 0 = none) < min[0] or
+       (OBLIG_COND, RIGHT) price < min[1]; a bad bonus: SM_E_ARG;
      0 done (min == NULL): he joins `to` as sm_note_move's move (no chain: the host deals on the published squads;
        no sold_starters for the lender, no SmMove - the host logs it); his record SM_LK_HUMAN | SM_LK_ARMED settles
        at the human club's next season end as a CPU loan's: OBLIG_COND met or RIGHT taken (sm_loan_right yes)
@@ -434,7 +435,20 @@ int  sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t f
    read); nothing changed. SM_E_ARG: a bad kind / cond / arg / fee, no such pid, `to` not a human club; SM_E_OPEN /
    SM_E_STATE: as sm_note_move (nothing changed). */
 int  sm_loan(SmWorld *w, uint32_t pid, uint32_t to, int32_t from_seen, uint32_t kind, uint32_t cond, uint32_t arg,
-             int32_t fee, int32_t price, int32_t *min);
+             int32_t fee, int32_t price, int32_t *min, uint32_t bonus, int32_t bamount);
+/* 5.0 S5 bonuses (ABI 17, MC 191; mercato-bonuses-50.md B1): what a bonus the human offers is worth to the CPU club
+   it would pay it to. bonus = cond | arg << 2 (the exe's XBONUS byte): SM_BC_STAY_UP (arg 0: the human club `to` not
+   relegated), SM_BC_TOP (arg 1..SM_LN_ARG_MAX: its final place < arg), SM_BC_GOALS (arg 1..SM_LN_ARG_MAX: player pid's
+   league goals >= arg); bonus 0 = none (worth 0). amount >= 0 (cash units). *worth = amount x P >> 8, P in 256ths:
+     STAY_UP  256 - 256 x relegated / count of `to`'s division (no division: 256);
+     TOP n    256 x min(n, count) / count (no division: 0);
+     GOALS n  256 x E / (E + n), E the role's season goals SM_BONUS_GOALS (G 0 D 2 M 5 A 12).
+   The CPU's acceptance (sm_loan, and the exe's buy decision for a purchase with a bonus): fee + worth >= its minimum
+   fee. SM_E_ARG: a bad cond / arg, amount < 0, no such pid, `to` not a club; *worth untouched. The bonus itself is
+   the host's (stored in its tail, paid by it): the engine keeps no record of it. */
+enum { SM_BC_NONE, SM_BC_STAY_UP, SM_BC_TOP, SM_BC_GOALS };
+#define SM_BONUS_GOALS { 0, 2, 5, 12 }
+int  sm_bonus_worth(const SmWorld *w, uint32_t pid, uint32_t to, uint32_t bonus, int32_t amount, int32_t *worth);
 /* 5.0 S5a RIGHT (ABI 16, MC 187; mercato-human-loans-s5.md Q4): the human's choice on player pid's SM_LOAN_RIGHT loan
    (a sm_loan deal, its borrower still a human club): yes 1 = buy him at the record's price at the borrower's season
    end (SM_K_LOAN_BUY, SM_R_RIGHT - the host checked its bank: the engine does not), 0 = he goes back (SM_K_LOAN_END,
@@ -648,7 +662,7 @@ int sm_htail_ok(const uint8_t *p, uint32_t n);    /* (ABI 12) 1: a host tail's T
    exe calls the market ONLY through this table (sm_abi, the image's first bytes), and the blob calls nothing in the
    exe: its data comes in as pointer arguments. SM_ABI_VERSION goes up with any change to the table or to a record
    the host shares (the sz_* fields let the loader check its own header against the blob's). */
-#define SM_ABI_VERSION 16u                /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
+#define SM_ABI_VERSION 17u                /* (2: the SMW1 stream, MC 13/11 option b; 3: q_skills, gen_pos; 4: NAME.MKT;
                                              5: sm_init's season; 6: C6, the per-country season ends;
                                              7: item 3b's need slices (SmWin kn / nn / need, open 3), nnew, the
                                              ageing tri-state; NAME.MKT format 2;
@@ -673,7 +687,9 @@ int sm_htail_ok(const uint8_t *p, uint32_t n);    /* (ABI 12) 1: a host tail's T
                                              15: 5.0 S5a human loans: loan (sm_loan); SM_LK_HUMAN deals - NAME.MKT
                                              format kept;
                                              16: the human's RIGHT (MC 187): loan_right (sm_loan_right), sm_loan
-                                             takes SM_LOAN_RIGHT - NAME.MKT format kept) */
+                                             takes SM_LOAN_RIGHT - NAME.MKT format kept;
+                                             17: bonuses B1 (MC 191): bonus_worth (sm_bonus_worth), sm_loan's bonus /
+                                             bamount - NAME.MKT format kept) */
 typedef struct {
     uint32_t abi, size;                /* SM_ABI_VERSION, sizeof(SmAbi) */
     uint16_t sz[15];                   /* SM_ABI_SIZES: SmWorld, SmPlayer, SmClub, SmMove, SmMoves, SmWin, SmSeasonEnd,
@@ -723,8 +739,9 @@ typedef struct {
     int  (*week)(SmWorld *w, SmDrv *d, SmWin *wt, SmSeasonEnd *se, uint32_t T, int native, const SmTable *t,
                  uint32_t nt, const uint16_t *divs, uint32_t budget, SmMoves *out, SwcArena *a);
     int  (*loan)(SmWorld *w, uint32_t pid, uint32_t to, int32_t from_seen, uint32_t kind, uint32_t cond, uint32_t arg,
-                 int32_t fee, int32_t price, int32_t *min);
+                 int32_t fee, int32_t price, int32_t *min, uint32_t bonus, int32_t bamount);
     int  (*loan_right)(SmWorld *w, uint32_t pid, uint32_t yes);
+    int  (*bonus_worth)(const SmWorld *w, uint32_t pid, uint32_t to, uint32_t bonus, int32_t amount, int32_t *worth);
 } SmAbi;
 #define SM_ABI_SIZES { sizeof(SmWorld), sizeof(SmPlayer), sizeof(SmClub), sizeof(SmMove), sizeof(SmMoves), \
                        sizeof(SmWin), sizeof(SmSeasonEnd), sizeof(SmLeague), sizeof(SmTable), sizeof(SmPidMap), \

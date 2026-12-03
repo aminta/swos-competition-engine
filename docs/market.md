@@ -692,7 +692,7 @@ G / S / X events, so they still test the instances, but the current oracle's --w
 ## 5f. Driver 5.0, stage S5a (ABI 15): the human borrows (`sm_loan`)
 
 One entry (MC 152; design mercato-human-loans-s5.md, S5a only - S5b the human lends is later; RIGHT: ABI 16 below):
-`sm_loan(w, pid, to, from_seen, kind, cond, arg, fee, price, min)`. The CPU club that has the player answers as it
+`sm_loan(w, pid, to, from_seen, kind, cond, arg, fee, price, min, bonus, bamount)` (bonus / bamount: ABI 17, below). The CPU club that has the player answers as it
 answers a CPU borrower: 3 not to be lent (not at from_seen, a free agent, at a human club, on loan, the table full or
 loans off); 1 it keeps him (its minima - squad, the role >= SM_LOAN_ROLE_KEEP, outfielders -, its XI or best 16,
 loan_ok with no instance limit: the human's XI weaker than its own, not a top-half rival of its top flight); 2 the
@@ -718,6 +718,17 @@ XI + cash). New table entry `loan_right` (appended); NAME.MKT format unchanged (
 The test's (2b) part: two RIGHT deals, five sm_loan_right refusals with the table unchanged, yes / yes-then-no, h's
 cash set short of the CPU rule; the season end buys the yes (LOAN_BUY RIGHT) and returns the no. Red twins
 `SM_RED_HRIGHT` (the choice not stored) and `SM_RED_HRSETTLE` (the CPU rule for a human RIGHT) FAIL.
+
+ABI 17 (MC 191; mercato-bonuses-50.md B1, bonuses the human pays on its buys and borrows): the engine values a bonus,
+the host stores and pays it (its NAME.MKT tail, tag XBONUS) - no engine record. `sm_bonus_worth(w, pid, to, bonus,
+amount, *worth)`: bonus = cond | arg << 2 (SM_BC_STAY_UP arg 0, SM_BC_TOP arg 1..63: place < arg, SM_BC_GOALS arg
+1..63: the player's league goals >= arg); worth = amount x P >> 8 with P in 256ths: STAY_UP 256 - 256 x relegated /
+count of the human club's division (none: 256), TOP n 256 x min(n, count) / count (none: 0), GOALS n 256 x E / (E + n)
+with E the role's season goals SM_BONUS_GOALS {G 0, D 2, M 5, A 12}. sm_loan's offer test becomes fee + worth >=
+min[0] (a bad bonus: SM_E_ARG); the exe's buy decision uses the same worth for a purchase with a bonus. Test part
+(2a) in SM_RUN_HLOAN_TEST: 8 refusals with *worth untouched, the three formulas, a goalkeeper's GOALS 0, 1 under the
+minimum with a worthless bonus 4, the STRAIGHT deal made 1 under with a STAY UP bonus; red twin `SM_RED_BWORTH`
+(worth 0) FAILs. NAME.MKT format unchanged.
 
 ABI 15 adds 208 B to MARKET.BIN (62,168 -> 62,376; 1,112 B left to `SM_BLOB_MAX`; relocations 249 -> 251): sm_loan +
 the guard are ~1,160 B of i486 code, paid for by `noinline` on four small helpers (find_pid, is_human, age_y,

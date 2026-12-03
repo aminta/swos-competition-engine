@@ -1672,7 +1672,10 @@ static void loanfifa_test(SmWorld *w, SwcArena *a)
 }
 #endif
 
-/* SM_RUN_HLOAN_TEST=1 (5.0 S5a, MC 152: the human borrows - sm_loan, ABI 15; RIGHT, ABI 16, MC 187). On the first
+/* SM_RUN_HLOAN_TEST=1 (5.0 S5a, MC 152: the human borrows - sm_loan, ABI 15; RIGHT, ABI 16, MC 187; bonuses, ABI 17,
+   MC 191: part (2a) - sm_bonus_worth's 8 refusals, the STAY_UP / TOP / GOALS values against the formulas, a goalkeeper's
+   GOALS worth 0, 1 under the minimum fee with a worthless bonus 4 / a bad one SM_E_ARG, then x1's STRAIGHT deal made 1
+   under the minimum with a STAY UP bonus; red twin SM_RED_BWORTH (worth 0) FAILs). On the first
    native season end's world: a human club h of that end's countries and four CPU lenders' players the quote lends
    (answer 0).
    (1) refusals, nothing changed (hashes, nln): SM_E_ARG for RIGHT with a cond / an arg, kind 3, a STRAIGHT with a
@@ -1713,7 +1716,7 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
             p = &w->pl[j];
             for (k = 0; k < nx; k++) same |= p->club == w->pl[x[k]].club;
             if (p->club < 0 || (uint32_t)p->club == i || same) continue;
-            if (sm_loan(w, p->pid, i, p->club, SM_LOAN_STRAIGHT, 0, 0, 0, 0, mn) == 0) x[nx++] = j;
+            if (sm_loan(w, p->pid, i, p->club, SM_LOAN_STRAIGHT, 0, 0, 0, 0, mn, 0, 0) == 0) x[nx++] = j;
         }
         h = i;
     }
@@ -1730,29 +1733,29 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
             { h, 0, 0, 0, -1, 0, "fee -1" }, { (uint32_t)w->pl[x[1]].club, 0, 0, 0, 0, 0, "to not human" } };
         sm_hash(w, &hp, &hc);
         for (i = 0; i < sizeof bad / sizeof bad[0]; i++)
-            if ((r = sm_loan(w, pid, bad[i].to, s1, bad[i].kind, bad[i].cond, bad[i].arg, bad[i].fee, bad[i].price, 0))
+            if ((r = sm_loan(w, pid, bad[i].to, s1, bad[i].kind, bad[i].cond, bad[i].arg, bad[i].fee, bad[i].price, 0, 0, 0))
                 != SM_E_ARG) { fprintf(stderr, "sm_run: hloan test: %s: %d (SM_E_ARG)\n", bad[i].what, r); exit(1); }
         for (j = 0; j < w->np && fa == 0xFFFFFFFFu; j++) if (w->pl[j].club == SM_FA) fa = j;
-        if (fa != 0xFFFFFFFFu && (r = sm_loan(w, w->pl[fa].pid, h, SM_FA, 0, 0, 0, 0, 0, mn)) != 3)
+        if (fa != 0xFFFFFFFFu && (r = sm_loan(w, w->pl[fa].pid, h, SM_FA, 0, 0, 0, 0, 0, mn, 0, 0)) != 3)
             { fprintf(stderr, "sm_run: hloan test: a free agent: %d (3)\n", r); exit(1); }
-        if ((r = sm_loan(w, w->pl[hm].pid, h, (int32_t)h, 0, 0, 0, 0, 0, mn)) != 3)
+        if ((r = sm_loan(w, w->pl[hm].pid, h, (int32_t)h, 0, 0, 0, 0, 0, mn, 0, 0)) != 3)
             { fprintf(stderr, "sm_run: hloan test: the human's own player: %d (3)\n", r); exit(1); }
-        if ((r = sm_loan(w, pid, h, w->pl[x[1]].club, 0, 0, 0, 0, 0, mn)) != 3)
+        if ((r = sm_loan(w, pid, h, w->pl[x[1]].club, 0, 0, 0, 0, 0, mn, 0, 0)) != 3)
             { fprintf(stderr, "sm_run: hloan test: the wrong from_seen: %d (3)\n", r); exit(1); }
         for (k = 1; k < sc->n; k++) if (w->pl[sc->players[k]].q > w->pl[sc->players[best]].q) best = k;
-        if ((r = sm_loan(w, w->pl[sc->players[best]].pid, h, s1, 0, 0, 0, 0, 0, mn)) != 1)
+        if ((r = sm_loan(w, w->pl[sc->players[best]].pid, h, s1, 0, 0, 0, 0, 0, mn, 0, 0)) != 1)
             { fprintf(stderr, "sm_run: hloan test: the lender's best player: %d (1)\n", r); exit(1); }
         for (k = 0; k < 3; k++) sm_loan_pack(&tab[w->nln++], 900000u + k, (uint32_t)s1, h, SM_LK_ARMED | SM_LK_YOUNG, 0, 0, 0, 0);
-        if ((r = sm_loan(w, pid, h, s1, 0, 0, 0, 0, 0, mn)) != 2) { fprintf(stderr, "sm_run: hloan test: the pair's 3: %d (2)\n", r); exit(1); }
+        if ((r = sm_loan(w, pid, h, s1, 0, 0, 0, 0, 0, mn, 0, 0)) != 2) { fprintf(stderr, "sm_run: hloan test: the pair's 3: %d (2)\n", r); exit(1); }
         w->nln = 0;
         for (k = 0; k < 2 * SM_LOAN_OUT_MAX; k++)  /* (6 over-21s out of s1, then 6 into h, to / from other clubs) */
             sm_loan_pack(&tab[w->nln++], 900100u + k, k < SM_LOAN_OUT_MAX ? (uint32_t)s1 : 1000u + k,
                          k < SM_LOAN_OUT_MAX ? 1000u + k : h, SM_LK_ARMED, 0, 0, 0, 0);
         fs = w->pl[x[0]].fa_since;
         w->pl[x[0]].fa_since = (uint16_t)w->season;   /* (not club-trained: inside the caps) */
-        if ((r = sm_loan(w, pid, h, s1, 0, 0, 0, 0, 0, mn)) != 2) { fprintf(stderr, "sm_run: hloan test: 6 out + 6 in: %d (2)\n", r); exit(1); }
+        if ((r = sm_loan(w, pid, h, s1, 0, 0, 0, 0, 0, mn, 0, 0)) != 2) { fprintf(stderr, "sm_run: hloan test: 6 out + 6 in: %d (2)\n", r); exit(1); }
         tab[0] = tab[--w->nln];                  /* (5 out, 6 in) */
-        if ((r = sm_loan(w, pid, h, s1, 0, 0, 0, 0, 0, mn)) != 2) { fprintf(stderr, "sm_run: hloan test: 6 into h: %d (2)\n", r); exit(1); }
+        if ((r = sm_loan(w, pid, h, s1, 0, 0, 0, 0, 0, mn, 0, 0)) != 2) { fprintf(stderr, "sm_run: hloan test: 6 into h: %d (2)\n", r); exit(1); }
         w->nln = 0;
         w->pl[x[0]].fa_since = fs;
         sm_hash(w, &hp2, &hc2);
@@ -1761,21 +1764,63 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
     {   /* (2) */
         SmClub *c, *s1 = &w->cl[w->pl[x[0]].club], *s2 = &w->cl[w->pl[x[1]].club];
         int32_t f1 = w->pl[x[0]].club, f2 = w->pl[x[1]].club;
-        check(sm_loan(w, w->pl[x[0]].pid, h, f1, 0, 0, 0, 0, 0, q1), "hloan test: quote 1");
-        check(sm_loan(w, w->pl[x[1]].pid, h, f2, 1, SM_LC_PLACE, 63, 0, 0, q2), "hloan test: quote 2");
+        check(sm_loan(w, w->pl[x[0]].pid, h, f1, 0, 0, 0, 0, 0, q1, 0, 0), "hloan test: quote 1");
+        check(sm_loan(w, w->pl[x[1]].pid, h, f2, 1, SM_LC_PLACE, 63, 0, 0, q2, 0, 0), "hloan test: quote 2");
         if ((q1[1] & 3) || (q2[1] & 3) || q2[1] <= 0) die("hloan test: a buy price not a positive multiple of 4");
         sm_hash(w, &hp, &hc);
-        if (q1[0] > 0 && (r = sm_loan(w, w->pl[x[0]].pid, h, f1, 0, 0, 0, q1[0] - 1, 0, 0)) != 4)
+        if (q1[0] > 0 && (r = sm_loan(w, w->pl[x[0]].pid, h, f1, 0, 0, 0, q1[0] - 1, 0, 0, 0, 0)) != 4)
             { fprintf(stderr, "sm_run: hloan test: a fee under the minimum: %d (4)\n", r); exit(1); }
-        if ((r = sm_loan(w, w->pl[x[1]].pid, h, f2, 1, SM_LC_PLACE, 63, q2[0], q2[1] - 4, 0)) != 4)
+        if ((r = sm_loan(w, w->pl[x[1]].pid, h, f2, 1, SM_LC_PLACE, 63, q2[0], q2[1] - 4, 0, 0, 0)) != 4)
             { fprintf(stderr, "sm_run: hloan test: a price under the minimum: %d (4)\n", r); exit(1); }
         sm_hash(w, &hp2, &hc2);
         if (hp2 != hp || hc2 != hc || w->nln) die("hloan test: an under-minimum offer changed the world");
+        {   /* (2a) ABI 17 bonuses (MC 191): sm_bonus_worth's refusals and values; a fee 1 under the minimum: 4 with
+               a bonus worth 0, 0 (the deal below) with a STAY UP bonus worth >= 1 */
+            static const uint8_t eg[SM_ROLES] = SM_BONUS_GOALS;
+            uint32_t pid = w->pl[x[0]].pid, gk = 0xFFFFFFFFu, rl, cn;
+            int32_t wv, wv2, gd = -1;
+            const SmClub *hc0 = &w->cl[h];
+            struct { uint32_t pid, to, bonus; int32_t amount; const char *what; } bb[] = {
+                { pid, h, 1u << 2, 100, "NONE + arg" }, { pid, h, SM_BC_STAY_UP | 1u << 2, 100, "STAY_UP arg 1" },
+                { pid, h, SM_BC_TOP, 100, "TOP arg 0" }, { pid, h, SM_BC_GOALS, 100, "GOALS arg 0" },
+                { pid, h, 256u | SM_BC_TOP, 100, "bonus > 255" }, { pid, h, SM_BC_STAY_UP, -1, "amount -1" },
+                { pid, w->nc, SM_BC_STAY_UP, 100, "to past nc" }, { 0xFFFFFFu, h, SM_BC_STAY_UP, 100, "no such pid" } };
+            if (q1[0] <= 0) die("hloan test: x1's minimum fee 0 (the bonus case needs one)");
+            for (i = 0; i < sizeof bb / sizeof bb[0]; i++) {
+                wv = 12345;
+                if ((r = sm_bonus_worth(w, bb[i].pid, bb[i].to, bb[i].bonus, bb[i].amount, &wv)) != SM_E_ARG || wv != 12345)
+                    { fprintf(stderr, "sm_run: hloan test: sm_bonus_worth %s: %d (SM_E_ARG)\n", bb[i].what, r); exit(1); }
+            }
+            if (hc0->lcountry < w->nco && hc0->div >= 0) gd = (int32_t)w->co[hc0->lcountry].d0 + hc0->div;
+            if (gd < 0) die("hloan test: the human club has no division");
+            rl = w->dv[gd].relegated, cn = w->dv[gd].count;
+            check(sm_bonus_worth(w, pid, h, SM_BC_STAY_UP, 1024, &wv), "hloan test: worth STAY_UP");
+            if (wv != (int32_t)((1024u * (256u - 256u * rl / cn)) >> 8)) die("hloan test: worth STAY_UP != 1024 x (1 - rel / n)");
+            check(sm_bonus_worth(w, pid, h, SM_BC_TOP | SM_LN_ARG_MAX << 2, 1024, &wv), "hloan test: worth TOP 63");
+            check(sm_bonus_worth(w, pid, h, SM_BC_TOP | 1u << 2, 1024, &wv2), "hloan test: worth TOP 1");
+            if ((cn <= SM_LN_ARG_MAX && wv != 1024) || wv2 != (int32_t)(1024u * (256u / cn) >> 8) || wv2 > wv)
+                die("hloan test: worth TOP n");
+            check(sm_bonus_worth(w, pid, h, SM_BC_GOALS | 1u << 2, 1024, &wv), "hloan test: worth GOALS 1");
+            check(sm_bonus_worth(w, pid, h, SM_BC_GOALS | 20u << 2, 1024, &wv2), "hloan test: worth GOALS 20");
+            if (wv != (int32_t)(1024u * (256u * eg[w->pl[x[0]].role] / (eg[w->pl[x[0]].role] + 1u)) >> 8) || wv2 > wv)
+                die("hloan test: worth GOALS n");
+            for (j = 0; j < w->np && gk == 0xFFFFFFFFu; j++) if (w->pl[j].role == SM_G && w->pl[j].club >= 0) gk = j;
+            if (gk == 0xFFFFFFFFu) die("hloan test: no goalkeeper");
+            check(sm_bonus_worth(w, w->pl[gk].pid, h, SM_BC_GOALS | 1u << 2, 1000000, &wv), "hloan test: worth GOALS GK");
+            if (wv) die("hloan test: a goalkeeper's GOALS bonus worth something");
+            sm_hash(w, &hp, &hc);
+            if ((r = sm_loan(w, pid, h, f1, 0, 0, 0, q1[0] - 1, 0, 0, SM_BC_STAY_UP, 0)) != 4
+                || (r = sm_loan(w, pid, h, f1, 0, 0, 0, q1[0] - 1, 0, 0, SM_BC_TOP, 1000)) != SM_E_ARG)
+                { fprintf(stderr, "sm_run: hloan test: a fee 1 under, a worthless / bad bonus: %d (4, SM_E_ARG)\n", r); exit(1); }
+            sm_hash(w, &hp2, &hc2);
+            if (hp2 != hp || hc2 != hc || w->nln) die("hloan test: a refused bonus offer changed the world");
+        }
         c = &w->cl[h];
         hcash = c->cash, c1 = s1->cash, c2 = s2->cash, ss1 = s1->sold_starters, ss2 = s2->sold_starters;
         nb = c->arrivals;
-        check(sm_loan(w, w->pl[x[0]].pid, h, f1, 0, 0, 0, q1[0], 0, 0), "hloan test: the STRAIGHT deal");
-        check(sm_loan(w, w->pl[x[1]].pid, h, f2, 1, SM_LC_PLACE, 63, q2[0], q2[1], 0), "hloan test: the OBLIG_COND deal");
+        check(sm_loan(w, w->pl[x[0]].pid, h, f1, 0, 0, 0, q1[0] - 1, 0, 0, SM_BC_STAY_UP, 4 * q1[0] + 1024),
+              "hloan test: the STRAIGHT deal (a fee 1 under + a STAY UP bonus)");
+        check(sm_loan(w, w->pl[x[1]].pid, h, f2, 1, SM_LC_PLACE, 63, q2[0], q2[1], 0, 0, 0), "hloan test: the OBLIG_COND deal");
         if (w->nln != 2 || w->pl[x[0]].club != (int16_t)h || w->pl[x[1]].club != (int16_t)h
             || w->pl[x[0]].fa_since != SM_FA_LOAN || w->pl[x[1]].fa_since != SM_FA_LOAN
             || (tab[0].kind & (SM_LK_HUMAN | SM_LK_ARMED | SM_LK_KIND)) != (SM_LK_HUMAN | SM_LK_ARMED)
@@ -1783,10 +1828,10 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
             || SM_LN_COND(&tab[1]) != SM_LC_PLACE || SM_LN_ARG(&tab[1]) != 63 || SM_LN_PRICE(&tab[1]) != q2[1]
             || tab[0].parent != (uint16_t)f1 || tab[1].borrower != (uint16_t)h)
             die("hloan test: the deals' records / clubs");
-        if (c->cash != hcash - q1[0] - q2[0] || s1->cash != c1 + q1[0] || s2->cash != c2 + q2[0]
+        if (c->cash != hcash - (q1[0] - 1) - q2[0] || s1->cash != c1 + q1[0] - 1 || s2->cash != c2 + q2[0]
             || s1->sold_starters != ss1 || s2->sold_starters != ss2 || c->arrivals != nb + 2u)
             die("hloan test: the deals' money / counters");
-        if ((r = sm_loan(w, w->pl[x[0]].pid, h, (int32_t)h, 0, 0, 0, 0, 0, mn)) != 3)
+        if ((r = sm_loan(w, w->pl[x[0]].pid, h, (int32_t)h, 0, 0, 0, 0, 0, mn, 0, 0)) != 3)
             { fprintf(stderr, "sm_run: hloan test: on loan, asked again: %d (3)\n", r); exit(1); }
         sm_hash(w, &hp, &hc);
         if ((r = sm_note_move(w, w->pl[x[0]].pid, f2, 1000, (int32_t)h, 0)) != SM_E_STATE
@@ -1798,14 +1843,14 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
     {   /* (2b) RIGHT, ABI 16 */
         int32_t f3 = w->pl[x[2]].club, f4 = w->pl[x[3]].club;
         SmLoan keep[4];
-        check(sm_loan(w, w->pl[x[2]].pid, h, f3, SM_LOAN_RIGHT, 0, 0, 0, 0, q3), "hloan test: quote 3");
-        check(sm_loan(w, w->pl[x[3]].pid, h, f4, SM_LOAN_RIGHT, 0, 0, 0, 0, q4), "hloan test: quote 4");
+        check(sm_loan(w, w->pl[x[2]].pid, h, f3, SM_LOAN_RIGHT, 0, 0, 0, 0, q3, 0, 0), "hloan test: quote 3");
+        check(sm_loan(w, w->pl[x[3]].pid, h, f4, SM_LOAN_RIGHT, 0, 0, 0, 0, q4, 0, 0), "hloan test: quote 4");
         if ((q3[1] & 3) || (q4[1] & 3) || q3[1] <= 0 || q4[1] <= 0) die("hloan test: a RIGHT price not a positive multiple of 4");
-        if ((r = sm_loan(w, w->pl[x[2]].pid, h, f3, SM_LOAN_RIGHT, 0, 0, q3[0], q3[1] - 4, 0)) != 4)
+        if ((r = sm_loan(w, w->pl[x[2]].pid, h, f3, SM_LOAN_RIGHT, 0, 0, q3[0], q3[1] - 4, 0, 0, 0)) != 4)
             { fprintf(stderr, "sm_run: hloan test: a RIGHT price under the minimum: %d (4)\n", r); exit(1); }
         if (w->nln != 2) die("hloan test: an under-minimum RIGHT made a record");
-        check(sm_loan(w, w->pl[x[2]].pid, h, f3, SM_LOAN_RIGHT, 0, 0, q3[0], q3[1], 0), "hloan test: the RIGHT deal 3");
-        check(sm_loan(w, w->pl[x[3]].pid, h, f4, SM_LOAN_RIGHT, 0, 0, q4[0], q4[1], 0), "hloan test: the RIGHT deal 4");
+        check(sm_loan(w, w->pl[x[2]].pid, h, f3, SM_LOAN_RIGHT, 0, 0, q3[0], q3[1], 0, 0, 0), "hloan test: the RIGHT deal 3");
+        check(sm_loan(w, w->pl[x[3]].pid, h, f4, SM_LOAN_RIGHT, 0, 0, q4[0], q4[1], 0, 0, 0), "hloan test: the RIGHT deal 4");
         for (i = 2; i < 4; i++)
             if (w->nln != 4 || w->pl[x[i]].club != (int16_t)h || w->pl[x[i]].fa_since != SM_FA_LOAN
                 || (tab[i].kind & (SM_LK_HUMAN | SM_LK_ARMED | SM_LK_KIND)) != (SM_LK_HUMAN | SM_LK_ARMED | SM_LOAN_RIGHT)
@@ -1880,7 +1925,8 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
             exit(1);
         }
     }
-    fprintf(stderr, "sm_run: hloan test: human club %u; refusals ARG x10 / 3 x3 / 1 / 2 x3 / 4 x3 unchanged; STRAIGHT fee"
+    fprintf(stderr, "sm_run: hloan test: human club %u; refusals ARG x10 / 3 x3 / 1 / 2 x3 / 4 x3 unchanged; bonus worth"
+            " ARG x8, STAY_UP / TOP / GOALS values, GK 0, 4 + ARG with a bonus; STAY UP bonus deal 1 under the minimum fee"
             " %d + OBLIG_COND PLACE 63 fee %d price %d + RIGHT x2 prices %d %d: records HUMAN | ARMED, money, no"
             " sold_starters; sm_note_move refused; sm_loan_right ARG x5 unchanged, yes / no stored; the season end:"
             " LOAN_END x2 + LOAN_BUY + LOAN_BUY RIGHT (cash short of the CPU rule): ok\n", h, q1[0], q2[0], q2[1], q3[1], q4[1]);

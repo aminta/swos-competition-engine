@@ -1624,10 +1624,34 @@ int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t fr
 }
 
 /* ---- 5.0 S5a, the human borrows (mercato-human-loans-s5.md, MC 151 / 152) ------------------------------------- */
+int sm_bonus_worth(const SmWorld *w, uint32_t pid, uint32_t to, uint32_t bonus, int32_t amount, int32_t *worth)
+{                                                /* (ABI 17, MC 191: bonuses B1) */
+    static const uint8_t eg[SM_ROLES] = SM_BONUS_GOALS;
+    uint32_t x, c = bonus & 3u, n = bonus >> 2, p = 0;
+    int32_t g;
+    if (!w || !worth || to >= w->nc || amount < 0 || bonus > 255u || (c <= SM_BC_STAY_UP ? n != 0 : n - 1u >= SM_LN_ARG_MAX))
+        return SM_E_ARG;
+    x = find_pid(w, pid);
+    if (x >= w->np || w->pl[x].pid != pid) return SM_E_ARG;
+    g = lg_gdiv(w, &w->cl[to]);
+    if (c == SM_BC_GOALS) p = 256u * eg[w->pl[x].role] / (eg[w->pl[x].role] + n);
+    else if (c && g < 0) p = c == SM_BC_STAY_UP ? 256u : 0u;
+    else if (c) {
+        const SmDiv *d = &w->dv[g];
+        uint32_t k = d->count ? d->count : 1u;
+        p = c == SM_BC_STAY_UP ? 256u - 256u * (d->relegated < k ? d->relegated : k) / k : 256u * (n < k ? n : k) / k;
+    }
+#ifdef SM_RED_BWORTH                            /* (the host's red twin: the bonus worth nothing) */
+    p = 0;
+#endif
+    *worth = (int32_t)((int64_t)amount * p >> 8);
+    return SM_OK;
+}
+
 int sm_loan(SmWorld *w, uint32_t pid, uint32_t to, int32_t from_seen, uint32_t kind, uint32_t cond, uint32_t arg,
-            int32_t fee, int32_t price, int32_t *min)
+            int32_t fee, int32_t price, int32_t *min, uint32_t bonus, int32_t bamount)
 {
-    int32_t q[2], v;
+    int32_t q[2], v, bw = 0;
     uint32_t x, n0 = 0, n1 = 0, n2 = 0;
     SmPlayer *p;
     SmClub *s;
@@ -1639,6 +1663,7 @@ int sm_loan(SmWorld *w, uint32_t pid, uint32_t to, int32_t from_seen, uint32_t k
         || (kind == SM_LOAN_OBLIG_COND ? cond - 1u > 1u || (cond == SM_LC_PLACE) != (arg != 0)
             : (cond | arg | (kind ? 0u : (uint32_t)price)) != 0))
         return SM_E_ARG;                         /* (S5a: STRAIGHT, OBLIG_COND on STAY_UP / PLACE arg, RIGHT - ABI 16) */
+    if ((bonus || bamount) && (sm_bonus_worth(w, pid, to, bonus, bamount, &bw))) return SM_E_ARG;   /* (ABI 17) */
     x = find_pid(w, pid);
     if (x >= w->np || w->pl[x].pid != pid) return SM_E_ARG;
     p = &w->pl[x];
@@ -1659,7 +1684,7 @@ int sm_loan(SmWorld *w, uint32_t pid, uint32_t to, int32_t from_seen, uint32_t k
     fr = loan_free(w, s, p);
     if (!loan_caps(n0, n1, n2, fr)) return 2;
     if (min != q) return SM_OK;                  /* (the quote) */
-    if (fee < q[0] || (kind && price < q[1])) return 4;
+    if ((int64_t)fee + bw < q[0] || (kind && price < q[1])) return 4;
     if ((e = sm_loan_pack(&rec, pid, (uint32_t)from_seen, to, kind | (w->season & 3u) << 2 | SM_LK_HUMAN | SM_LK_ARMED
                           | (fr ? SM_LK_YOUNG : 0u), cond, arg, 0, price)))
         return e;
