@@ -691,7 +691,7 @@ G / S / X events, so they still test the instances, but the current oracle's --w
 
 ## 5f. Driver 5.0, stage S5a (ABI 15): the human borrows (`sm_loan`)
 
-One entry (MC 152; design mercato-human-loans-s5.md, S5a only - S5b the human lends, and RIGHT, are later):
+One entry (MC 152; design mercato-human-loans-s5.md, S5a only - S5b the human lends is later; RIGHT: ABI 16 below):
 `sm_loan(w, pid, to, from_seen, kind, cond, arg, fee, price, min)`. The CPU club that has the player answers as it
 answers a CPU borrower: 3 not to be lent (not at from_seen, a free agent, at a human club, on loan, the table full or
 loans off); 1 it keeps him (its minima - squad, the role >= SM_LOAN_ROLE_KEEP, outfielders -, its XI or best 16,
@@ -708,6 +708,17 @@ instance limit (ln_ctx counts unarmed records only). NAME.MKT format unchanged (
 `SM_RUN_HLOAN_TEST` (market-check): the refusals with the world's hashes unchanged, both deals, the guard, the
 season end's LOAN_END + LOAN_BUY; red twin `SM_RED_HLGUARD` (no guard) FAILs.
 
+ABI 16 (MC 187, Davide 03/12: the human's RIGHT to buy in 5.0): `sm_loan` also takes `SM_LOAN_RIGHT` (cond / arg 0, a
+price >= the quote's min[1], a multiple of 4; under it: 4). The option is the human's: `sm_loan_right(w, pid, yes)`
+stores the choice in the record's cond bits (a CPU deal's RIGHT never reads them), 0 by default, changeable until
+phase 6 settles the record; at the borrower's season end a human RIGHT with yes is SM_K_LOAN_BUY SM_R_RIGHT at its
+price (no XI or cash test: the host checked its bank before offering YES), with no (or never asked) SM_K_LOAN_END.
+SM_E_ARG: yes > 1, no live loan, not a human RIGHT deal, its borrower no longer a human club (then the CPU rule:
+XI + cash). New table entry `loan_right` (appended); NAME.MKT format unchanged (the cond bits were already saved).
+The test's (2b) part: two RIGHT deals, five sm_loan_right refusals with the table unchanged, yes / yes-then-no, h's
+cash set short of the CPU rule; the season end buys the yes (LOAN_BUY RIGHT) and returns the no. Red twins
+`SM_RED_HRIGHT` (the choice not stored) and `SM_RED_HRSETTLE` (the CPU rule for a human RIGHT) FAIL.
+
 ABI 15 adds 208 B to MARKET.BIN (62,168 -> 62,376; 1,112 B left to `SM_BLOB_MAX`; relocations 249 -> 251): sm_loan +
 the guard are ~1,160 B of i486 code, paid for by `noinline` on four small helpers (find_pid, is_human, age_y,
 xi_sum) - except is_human's test in the candidate loops (find, loan_try: `human_i`, always inline), the only one the
@@ -718,5 +729,5 @@ helper inline again alone: only is_human brings them back (find_pid / xi_sum / a
 
 ## 6. What it does not do (yet)
 
-- National teams, the human's loans (S5a: borrowing done; lending and RIGHT later), transfer fees spread over time, and wages as a separate account are
+- National teams, the human's loans (S5a: borrowing done, RIGHT done in ABI 16; lending later), transfer fees spread over time, and wages as a separate account are
   later rule versions; `SM_RULES_VERSION` names the one implemented.

@@ -1635,9 +1635,10 @@ int sm_loan(SmWorld *w, uint32_t pid, uint32_t to, int32_t from_seen, uint32_t k
     SmLoan rec;
     uint8_t f;
     int e, fr;
-    if (!w || to >= w->nc || !is_human(w, to) || fee < 0 || kind > SM_LOAN_OBLIG_COND
-        || (kind ? cond - 1u > 1u || (cond == SM_LC_PLACE) != (arg != 0) : (cond | arg | (uint32_t)price) != 0))
-        return SM_E_ARG;                         /* (S5a: STRAIGHT, or OBLIG_COND on STAY_UP / PLACE arg) */
+    if (!w || to >= w->nc || !is_human(w, to) || fee < 0 || kind > SM_LOAN_RIGHT
+        || (kind == SM_LOAN_OBLIG_COND ? cond - 1u > 1u || (cond == SM_LC_PLACE) != (arg != 0)
+            : (cond | arg | (kind ? 0u : (uint32_t)price)) != 0))
+        return SM_E_ARG;                         /* (S5a: STRAIGHT, OBLIG_COND on STAY_UP / PLACE arg, RIGHT - ABI 16) */
     x = find_pid(w, pid);
     if (x >= w->np || w->pl[x].pid != pid) return SM_E_ARG;
     p = &w->pl[x];
@@ -1667,6 +1668,18 @@ int sm_loan(SmWorld *w, uint32_t pid, uint32_t to, int32_t from_seen, uint32_t k
     if ((e = sm_note_move(w, pid, (int32_t)to, fee, from_seen, 0))) { p->flags = f; return e; }
     p->fa_since = SM_FA_LOAN;
     w->ln[w->nln++] = rec;
+    return SM_OK;
+}
+
+int sm_loan_right(SmWorld *w, uint32_t pid, uint32_t yes)   /* (ABI 16, MC 187: the human's RIGHT, cond bit 0) */
+{
+    SmLoan *l;
+    if (!w || yes > 1u || !(l = ln_find(w, pid)) || (l->kind & (SM_LK_KIND | SM_LK_HUMAN)) != (SM_LOAN_RIGHT | SM_LK_HUMAN)
+        || !is_human(w, l->borrower))
+        return SM_E_ARG;
+#ifndef SM_RED_HRIGHT                           /* (the host's red twin: the choice never stored) */
+    l->ca = (uint8_t)((l->ca & ~3u) | yes);
+#endif
     return SM_OK;
 }
 
@@ -2184,7 +2197,8 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
                                                     ends now (its league country in cset; at a native end the clubs with
                                                     no league too), in deal order - OBLIG_COND met (STAY_UP: not relegated
                                                     at this end; PLACE: final place < arg) or RIGHT taken (the player in
-                                                    the borrower's XI and the cash): LOAN_BUY, the price paid, he stays;
+                                                    the borrower's XI and the cash; a human deal: sm_loan_right's yes,
+                                                    ABI 16): LOAN_BUY, the price paid, he stays;
                                                     else LOAN_END, back to the parent (over SM_SQUAD_MAX: its release).
                                                     MC 30/11 (driver 5.0 S1): one item a loan, SM_SE_W_LOAN units (its
                                                     moves: at most 2), sliced; s->next = the loans already gone through
@@ -2205,8 +2219,15 @@ int sm_season_end_step(SmWorld *w, SmSeasonEnd *s, uint32_t budget, SmMoves *o, 
                 met = SM_LN_COND(&l) == SM_LC_STAY_UP ? !(b->place & SM_PLACE_DOWN)
                     : SM_LN_COND(&l) == SM_LC_PLACE ? co < w->nco && b->nplace && (b->place & SM_PLACE_MASK) < SM_LN_ARG(&l) : 0;
             else if (kd == SM_LOAN_RIGHT) {
-                uint32_t ids[11], n = xi_ids(w, b, ids);
-                met = in_list(ids, n, x) && b->cash >= SM_LN_PRICE(&l);
+#ifndef SM_RED_HRSETTLE                         /* (the host's red twin: the CPU rule for a human RIGHT) */
+                if ((l.kind & SM_LK_HUMAN) && is_human(w, l.borrower)) met = SM_LN_COND(&l) == 1u;   /* (ABI 16: the
+                                                    human's choice, sm_loan_right; the host checked its bank) */
+                else
+#endif
+                {
+                    uint32_t ids[11], n = xi_ids(w, b, ids);
+                    met = in_list(ids, n, x) && b->cash >= SM_LN_PRICE(&l);
+                }
             }
             w->pl[x].fa_since = (uint16_t)w->season;   /* (4.3 FIFA loans, option A: bought = a new registration,
                                                     back at the parent = the count restarts) */

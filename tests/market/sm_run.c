@@ -1672,23 +1672,29 @@ static void loanfifa_test(SmWorld *w, SwcArena *a)
 }
 #endif
 
-/* SM_RUN_HLOAN_TEST=1 (5.0 S5a, MC 152: the human borrows - sm_loan, ABI 15). On the first native season end's
-   world: a human club h of that end's countries and two CPU lenders' players the quote lends (answer 0).
-   (1) refusals, nothing changed (hashes, nln): SM_E_ARG for RIGHT, a STRAIGHT with a price / cond, OBLIG_COND with
-       cond NONE / PLACE arg 0 / STAY_UP arg 1, a negative fee, `to` not human; 3 a free agent / a human's player /
+/* SM_RUN_HLOAN_TEST=1 (5.0 S5a, MC 152: the human borrows - sm_loan, ABI 15; RIGHT, ABI 16, MC 187). On the first
+   native season end's world: a human club h of that end's countries and four CPU lenders' players the quote lends
+   (answer 0).
+   (1) refusals, nothing changed (hashes, nln): SM_E_ARG for RIGHT with a cond / an arg, kind 3, a STRAIGHT with a
+       price / cond, OBLIG_COND with cond NONE / PLACE arg 0 / STAY_UP arg 1, a negative fee, `to` not human; 3 a free agent / a human's player /
        the wrong from_seen; 1 the lender's best player (its XI); 2 the caps (3 live loans of the pair; 6 over-21s out
        of the lender; 6 into h); 4 a fee or a buy price under the quote's minima. The quote: min[1] a multiple of 4.
    (2) the deals: x1 STRAIGHT at the minimum fee, x2 OBLIG_COND PLACE 63 at the minimum price: they join h, on loan,
        records SM_LK_HUMAN | SM_LK_ARMED, the fees paid, the lenders' sold_starters unchanged; x1 asked again -> 3;
        sm_note_move of x1 (sold, released) SM_E_STATE, nothing changed (red twin SM_RED_HLGUARD: no guard -> FAIL).
-   (3) the season end: x1 SM_K_LOAN_END back to his lender, x2 SM_K_LOAN_BUY (h pays the price, its place < 63); no
-       record left. */
+   (2b) RIGHT (ABI 16): x3, x4 at the minimum price (a price 4 under: 4); records RIGHT | HUMAN | ARMED, cond 0;
+       sm_loan_right refusals (SM_E_ARG, the table unchanged): yes 2, x1's STRAIGHT, x2's OBLIG_COND, a player with
+       no loan, a CPU deal's RIGHT record; then x3 yes, x4 yes then no: cond bits 1 / 0 (red twin SM_RED_HRIGHT: the
+       choice not stored -> FAIL). h's cash set to x2's + x3's prices - 4: the CPU rule (cash >= price) would not buy x3.
+   (3) the season end: x1 SM_K_LOAN_END back to his lender, x2 SM_K_LOAN_BUY (h pays the price, its place < 63), x3
+       SM_K_LOAN_BUY SM_R_RIGHT at its price (the human's yes; red twin SM_RED_HRSETTLE: the CPU rule for a human RIGHT
+       -> FAIL), x4 SM_K_LOAN_END back to his lender (the human's no); no record left. */
 static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
 {
     static SmMoves mv;
     static SmLoan tab[64];
-    uint32_t i, j, h = 0xFFFFFFFFu, x[2] = { 0, 0 }, nx = 0, hp, hc, hp2, hc2, nb = 0, ne = 0;
-    int32_t mn[2], q1[2], q2[2], hcash, c1, c2;
+    uint32_t i, j, h = 0xFFFFFFFFu, x[4] = { 0, 0, 0, 0 }, nx = 0, hp, hc, hp2, hc2, nb = 0, ne = 0;
+    int32_t mn[2], q1[2], q2[2], q3[2], q4[2], hcash, c1, c2;
     (void)hp2;
     uint8_t ss1, ss2;
     uint16_t fs;
@@ -1698,24 +1704,27 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
     mv.max = 1u << 16; mv.m = malloc(mv.max * sizeof *mv.m); mv.n = 0;
     if (!mv.m) die("memory");
     w->loans = 1, w->ln = tab, w->nln = 0, w->ln_cap = 64, w->ln_full = 0, w->human2 = 0;
-    for (i = 0; i < w->nc && nx < 2; i++) {      /* (h: the first of the end's countries two lenders lend to) */
+    for (i = 0; i < w->nc && nx < 4; i++) {      /* (h: the first of the end's countries four lenders lend to) */
         const SmClub *c = &w->cl[i];
         if (c->lcountry >= w->nco || !(e->cset[c->lcountry >> 3] >> (c->lcountry & 7u) & 1u)) continue;
         w->human = i + 1u, nx = 0;
-        for (j = 0; j < w->np && nx < 2; j++) {
+        for (j = 0; j < w->np && nx < 4; j++) {
+            uint32_t k, same = 0;
             p = &w->pl[j];
-            if (p->club < 0 || (uint32_t)p->club == i || (nx && p->club == w->pl[x[0]].club)) continue;
+            for (k = 0; k < nx; k++) same |= p->club == w->pl[x[k]].club;
+            if (p->club < 0 || (uint32_t)p->club == i || same) continue;
             if (sm_loan(w, p->pid, i, p->club, SM_LOAN_STRAIGHT, 0, 0, 0, 0, mn) == 0) x[nx++] = j;
         }
         h = i;
     }
-    if (nx < 2) die("hloan test: no human club with two lenders");
+    if (nx < 4) die("hloan test: no human club with four lenders");
     {   /* (1) */
         uint32_t pid = w->pl[x[0]].pid, fa = 0xFFFFFFFFu, hm = w->cl[h].players[0], best = 0, k;
         int32_t s1 = w->pl[x[0]].club;
         const SmClub *sc = &w->cl[s1];
         struct { uint32_t to, kind, cond, arg; int32_t fee, price; const char *what; } bad[] = {
-            { h, SM_LOAN_RIGHT, 0, 0, 0, 0, "RIGHT" }, { h, 0, 0, 0, 0, 4, "STRAIGHT + price" },
+            { h, SM_LOAN_RIGHT, SM_LC_STAY_UP, 0, 0, 4, "RIGHT + cond" }, { h, SM_LOAN_RIGHT, 0, 1, 0, 4, "RIGHT + arg" },
+            { h, 3, 0, 0, 0, 4, "kind 3" }, { h, 0, 0, 0, 0, 4, "STRAIGHT + price" },
             { h, 0, SM_LC_STAY_UP, 0, 0, 0, "STRAIGHT + cond" }, { h, 1, SM_LC_NONE, 0, 0, 4, "OBLIG_COND cond NONE" },
             { h, 1, SM_LC_PLACE, 0, 0, 4, "PLACE arg 0" }, { h, 1, SM_LC_STAY_UP, 1, 0, 4, "STAY_UP arg 1" },
             { h, 0, 0, 0, -1, 0, "fee -1" }, { (uint32_t)w->pl[x[1]].club, 0, 0, 0, 0, 0, "to not human" } };
@@ -1786,11 +1795,50 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
         sm_hash(w, &hp2, &hc2);
         if (hp2 != hp || hc2 != hc || w->nln != 2) die("hloan test: a refused move changed the world");
     }
+    {   /* (2b) RIGHT, ABI 16 */
+        int32_t f3 = w->pl[x[2]].club, f4 = w->pl[x[3]].club;
+        SmLoan keep[4];
+        check(sm_loan(w, w->pl[x[2]].pid, h, f3, SM_LOAN_RIGHT, 0, 0, 0, 0, q3), "hloan test: quote 3");
+        check(sm_loan(w, w->pl[x[3]].pid, h, f4, SM_LOAN_RIGHT, 0, 0, 0, 0, q4), "hloan test: quote 4");
+        if ((q3[1] & 3) || (q4[1] & 3) || q3[1] <= 0 || q4[1] <= 0) die("hloan test: a RIGHT price not a positive multiple of 4");
+        if ((r = sm_loan(w, w->pl[x[2]].pid, h, f3, SM_LOAN_RIGHT, 0, 0, q3[0], q3[1] - 4, 0)) != 4)
+            { fprintf(stderr, "sm_run: hloan test: a RIGHT price under the minimum: %d (4)\n", r); exit(1); }
+        if (w->nln != 2) die("hloan test: an under-minimum RIGHT made a record");
+        check(sm_loan(w, w->pl[x[2]].pid, h, f3, SM_LOAN_RIGHT, 0, 0, q3[0], q3[1], 0), "hloan test: the RIGHT deal 3");
+        check(sm_loan(w, w->pl[x[3]].pid, h, f4, SM_LOAN_RIGHT, 0, 0, q4[0], q4[1], 0), "hloan test: the RIGHT deal 4");
+        for (i = 2; i < 4; i++)
+            if (w->nln != 4 || w->pl[x[i]].club != (int16_t)h || w->pl[x[i]].fa_since != SM_FA_LOAN
+                || (tab[i].kind & (SM_LK_HUMAN | SM_LK_ARMED | SM_LK_KIND)) != (SM_LK_HUMAN | SM_LK_ARMED | SM_LOAN_RIGHT)
+                || SM_LN_COND(&tab[i]) || SM_LN_ARG(&tab[i]) || SM_LN_PRICE(&tab[i]) != (i == 2 ? q3[1] : q4[1])
+                || SM_LN_PID(&tab[i]) != w->pl[x[i]].pid)
+                die("hloan test: the RIGHT deals' records / clubs");
+        sm_loan_pack(&tab[w->nln++], 900200u, (uint32_t)f3, (uint32_t)f4, SM_LOAN_RIGHT | SM_LK_ARMED, 0, 0, 0, 400);
+        memcpy(keep, tab, sizeof keep);
+        {
+            struct { uint32_t pid, yes; const char *what; } bad[] = {
+                { w->pl[x[2]].pid, 2, "yes 2" }, { w->pl[x[0]].pid, 1, "a STRAIGHT loan" },
+                { w->pl[x[1]].pid, 1, "an OBLIG_COND loan" }, { w->pl[w->cl[h].players[0]].pid, 1, "no loan" },
+                { 900200u, 1, "a CPU deal's RIGHT" } };
+            for (i = 0; i < sizeof bad / sizeof bad[0]; i++)
+                if ((r = sm_loan_right(w, bad[i].pid, bad[i].yes)) != SM_E_ARG)
+                    { fprintf(stderr, "sm_run: hloan test: sm_loan_right %s: %d (SM_E_ARG)\n", bad[i].what, r); exit(1); }
+        }
+        if (memcmp(keep, tab, sizeof keep) || w->nln != 5) die("hloan test: a refused sm_loan_right changed the table");
+        w->nln--;                                /* (the CPU record out again) */
+        check(sm_loan_right(w, w->pl[x[2]].pid, 1), "hloan test: RIGHT 3 yes");
+        check(sm_loan_right(w, w->pl[x[3]].pid, 1), "hloan test: RIGHT 4 yes");
+        check(sm_loan_right(w, w->pl[x[3]].pid, 0), "hloan test: RIGHT 4 no");
+        if (SM_LN_COND(&tab[2]) != 1u || SM_LN_COND(&tab[3]) != 0u || SM_LN_PRICE(&tab[2]) != q3[1])
+            { fprintf(stderr, "sm_run: hloan test: the RIGHT choices not stored: cond %u %u (1 0)\n", SM_LN_COND(&tab[2]),
+                      SM_LN_COND(&tab[3])); exit(1); }
+        w->cl[h].cash = SM_LN_PRICE(&tab[1]) + q3[1] - 4;   /* (the CPU rule would not buy x3: cash < price at its turn) */
+    }
     {   /* (3) */
-        int32_t f1 = tab[0].parent, pr = SM_LN_PRICE(&tab[1]);
-        uint32_t m0 = mv.n, k0 = 0xFFFFFFFFu, k1 = 0xFFFFFFFFu, gone = 0;
+        int32_t f1 = tab[0].parent, pr = SM_LN_PRICE(&tab[1]), f4 = tab[3].parent, pr3 = SM_LN_PRICE(&tab[2]);
+        uint32_t m0 = mv.n, k0 = 0xFFFFFFFFu, k1 = 0xFFFFFFFFu, k2 = 0xFFFFFFFFu, k3 = 0xFFFFFFFFu, gone = 0, gone2 = 0,
+                 gone4 = 0, nr = 0, ne4 = 0, pid2, pid3;
         nb = 0;
-        pid0 = w->pl[x[0]].pid, pid1 = w->pl[x[1]].pid;
+        pid0 = w->pl[x[0]].pid, pid1 = w->pl[x[1]].pid, pid2 = w->pl[x[2]].pid, pid3 = w->pl[x[3]].pid;
         e_cs = e->season, e_native = e->kind;
         memcpy(e_cset, e->cset, sizeof e_cset);
         check(sm_season_end(w, e->t, e->nt, e_cset, e_cs, e_native, 0, &mv, a), "hloan test: the season end");
@@ -1800,10 +1848,25 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
             nb += m->kind == SM_K_LOAN_BUY && m->pid == pid1 && m->to == (int16_t)h && m->price == pr;
             gone += nb && m->kind != SM_K_LOAN_BUY && m->pid == pid1 && m->from == (int16_t)h;   /* (bought, then retired
                                                     / released by the same end: from h) */
+            nr += m->kind == SM_K_LOAN_BUY && m->reason == SM_R_RIGHT && m->pid == pid2 && m->to == (int16_t)h && m->price == pr3;
+            gone2 += nr && m->kind != SM_K_LOAN_BUY && m->pid == pid2 && m->from == (int16_t)h;
+            ne4 += m->kind == SM_K_LOAN_END && m->pid == pid3 && m->from == (int16_t)h && m->to == f4;
+            gone4 += ne4 && m->kind != SM_K_LOAN_END && m->pid == pid3 && m->from == f4;   /* (back, then released by
+                                                    his full lender in the same end) */
+            if (m->pid == pid3 && m->kind == SM_K_LOAN_BUY) ne4 = 99;
         }
         for (i = 0; i < w->np; i++) {
             if (w->pl[i].pid == pid0) k0 = i;
             if (w->pl[i].pid == pid1) k1 = i;
+            if (w->pl[i].pid == pid2) k2 = i;
+            if (w->pl[i].pid == pid3) k3 = i;
+        }
+        if (nr != 1 || ne4 != 1 || k2 == 0xFFFFFFFFu || k3 == 0xFFFFFFFFu || w->pl[k3].club != (gone4 ? w->pl[k3].club : f4)
+            || w->pl[k2].club != (gone2 ? w->pl[k2].club : (int16_t)h) || w->pl[k2].fa_since == SM_FA_LOAN
+            || w->pl[k3].fa_since == SM_FA_LOAN) {
+            fprintf(stderr, "sm_run: hloan test: the RIGHT season end: %u LOAN_BUY RIGHT (yes), %u LOAN_END (no); clubs %d %d"
+                    " (%u %d)\n", nr, ne4, k2 < w->np ? w->pl[k2].club : -9, k3 < w->np ? w->pl[k3].club : -9, h, f4);
+            exit(1);
         }
         if (ne != 1 || nb != 1 || k0 == 0xFFFFFFFFu || k1 == 0xFFFFFFFFu || w->pl[k0].club != f1
             || w->pl[k1].club != (gone ? w->pl[k1].club : (int16_t)h) || w->pl[k0].fa_since == SM_FA_LOAN || w->pl[k1].fa_since == SM_FA_LOAN
@@ -1817,9 +1880,10 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
             exit(1);
         }
     }
-    fprintf(stderr, "sm_run: hloan test: human club %u; refusals ARG x8 / 3 x3 / 1 / 2 x3 / 4 x2 unchanged; STRAIGHT fee"
-            " %d + OBLIG_COND PLACE 63 fee %d price %d: records HUMAN | ARMED, money, no sold_starters; sm_note_move"
-            " refused; the season end: LOAN_END + LOAN_BUY: ok\n", h, q1[0], q2[0], q2[1]);
+    fprintf(stderr, "sm_run: hloan test: human club %u; refusals ARG x10 / 3 x3 / 1 / 2 x3 / 4 x3 unchanged; STRAIGHT fee"
+            " %d + OBLIG_COND PLACE 63 fee %d price %d + RIGHT x2 prices %d %d: records HUMAN | ARMED, money, no"
+            " sold_starters; sm_note_move refused; sm_loan_right ARG x5 unchanged, yes / no stored; the season end:"
+            " LOAN_END x2 + LOAN_BUY + LOAN_BUY RIGHT (cash short of the CPU rule): ok\n", h, q1[0], q2[0], q2[1], q3[1], q4[1]);
     exit(0);
 }
 
