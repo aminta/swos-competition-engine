@@ -1626,16 +1626,15 @@ int sm_note_move(SmWorld *w, uint32_t pid, int32_t to, int32_t price, int32_t fr
 /* ---- 5.0 S5a, the human borrows (mercato-human-loans-s5.md, MC 151 / 152) ------------------------------------- */
 int sm_bonus_worth(const SmWorld *w, uint32_t pid, uint32_t to, uint32_t bonus, int32_t amount, int32_t *worth)
 {                                                /* (ABI 17, MC 191: bonuses B1) */
-    static const uint8_t eg[SM_ROLES] = SM_BONUS_GOALS;
     uint32_t x, c = bonus & 3u, n = bonus >> 2, p = 0;
     int32_t g;
-    if (!w || !worth || to >= w->nc || amount < 0 || bonus > 255u || (c <= SM_BC_STAY_UP ? n != 0 : n - 1u >= SM_LN_ARG_MAX))
+    if (!w || !worth || to >= w->nc || amount < 0 || bonus > 255u
+        || (c <= SM_BC_STAY_UP ? n != 0 : c > SM_BC_TOP || n - 1u >= SM_LN_ARG_MAX))   /* (3: GOALS, MC 199) */
         return SM_E_ARG;
     x = find_pid(w, pid);
     if (x >= w->np || w->pl[x].pid != pid) return SM_E_ARG;
     g = lg_gdiv(w, &w->cl[to]);
-    if (c == SM_BC_GOALS) p = 256u * eg[w->pl[x].role] / (eg[w->pl[x].role] + n);
-    else if (c && g < 0) p = c == SM_BC_STAY_UP ? 256u : 0u;
+    if (c && g < 0) p = c == SM_BC_STAY_UP ? 256u : 0u;
     else if (c) {
         const SmDiv *d = &w->dv[g];
         uint32_t k = d->count ? d->count : 1u;

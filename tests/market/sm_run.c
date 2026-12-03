@@ -1673,8 +1673,8 @@ static void loanfifa_test(SmWorld *w, SwcArena *a)
 #endif
 
 /* SM_RUN_HLOAN_TEST=1 (5.0 S5a, MC 152: the human borrows - sm_loan, ABI 15; RIGHT, ABI 16, MC 187; bonuses, ABI 17,
-   MC 191: part (2a) - sm_bonus_worth's 8 refusals, the STAY_UP / TOP / GOALS values against the formulas, a goalkeeper's
-   GOALS worth 0, 1 under the minimum fee with a worthless bonus 4 / a bad one SM_E_ARG, then x1's STRAIGHT deal made 1
+   MC 191: part (2a) - sm_bonus_worth's 8 refusals, the STAY_UP / TOP values against the formulas (cond 3, the dropped
+   GOALS, refused), 1 under the minimum fee with a worthless bonus 4 / a bad one SM_E_ARG, then x1's STRAIGHT deal made 1
    under the minimum with a STAY UP bonus; red twin SM_RED_BWORTH (worth 0) FAILs). On the first
    native season end's world: a human club h of that end's countries and four CPU lenders' players the quote lends
    (answer 0).
@@ -1776,13 +1776,12 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
         if (hp2 != hp || hc2 != hc || w->nln) die("hloan test: an under-minimum offer changed the world");
         {   /* (2a) ABI 17 bonuses (MC 191): sm_bonus_worth's refusals and values; a fee 1 under the minimum: 4 with
                a bonus worth 0, 0 (the deal below) with a STAY UP bonus worth >= 1 */
-            static const uint8_t eg[SM_ROLES] = SM_BONUS_GOALS;
-            uint32_t pid = w->pl[x[0]].pid, gk = 0xFFFFFFFFu, rl, cn;
+            uint32_t pid = w->pl[x[0]].pid, rl, cn;
             int32_t wv, wv2, gd = -1;
             const SmClub *hc0 = &w->cl[h];
             struct { uint32_t pid, to, bonus; int32_t amount; const char *what; } bb[] = {
                 { pid, h, 1u << 2, 100, "NONE + arg" }, { pid, h, SM_BC_STAY_UP | 1u << 2, 100, "STAY_UP arg 1" },
-                { pid, h, SM_BC_TOP, 100, "TOP arg 0" }, { pid, h, SM_BC_GOALS, 100, "GOALS arg 0" },
+                { pid, h, SM_BC_TOP, 100, "TOP arg 0" }, { pid, h, 3u | 1u << 2, 100, "cond 3 (GOALS, reserved)" },
                 { pid, h, 256u | SM_BC_TOP, 100, "bonus > 255" }, { pid, h, SM_BC_STAY_UP, -1, "amount -1" },
                 { pid, w->nc, SM_BC_STAY_UP, 100, "to past nc" }, { 0xFFFFFFu, h, SM_BC_STAY_UP, 100, "no such pid" } };
             if (q1[0] <= 0) die("hloan test: x1's minimum fee 0 (the bonus case needs one)");
@@ -1800,14 +1799,6 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
             check(sm_bonus_worth(w, pid, h, SM_BC_TOP | 1u << 2, 1024, &wv2), "hloan test: worth TOP 1");
             if ((cn <= SM_LN_ARG_MAX && wv != 1024) || wv2 != (int32_t)(1024u * (256u / cn) >> 8) || wv2 > wv)
                 die("hloan test: worth TOP n");
-            check(sm_bonus_worth(w, pid, h, SM_BC_GOALS | 1u << 2, 1024, &wv), "hloan test: worth GOALS 1");
-            check(sm_bonus_worth(w, pid, h, SM_BC_GOALS | 20u << 2, 1024, &wv2), "hloan test: worth GOALS 20");
-            if (wv != (int32_t)(1024u * (256u * eg[w->pl[x[0]].role] / (eg[w->pl[x[0]].role] + 1u)) >> 8) || wv2 > wv)
-                die("hloan test: worth GOALS n");
-            for (j = 0; j < w->np && gk == 0xFFFFFFFFu; j++) if (w->pl[j].role == SM_G && w->pl[j].club >= 0) gk = j;
-            if (gk == 0xFFFFFFFFu) die("hloan test: no goalkeeper");
-            check(sm_bonus_worth(w, w->pl[gk].pid, h, SM_BC_GOALS | 1u << 2, 1000000, &wv), "hloan test: worth GOALS GK");
-            if (wv) die("hloan test: a goalkeeper's GOALS bonus worth something");
             sm_hash(w, &hp, &hc);
             if ((r = sm_loan(w, pid, h, f1, 0, 0, 0, q1[0] - 1, 0, 0, SM_BC_STAY_UP, 0)) != 4
                 || (r = sm_loan(w, pid, h, f1, 0, 0, 0, q1[0] - 1, 0, 0, SM_BC_TOP, 1000)) != SM_E_ARG)
@@ -1926,7 +1917,7 @@ static void hloan_test(SmWorld *w, SwcArena *a, const Ev *e)
         }
     }
     fprintf(stderr, "sm_run: hloan test: human club %u; refusals ARG x10 / 3 x3 / 1 / 2 x3 / 4 x3 unchanged; bonus worth"
-            " ARG x8, STAY_UP / TOP / GOALS values, GK 0, 4 + ARG with a bonus; STAY UP bonus deal 1 under the minimum fee"
+            " ARG x8 (cond 3 incl.), STAY_UP / TOP values, 4 + ARG with a bonus; STAY UP bonus deal 1 under the minimum fee"
             " %d + OBLIG_COND PLACE 63 fee %d price %d + RIGHT x2 prices %d %d: records HUMAN | ARMED, money, no"
             " sold_starters; sm_note_move refused; sm_loan_right ARG x5 unchanged, yes / no stored; the season end:"
             " LOAN_END x2 + LOAN_BUY + LOAN_BUY RIGHT (cash short of the CPU rule): ok\n", h, q1[0], q2[0], q2[1], q3[1], q4[1]);

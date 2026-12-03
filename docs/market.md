@@ -721,14 +721,13 @@ cash set short of the CPU rule; the season end buys the yes (LOAN_BUY RIGHT) and
 
 ABI 17 (MC 191; mercato-bonuses-50.md B1, bonuses the human pays on its buys and borrows): the engine values a bonus,
 the host stores and pays it (its NAME.MKT tail, tag XBONUS) - no engine record. `sm_bonus_worth(w, pid, to, bonus,
-amount, *worth)`: bonus = cond | arg << 2 (SM_BC_STAY_UP arg 0, SM_BC_TOP arg 1..63: place < arg, SM_BC_GOALS arg
-1..63: the player's league goals >= arg); worth = amount x P >> 8 with P in 256ths: STAY_UP 256 - 256 x relegated /
-count of the human club's division (none: 256), TOP n 256 x min(n, count) / count (none: 0), GOALS n 256 x E / (E + n)
-with E the role's season goals SM_BONUS_GOALS {G 0, D 2, M 5, A 12}. sm_loan's offer test becomes fee + worth >=
-min[0] (a bad bonus: SM_E_ARG); the exe's buy decision uses the same worth for a purchase with a bonus. Test part
-(2a) in SM_RUN_HLOAN_TEST: 8 refusals with *worth untouched, the three formulas, a goalkeeper's GOALS 0, 1 under the
-minimum with a worthless bonus 4, the STRAIGHT deal made 1 under with a STAY UP bonus; red twin `SM_RED_BWORTH`
-(worth 0) FAILs. NAME.MKT format unchanged.
+amount, *worth)`: bonus = cond | arg << 2 (SM_BC_STAY_UP arg 0, SM_BC_TOP arg 1..63: place < arg; cond 3 reserved and
+refused: GOALS, dropped by MC 199 - PlayerFile +0x21 counts pre-season friendlies); worth = amount x P >> 8 with P in
+256ths: STAY_UP 256 - 256 x relegated / count of the human club's division (none: 256), TOP n 256 x min(n, count) /
+count (none: 0). sm_loan's offer test becomes fee + worth >= min[0] (a bad bonus: SM_E_ARG); the exe's buy decision
+uses the same worth for a purchase with a bonus. Test part (2a) in SM_RUN_HLOAN_TEST: 8 refusals with *worth untouched
+(cond 3 one of them), the two formulas, 1 under the minimum with a worthless bonus 4, the STRAIGHT deal made 1 under
+with a STAY UP bonus; red twin `SM_RED_BWORTH` (worth 0) FAILs. NAME.MKT format unchanged.
 
 ABI 15 adds 208 B to MARKET.BIN (62,168 -> 62,376; 1,112 B left to `SM_BLOB_MAX`; relocations 249 -> 251): sm_loan +
 the guard are ~1,160 B of i486 code, paid for by `noinline` on four small helpers (find_pid, is_human, age_y,

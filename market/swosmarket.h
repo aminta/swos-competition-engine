@@ -438,16 +438,14 @@ int  sm_loan(SmWorld *w, uint32_t pid, uint32_t to, int32_t from_seen, uint32_t 
              int32_t fee, int32_t price, int32_t *min, uint32_t bonus, int32_t bamount);
 /* 5.0 S5 bonuses (ABI 17, MC 191; mercato-bonuses-50.md B1): what a bonus the human offers is worth to the CPU club
    it would pay it to. bonus = cond | arg << 2 (the exe's XBONUS byte): SM_BC_STAY_UP (arg 0: the human club `to` not
-   relegated), SM_BC_TOP (arg 1..SM_LN_ARG_MAX: its final place < arg), SM_BC_GOALS (arg 1..SM_LN_ARG_MAX: player pid's
-   league goals >= arg); bonus 0 = none (worth 0). amount >= 0 (cash units). *worth = amount x P >> 8, P in 256ths:
+   relegated), SM_BC_TOP (arg 1..SM_LN_ARG_MAX: its final place < arg); cond 3 reserved (GOALS, dropped by MC 199: the
+   game's PlayerFile +0x21 counts pre-season friendlies too) - refused, never reused; bonus 0 = none (worth 0). amount >= 0 (cash units). *worth = amount x P >> 8, P in 256ths:
      STAY_UP  256 - 256 x relegated / count of `to`'s division (no division: 256);
-     TOP n    256 x min(n, count) / count (no division: 0);
-     GOALS n  256 x E / (E + n), E the role's season goals SM_BONUS_GOALS (G 0 D 2 M 5 A 12).
+     TOP n    256 x min(n, count) / count (no division: 0).
    The CPU's acceptance (sm_loan, and the exe's buy decision for a purchase with a bonus): fee + worth >= its minimum
-   fee. SM_E_ARG: a bad cond / arg, amount < 0, no such pid, `to` not a club; *worth untouched. The bonus itself is
+   fee. SM_E_ARG: a bad cond (3 included) / arg, amount < 0, no such pid, `to` not a club; *worth untouched. The bonus itself is
    the host's (stored in its tail, paid by it): the engine keeps no record of it. */
-enum { SM_BC_NONE, SM_BC_STAY_UP, SM_BC_TOP, SM_BC_GOALS };
-#define SM_BONUS_GOALS { 0, 2, 5, 12 }
+enum { SM_BC_NONE, SM_BC_STAY_UP, SM_BC_TOP };         /* (3: reserved, refused - the dropped GOALS, MC 199) */
 int  sm_bonus_worth(const SmWorld *w, uint32_t pid, uint32_t to, uint32_t bonus, int32_t amount, int32_t *worth);
 /* 5.0 S5a RIGHT (ABI 16, MC 187; mercato-human-loans-s5.md Q4): the human's choice on player pid's SM_LOAN_RIGHT loan
    (a sm_loan deal, its borrower still a human club): yes 1 = buy him at the record's price at the borrower's season
