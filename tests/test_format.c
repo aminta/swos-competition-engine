@@ -254,7 +254,8 @@ static void po(const char *path)
     KROW(SWC_KOEN_WIN, 0, 3, 0xFFFF, 14, 35, 22, 0, 1); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);       /* engine_min 3 */
     KROW(SWC_KOEN_SKIP, 0, 5, 0xFFFF, 1, 0, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);            /* a SKIP with no WIN selector */
     KROW(SWC_KOEN_BAND, 0xFE, 1, 0xFFFF, 1, 18, 18, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);    /* BAND under engine_min 5 */
-    KROW(8, 0, 5, 0xFFFF, 1, 0, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);                         /* KOEN kind 8 */
+    KROW(9, 0, 5, 0xFFFF, 1, 0, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RANGE);                         /* KOEN kind 9 */
+    KROW(SWC_KOEN_QFPH, 0, 0, 0x8000, 1, 1, 1, 0, 0); CHECK(open_ko(kotmp, n) == SWC_E_RESERVED);       /* QFPH under engine_min 9 (MC 388) */
     /* KOEN BAND (GAP-10, engine_min 5): places lo..hi of a stored kind of a relative edition (pos_mask = signed add, never 0; league = source comp, 0xFFFF = this one), count = hi - lo + 1, hi <= 54 */
 #define V5() do { SWC_BE_WRITE_U16(kotmp + 6, SWC_VERSION_NT5); rehash(kotmp, n); } while (0)
     KROW(SWC_KOEN_BAND, 0xFE, 1, 0xFFFF, 1, 18, 18, 0, 0); V5(); CHECK(open_ko(kotmp, n) == SWC_OK);

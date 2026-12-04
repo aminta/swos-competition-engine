@@ -200,6 +200,15 @@ static int xspec_ok(const SwcSpec *s, uint32_t league, uint8_t add)
     return sl == 1;
 }
 
+/* QFPH (engine_min 9): league = 0x8000 | the string "<spec>/<comp>:<stage>", one '/' then one ':' after it */
+static int qfph_ok(const SwcSpec *s, uint32_t league)
+{
+    uint32_t o = league & 0x7FFFu, sl = 0, co = 0;
+    if (league == 0xFFFF || !(league & 0x8000u) || o >= s->nstrs || (o && s->strs[o - 1])) return 0;
+    for (; s->strs[o]; o++) { sl += s->strs[o] == '/'; co += s->strs[o] == ':' && sl == 1; }
+    return sl == 1 && co == 1;
+}
+
 SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
 {
     const uint8_t *b = (const uint8_t *)bin;
@@ -330,7 +339,22 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         }
         for (i = 0; i < s->nkoen; i++) {
             const SwcKoen *k = &s->koen[i];
-            if (k->stage >= nstg || k->kind > SWC_KOEN_BAND) return SWC_E_RANGE;
+            if (k->stage >= nstg || k->kind > SWC_KOEN_QFPH) return SWC_E_RANGE;
+            if (k->kind == SWC_KOEN_QFPH) {                            /* MC 388 (engine_min 9): a fixed-groups member = a QF tie's winner / loser */
+                uint32_t j;
+                if (s->h.engine_min < SWC_VERSION_QFPH) return SWC_E_RESERVED;
+                if (k->from || k->pos_mask || k->sel) return SWC_E_RESERVED;
+                if (s->stages[k->stage].type != SWC_ST_GROUPS || !qfph_ok(s, k->league) || k->rank_lo < 1 || k->rank_lo > 8 ||
+                    k->rank_hi < 1 || k->rank_hi > 2 || k->count != 1) return SWC_E_RANGE;
+                for (j = 0; j < s->nkoen; j++) {                       /* every member of the stage a FIXED / QFPH row; (tie, take) once */
+                    const SwcKoen *o = &s->koen[j];
+                    if (o->stage != k->stage) continue;
+                    if (o->kind != SWC_KOEN_FIXED && o->kind != SWC_KOEN_QFPH) return SWC_E_RANGE;
+                    if (j < i && o->kind == SWC_KOEN_QFPH && o->rank_lo == k->rank_lo && o->rank_hi == k->rank_hi) return SWC_E_RANGE;
+                }
+                for (j = 0; j < s->nnpot; j++) if (s->npot[j].stage == k->stage) return SWC_E_RANGE;   /* (the real draw: no pots) */
+                continue;
+            }
             if (k->sel > 7) {                                          /* EXCL / FILL (engine_min 4): RANK, `from` = a GROUPS stage */
                 if (!v4 || k->kind != SWC_KOEN_RANK || !SWC_KOEN_EXCL(k->sel)) return SWC_E_RESERVED;
                 if (k->league != 0xFFFF && k->league & 0x8000u) {      /* POF (engine_min 8): another spec's stored final_overall, winners only */

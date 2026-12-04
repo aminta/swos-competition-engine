@@ -157,3 +157,20 @@ Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/
   only; after every computed ranking, since it has no NRNK rows: the ranking numbers stay the HEAD order; it orders nothing, so `order_by` /
   `pots.from` refuse it). The selector `{"from": "rank:<that id>", "where": {"group_pos": 1}, "rank": "lo-hi", "count": n,
   "exclude_positions": {"from": "<comp>:<groups stage>", "group_pos": [1, 2]}}`; no `fill`, no `where.league`.
+
+## v9 QF slots in fixed groups (KOEN QFPH, engine_min 9, MC 386 / 388)
+- Euro 2028 qualifying (Reg. EURO 2026-28 art. 13.02(3)/(4)): the real draw put the UNL 2026-27 QF winners (QF1W..QF4W) and losers
+  (QF1L..QF4L) into the groups as placeholders; who they are is known only after the March 2027 quarter-finals.
+- KOEN kind 8 `SWC_KOEN_QFPH`, on a GROUPS stage: ONE row per placeholder. `league` = 0x8000 | the string table offset of
+  `"<spec>/<comp>:<stage>"` (one `/`, then one `:`): a knockout stage of ANOTHER spec of the build; `rank_lo` = the tie (1..8, the source
+  round-0 tie order); `rank_hi` = 1 the winner / 2 the loser; `count` 1; `from`, `pos_mask`, `sel` 0.
+- A stage with a QFPH row lists EVERY member as a KOEN row, in group order: QFPH for a slot, FIXED (`from` = NT registry slot, `rank_lo` =
+  the member's order 1..n, slots counted) for a nation. No NPOT row on it: the membership is the real draw. (tie, take) once per stage.
+- The host builds the stage provisionally (W = the tie's first side, L = its second) and swaps the two at the tie's result.
+- Reader: below v9 -> `SWC_E_RESERVED`; `from` / `pos_mask` / `sel` != 0 -> `SWC_E_RESERVED`; not a GROUPS stage, the string not
+  `<spec>/<comp>:<stage>`, tie outside 1..8, take outside 1..2, `count` != 1, (tie, take) twice, another member row of a kind other than
+  FIXED / QFPH, an NPOT row on the stage -> `SWC_E_RANGE`. engine_min is 9 only for a spec that uses it; every other spec is byte-identical.
+- swcc: a `group_nations` member may be `{"ko_slot": "<spec>/<comp>:<stage>", "tie": 1..8, "take": "winner" | "loser", "ref": {...}}`
+  (another spec only; `ref` required). `participants.nations` lists the codes only, in group order; `participants.count` counts the slots
+  too; `sizes` count them. swcc cannot see the other spec: the host's adapter binds it (the spec in the build, the stage = that comp's first
+  knockout stage, the tie <= its round-0 ties) and refuses by name.

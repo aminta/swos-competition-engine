@@ -14,7 +14,8 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0008          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION        0x0009          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION_QFPH   0x0009          /* engine_min of a spec with a KOEN QFPH row (a fixed-groups stage member = the winner / loser of a UNL QF tie of another spec: Euro 2028 qualifying, MC 388) */
 #define SWC_VERSION_POF    0x0008          /* engine_min of a spec with a STORED KOEN RANK EXCL (WCQ 2034 UEFA play-off: the 4 best UNL group winners of the earlier UNL edition's final_overall outside the top 2; MC 236 / 240) */
 #define SWC_VERSION_BSKIP  0x0007          /* engine_min of a spec with a KOEN BEST skip (rank_hi = s > 0: UNL 2028-29 QF, the 2nd-best 3rd of League A; MC 01/12 item 47) */
 #define SWC_VERSION_CI     0x0006          /* engine_min of a spec with a SEATS club cup (CI-C, MC 27/11): SWC_CF_SEATS, KOEN FIXED from = a seat, ROUN home LOWEST 6 / LOWEST2 7, PATHS on a later 1-tie round (the drawn nominal home) */
@@ -215,6 +216,14 @@ enum { SWC_KOEN_POS = 0, SWC_KOEN_RANK = 1, SWC_KOEN_BEST = 2, SWC_KOEN_FIXED = 
    "<spec>/<comp>", add < 0: another spec of the build, row 55). The engine keys stored rankings (comp, edition, kind) in a versioned save section; one missing after the
    previous edition's season end is refused (never a default). */
 enum { SWC_KOEN_BAND = 7 };
+/* QFPH (engine_min 9, MC 386 / 388 O2; Reg. EURO 2026-28 art. 13.02(3)/(4): the UNL 2026-27 QF winners / losers drawn as placeholders into the
+   qualifying groups): ONE row per member of a fixed-groups stage (group_nations with a slot object) whose place is "the winner (rank_hi 1) / loser (2)
+   of tie rank_lo (1..8, the source round-0 tie order) of knockout stage <comp>:<stage> of another spec of the build". league = 0x8000 | the string
+   "<spec>/<comp>:<stage>" (one '/', one ':'); from 0, pos_mask 0, sel 0, count 1. A stage with a QFPH row lists EVERY member as a KOEN row, in group
+   order (QFPH for a slot, FIXED from = NT registry slot rank_lo = order for a nation), and a draw-source row (NPOT) is not written: its membership
+   is the real draw. (rank_lo, rank_hi) unique per stage. The host builds the stage provisionally (W = the tie's first side, L = its second) and
+   swaps them at the tie's result. */
+enum { SWC_KOEN_QFPH = 8 };
 /* Stored ranking kinds: APPEND-ONLY registry (never renumber). swcc names them "prev.<name>". */
 enum { SWC_STORED_FINAL_OVERALL = 1 };          /* "final_overall": the UNL final overall ranking (UNL regulations; 54 nations) */
 #define SWC_STORED_MAX           1
