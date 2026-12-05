@@ -71,7 +71,7 @@ typedef struct {
     /* output */
     Buf strs, names, club, comp, stag, entr, tieb, deci, roun, outc, reg, meta, fixt, grps, srce, natn, ntcp, koen, kodr, nrnk, nded, ornk, npot, ngdr;
     JNode *ntreg;               /* the NT registry (--nt-registry), NULL = nations refused */
-    int nslots, nt_used, ko_used, v4_used, v5_used, v6_used, v7_used, v8_used, v9_used;
+    int nslots, nt_used, ko_used, v4_used, v5_used, v6_used, v7_used, v8_used, v9_used, v10_used;
     int paths_late;                     /* CI-C: the round being compiled is a neutral_drawn final (PATHS on a later round) */
     unsigned char rbye_n[1024];         /* GAP-7: the ranked byes of stage k (global index; its round 0 RBYE), 0 none */
     int cur_seats;                      /* CI-C: the current competition's entry seats (participants.seats), 0 = not a SEATS cup */
@@ -1696,6 +1696,44 @@ static void qf_slot(C *c, JNode *k, JNode *gn, int gi, const char *p2)
     }
     if (dup > 1) ERR(k, p2, "group %d: QF slot %s tie %d %s listed %d times", gi + 1, ks->str, (int)ti->num, tk->str, dup);
 }
+/* MC 439 (A) / 440 (engine_min 10): "qf_real": {"ko_slot": "<spec>/<comp>:<stage>", "ties": [[home, away]..], "ref": ...} on a groups stage with
+   QF slots = the REAL quarter-finalists of that knockout, tie order (1..n, n = the highest tie the stage's slots name), home first. The real draw
+   excluded them, so none is a group member. One KOEN QFREAL row per side after the member rows; `ref` is checked, never emitted. */
+static void qf_real(C *c, JNode *q, JNode *gn, int st_ix, const char *sp)
+{
+    JNode *ks = json_get(q, "ko_slot"), *ts = json_get(q, "ties"), *g, *k, *t;
+    char p2[256];
+    int ntie = 0, i, j, slots[16], n = 0;
+    pathf(p2, sizeof p2, "%s.qf_real", sp);
+    if (q->type != J_OBJ) { ERR(q, p2, "qf_real is {ko_slot, ties, ref}"); return; }
+    ref_check(c, json_get(q, "ref"), p2, "qf_real");
+    if (!ks || ks->type != J_STR) { ERR(q, p2, "qf_real names ko_slot \"<spec>/<comp>:<stage>\" (the knockout of the stage's QF slots)"); unknown_keys(c, q, p2); return; }
+    for (g = gn->child; g; g = g->next) if (g->type == J_ARR) for (k = g->child; k; k = k->next) if (k->type == J_OBJ) {
+        JNode *a = json_get(k, "ko_slot"), *b = json_get(k, "tie");
+        if (a && b && a->type == J_STR && b->type == J_NUM && !strcmp(a->str, ks->str) && (int)b->num > ntie) ntie = (int)b->num;
+    }
+    if (!ntie) { ERR(ks, p2, "qf_real ko_slot \"%s\" names no knockout of this stage's QF slots", ks->str); unknown_keys(c, q, p2); return; }
+    if (!ts || ts->type != J_ARR || ts->n != ntie) { ERR(ts ? ts : q, p2, "qf_real ties: %d [home, away] pairs (the stage's slots name ties 1..%d)", ntie, ntie); unknown_keys(c, q, p2); return; }
+    for (t = ts->child, i = 0; t; t = t->next, i++) {
+        if (t->type != J_ARR || t->n != 2 || t->child->type != J_STR || t->child->next->type != J_STR) { ERR(t, p2, "qf_real tie %d: [home, away] FIFA codes", i + 1); continue; }
+        for (k = t->child, j = 0; k; k = k->next, j++) {
+            int sl = c->ntreg ? nt_slot(c, k->str) : -1, m;
+            JNode *g2, *k2;
+            if (c->ntreg && sl < 0) { ERR(k, p2, "qf_real tie %d: \"%s\" is not in the NT registry", i + 1, k->str); continue; }
+            for (m = 0; m < n; m++) if (slots[m] == sl && sl >= 0) ERR(k, p2, "qf_real tie %d: \"%s\" listed twice", i + 1, k->str);
+            for (g2 = gn->child; g2; g2 = g2->next) if (g2->type == J_ARR) for (k2 = g2->child; k2; k2 = k2->next)
+                if (k2->type == J_STR && !strcmp(k2->str, k->str)) ERR(k, p2, "qf_real tie %d: \"%s\" is a group member (the real draw excluded the quarter-finalists)", i + 1, k->str);
+            if (n < 16) slots[n++] = sl;
+            if (sl >= 0) {
+                uint32_t off = str_add(c, ks->str);
+                if (off >= 0x7FFF) { ERR(ks, p2, "ko_slot: string table past 32 KB"); continue; }
+                put_koen(c, st_ix, SWC_KOEN_QFREAL, 0, sl, (int)(0x8000u | off), i + 1, j + 1, 1, 0);
+            }
+        }
+    }
+    unknown_keys(c, q, p2);
+    c->v10_used = 1;
+}
 static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcStage *s, JNode *cp)
 {
     JNode *v, *m;
@@ -1805,6 +1843,12 @@ static void nt_stage(C *c, JNode *st, const char *sp, int type, int is_nt, SwcSt
             }
             c->v9_used = 1;
         }
+        if ((m = json_get(st, "qf_real"))) {                          /* MC 439 (A) / 440: the real quarter-finalists behind the slots */
+            if (!nslot || type != SWC_ST_GROUPS) ERR(m, p2, "qf_real goes on a groups stage with QF slots (ko_slot members)");
+            else qf_real(c, m, v, (int)(c->stag.n / sizeof(SwcStage)), sp);
+        }
+    } else if ((m = json_get(st, "qf_real"))) {
+        ERR(m, sp, "qf_real goes on a groups stage with QF slots (ko_slot members in group_nations)");
     }
     if (type == SWC_ST_LEAGUE_PHASE && is_nt) {                       /* Swiss-style league phase: a fixed number of matches per team */
         JNode *fx = need(c, st, "fixtures", J_STR, sp), *mp = need(c, st, "matches_per_team", J_NUM, sp), *hp = need(c, st, "home_per_team", J_NUM, sp), *gn = json_get(st, "group_nations");
@@ -2370,7 +2414,7 @@ static void do_comp(C *c, int ci, StageInfo *all_st, int *nall)
             all_st[*nall].groups = 1;
             if ((v = json_get(st, "schedule"))) {          /* a stage whose regulation / dates are unpublished: structure only (MC 19/11) */
                 static const char *const NOPE[] = { "entrants", "teams", "legs", "rounds", "groups", "calendar", "window", "windows", "matchdays",
-                    "fifa_windows", "pots", "pairs", "group_nations", "fixtures", "matches_per_team", "home_per_team", "tiebreakers", "date", "dates", NULL };
+                    "fifa_windows", "pots", "pairs", "group_nations", "qf_real", "fixtures", "matches_per_team", "home_per_team", "tiebreakers", "date", "dates", NULL };
                 int k2;
                 if (v->type != J_STR || strcmp(v->str, "pending")) ERR(v, sp, "schedule must be \"pending\"");
                 else {
@@ -2876,7 +2920,7 @@ static uint8_t *write_bin(C *c, int world, size_t *len)
     h = out.p;
     SWC_BE_WRITE_U32(h, SWC_MAGIC);
     SWC_BE_WRITE_U16(h + 4, SWC_FORMAT);
-    SWC_BE_WRITE_U16(h + 6, c->v9_used ? SWC_VERSION_QFPH : c->v8_used ? SWC_VERSION_POF : c->v7_used ? SWC_VERSION_BSKIP : c->v6_used ? SWC_VERSION_CI : c->v5_used ? SWC_VERSION_NT5 : c->v4_used ? SWC_VERSION_NT4 : c->ko_used ? SWC_VERSION_NT3 : c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
+    SWC_BE_WRITE_U16(h + 6, c->v10_used ? SWC_VERSION_QFREAL : c->v9_used ? SWC_VERSION_QFPH : c->v8_used ? SWC_VERSION_POF : c->v7_used ? SWC_VERSION_BSKIP : c->v6_used ? SWC_VERSION_CI : c->v5_used ? SWC_VERSION_NT5 : c->v4_used ? SWC_VERSION_NT4 : c->ko_used ? SWC_VERSION_NT3 : c->nt_used ? SWC_VERSION_NT : 1);   /* engine_min: 1 for every spec without nations (byte-identical) */
     SWC_BE_WRITE_U32(h + 8, 0);
     SWC_BE_WRITE_U16(h + 12, world);
     SWC_BE_WRITE_U16(h + 14, ns);

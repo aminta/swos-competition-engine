@@ -14,7 +14,8 @@
 #include <stddef.h>
 
 
-#define SWC_VERSION        0x0009          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION        0x000A          /* reader version (engine_min in a spec header must be <= this) */
+#define SWC_VERSION_QFREAL 0x000A          /* engine_min of a spec with KOEN QFREAL rows (the REAL quarter-finalists behind a stage's QF slots: the real draw excluded them; MC 439 (A) / 440) */
 #define SWC_VERSION_QFPH   0x0009          /* engine_min of a spec with a KOEN QFPH row (a fixed-groups stage member = the winner / loser of a UNL QF tie of another spec: Euro 2028 qualifying, MC 388) */
 #define SWC_VERSION_POF    0x0008          /* engine_min of a spec with a STORED KOEN RANK EXCL (WCQ 2034 UEFA play-off: the 4 best UNL group winners of the earlier UNL edition's final_overall outside the top 2; MC 236 / 240) */
 #define SWC_VERSION_BSKIP  0x0007          /* engine_min of a spec with a KOEN BEST skip (rank_hi = s > 0: UNL 2028-29 QF, the 2nd-best 3rd of League A; MC 01/12 item 47) */
@@ -224,6 +225,13 @@ enum { SWC_KOEN_BAND = 7 };
    is the real draw. (rank_lo, rank_hi) unique per stage. The host builds the stage provisionally (W = the tie's first side, L = its second) and
    swaps them at the tie's result. */
 enum { SWC_KOEN_QFPH = 8 };
+/* QFREAL (engine_min 10, MC 439 (A) / 440): the REAL quarter-finalists R of the knockout a stage's QF slots name. The real draw put the nations of
+   that knockout's QF into the groups as slots and the other nations as FIXED rows, so R is in no FIXED row; a career whose QF sides C differ
+   from R reconciles at build (the host: a FIXED row holding a c of C \ R takes an r of R \ C). ONE row per real QF side, AFTER every member
+   row of the stage (FIXED / QFPH), in tie order, home first: from = NT registry slot, league = the QFPH rows' string (0x8000 | offset, the same
+   "<spec>/<comp>:<stage>"), rank_lo = the tie (1..8), rank_hi = 1 home / 2 away, count 1, pos_mask 0, sel 0. Every tie 1..n (n = the stage's
+   highest QFPH tie of that string) has both sides; the 2n nations are distinct and none is a FIXED member of the stage. */
+enum { SWC_KOEN_QFREAL = 9 };
 /* Stored ranking kinds: APPEND-ONLY registry (never renumber). swcc names them "prev.<name>". */
 enum { SWC_STORED_FINAL_OVERALL = 1 };          /* "final_overall": the UNL final overall ranking (UNL regulations; 54 nations) */
 #define SWC_STORED_MAX           1

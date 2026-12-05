@@ -53,6 +53,10 @@ for f in tests/specs/nt-qfph/*.json; do                               # KOEN QFP
   if ! "$SWCC" compile "$f" -o "$TMP/qf.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/qf.swc" >/dev/null; then
     echo "FAIL (nt-qfph, should be valid): $f"; cat "$TMP/err"; fail=1; fi
 done
+for f in tests/specs/nt-qfreal/*.json; do                             # KOEN QFREAL (engine_min 10, MC 439 (A) / 440): the real QF sides behind the slots
+  if ! "$SWCC" compile "$f" -o "$TMP/qr.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/qr.swc" >/dev/null; then
+    echo "FAIL (nt-qfreal, should be valid): $f"; cat "$TMP/err"; fail=1; fi
+done
 for f in tests/specs/nt-sela/*.json; do                               # a selector's `from` as a list of sources of one kind (MC 269 (a)): compiles with the registry; kept out of nt-ok (the host gates' toy world)
   if ! "$SWCC" compile "$f" -o "$TMP/sela.swc" --nt-registry "$NTREG" >/dev/null 2>"$TMP/err" || ! "$SWCC" dump "$TMP/sela.swc" >/dev/null; then
     echo "FAIL (nt-sela, should be valid): $f"; cat "$TMP/err"; fail=1; fi
@@ -74,6 +78,7 @@ python3 tests/rbye_bad.py "$SWCC" || fail=1        # GAP-7: KODR RBYE reader red
 python3 tests/bskip_bad.py "$SWCC" || fail=1       # BSKIP: KOEN BEST skip, engine_min 7 + reader red twins
 python3 tests/pof_bad.py "$SWCC" || fail=1
 python3 tests/qfph_bad.py "$SWCC" || fail=1        # QFPH: QF slots, engine_min 9 + reader red twins
+python3 tests/qfreal_bad.py "$SWCC" || fail=1      # QFREAL: the real QF sides, engine_min 10 + reader red twins, ref not packed
 python3 tests/sela_check.py "$SWCC" || fail=1       # selector `from` lists: the KOEN rows (one si per list)         # POF: stored KOEN RANK EXCL, engine_min 8 + reader red twins
 for p in packs/*/world.json; do                     # packs: compile + the dump equals tests/golden/<pack>.dump
   n=$(basename "$(dirname "$p")")

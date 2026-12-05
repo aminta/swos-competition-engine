@@ -174,3 +174,17 @@ Fixed 12-byte rows, big-endian, indices only (layout comment: `internal/handoff/
   (another spec only; `ref` required). `participants.nations` lists the codes only, in group order; `participants.count` counts the slots
   too; `sizes` count them. swcc cannot see the other spec: the host's adapter binds it (the spec in the build, the stage = that comp's first
   knockout stage, the tie <= its round-0 ties) and refuses by name.
+
+## v10 the real quarter-finalists behind QF slots (KOEN QFREAL, engine_min 10, MC 439 (A) / 440)
+- The real draw put the QF nations of the source knockout into the groups as slots, the other nations as FIXED rows: the real
+  quarter-finalists R are in no group. A career whose QF sides C differ from R reconciles at build: a FIXED row holding a c of C \ R
+  takes an r of R \ C (the host's rule; MC 439 (A)).
+- KOEN kind 9 `SWC_KOEN_QFREAL`, on a GROUPS stage with QFPH rows: ONE row per real QF side, AFTER every member row of the stage, in tie
+  order, home first. `from` = NT registry slot; `league` = the QFPH rows' string (0x8000 | offset, `"<spec>/<comp>:<stage>"`); `rank_lo` =
+  the tie (1..8); `rank_hi` = 1 home / 2 away; `count` 1; `pos_mask`, `sel` 0.
+- Reader: below v10, `pos_mask` / `sel` != 0 -> `SWC_E_RESERVED`; not a GROUPS stage, the string not one of the stage's QFPH strings, tie
+  outside 1..n (n = the stage's highest QFPH tie of that string), side outside 1..2, `count` != 1, (tie, side) twice, a nation twice, a
+  nation that is a FIXED member of the stage, a member row after a QFREAL row, a tie 1..n without both sides -> `SWC_E_RANGE`; `from` past the
+  registry -> `SWC_E_NTREG` (swc_spec_check_nations). engine_min is 10 only for a spec that uses it; every other spec is byte-identical.
+- swcc: `"qf_real": {"ko_slot": "<spec>/<comp>:<stage>", "ties": [[home, away]..], "ref": {...}}` on a groups stage whose group_nations has
+  QF slots of that ko_slot; `ties` has exactly n pairs. `ref` is checked and never packed (the bytes do not depend on it).

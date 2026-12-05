@@ -339,7 +339,7 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
         }
         for (i = 0; i < s->nkoen; i++) {
             const SwcKoen *k = &s->koen[i];
-            if (k->stage >= nstg || k->kind > SWC_KOEN_QFPH) return SWC_E_RANGE;
+            if (k->stage >= nstg || k->kind > SWC_KOEN_QFREAL) return SWC_E_RANGE;
             if (k->kind == SWC_KOEN_QFPH) {                            /* MC 388 (engine_min 9): a fixed-groups member = a QF tie's winner / loser */
                 uint32_t j;
                 if (s->h.engine_min < SWC_VERSION_QFPH) return SWC_E_RESERVED;
@@ -349,10 +349,31 @@ SwcStatus swc_spec_open(SwcSpec *s, const void *bin, uint32_t len, SwcArena *a)
                 for (j = 0; j < s->nkoen; j++) {                       /* every member of the stage a FIXED / QFPH row; (tie, take) once */
                     const SwcKoen *o = &s->koen[j];
                     if (o->stage != k->stage) continue;
-                    if (o->kind != SWC_KOEN_FIXED && o->kind != SWC_KOEN_QFPH) return SWC_E_RANGE;
+                    if (o->kind != SWC_KOEN_FIXED && o->kind != SWC_KOEN_QFPH && o->kind != SWC_KOEN_QFREAL) return SWC_E_RANGE;
                     if (j < i && o->kind == SWC_KOEN_QFPH && o->rank_lo == k->rank_lo && o->rank_hi == k->rank_hi) return SWC_E_RANGE;
                 }
                 for (j = 0; j < s->nnpot; j++) if (s->npot[j].stage == k->stage) return SWC_E_RANGE;   /* (the real draw: no pots) */
+                continue;
+            }
+            if (k->kind == SWC_KOEN_QFREAL) {                          /* MC 439 (A) / 440 (engine_min 10): a real QF side behind the stage's slots */
+                uint32_t j, nq = 0, ntie = 0, seen = 0;
+                if (s->h.engine_min < SWC_VERSION_QFREAL) return SWC_E_RESERVED;
+                if (k->pos_mask || k->sel) return SWC_E_RESERVED;
+                if (s->stages[k->stage].type != SWC_ST_GROUPS || !qfph_ok(s, k->league) || k->rank_lo < 1 || k->rank_lo > 8 ||
+                    k->rank_hi < 1 || k->rank_hi > 2 || k->count != 1) return SWC_E_RANGE;
+                for (j = 0; j < s->nkoen; j++) {
+                    const SwcKoen *o = &s->koen[j];
+                    if (o->stage != k->stage) continue;
+                    if (o->kind == SWC_KOEN_QFPH && o->league == k->league) { nq++; if (o->rank_lo > ntie) ntie = o->rank_lo; }
+                    if (j > i && o->kind != SWC_KOEN_QFREAL) return SWC_E_RANGE;                 /* trailing: after every member row */
+                    if (o->kind == SWC_KOEN_FIXED && o->from == k->from) return SWC_E_RANGE;      /* the real draw excluded R */
+                    if (o->kind == SWC_KOEN_QFREAL) {
+                        if (o->league != k->league) return SWC_E_RANGE;
+                        if (j != i && (o->from == k->from || (o->rank_lo == k->rank_lo && o->rank_hi == k->rank_hi))) return SWC_E_RANGE;
+                        seen |= 1u << ((o->rank_lo - 1u) * 2u + o->rank_hi - 1u);
+                    }
+                }
+                if (!nq || k->rank_lo > ntie || seen != (1u << (2u * ntie)) - 1u) return SWC_E_RANGE;   /* ties 1..n, both sides each */
                 continue;
             }
             if (k->sel > 7) {                                          /* EXCL / FILL (engine_min 4): RANK, `from` = a GROUPS stage */
@@ -539,7 +560,7 @@ SwcStatus swc_spec_check_nations(const SwcSpec *s, uint32_t nslots)
     for (i = 0; i < s->nnatn; i++) if (s->natn[i] >= nslots) return SWC_E_NTREG;
     for (i = 0; i < s->nkodr; i++)
         if (s->kodr[i].kind == SWC_KODR_PAIR && (s->kodr[i].a >= nslots || s->kodr[i].b >= nslots)) return SWC_E_NTREG;
-    for (i = 0; i < s->nkoen; i++) if ((s->koen[i].kind == SWC_KOEN_FIXED || s->koen[i].kind == SWC_KOEN_SKIP) && s->koen[i].from >= nslots) return SWC_E_NTREG;
+    for (i = 0; i < s->nkoen; i++) if ((s->koen[i].kind == SWC_KOEN_FIXED || s->koen[i].kind == SWC_KOEN_SKIP || s->koen[i].kind == SWC_KOEN_QFREAL) && s->koen[i].from >= nslots) return SWC_E_NTREG;
     for (i = 0; i < s->nnpot; i++) if ((s->npot[i].flags & SWC_POT_PIN) && s->npot[i].ref >= nslots) return SWC_E_NTREG;
     return SWC_OK;
 }
